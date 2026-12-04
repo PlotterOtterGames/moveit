@@ -1222,7 +1222,10 @@ namespace MoveIt.Games.Kart
             // nothing here takes input (the remote and the keys are read in Update): only the repaint draws
             if (Event.current.type != EventType.Repaint) return;
             float w = GameHud.Begin();
-            bool batch = _hud != null && Current is Phase.Intro or Phase.Racing or Phase.Finish && !_paused && PerfSwitches.Get("hudbatch") != "0";
+            // the race HUD and, since 2026-11-26, the waiting screen's menu (its ~60 IMGUI draws were a third of the main
+            // thread: 25 fps on a hot box)
+            bool racing = Current is Phase.Intro or Phase.Racing or Phase.Finish && !_paused;
+            bool batch = _hud != null && (racing || Current == Phase.Waiting) && PerfSwitches.Get("hudbatch") != "0";
             _batchWords = batch && PerfSwitches.Get("hudtext") != "0";
             if (batch)
             {
@@ -1485,54 +1488,132 @@ namespace MoveIt.Games.Kart
             if (_callSub != null) SportHud.Text(new Rect(centerX - width / 2f, 400f, width, 70f), _callSub, 40, Color.white, TextAnchor.MiddleCenter, 3f);
         }
 
-        static void Label(Rect r, string text, int size, Color colour, TextAnchor anchor = TextAnchor.MiddleCenter)
+        /// <summary>Words with a drop shadow: into the batch's words on its pictures pass, IMGUI's otherwise (or when the
+        /// batch draws no words).</summary>
+        void Label(Rect r, string text, int size, Color colour, TextAnchor anchor = TextAnchor.MiddleCenter)
         {
-            SportHud.Text(new Rect(r.x + 2f, r.y + 3f, r.width, r.height), text, size, new Color(0f, 0f, 0f, 0.65f * colour.a), anchor, 0f);
+            var below = new Rect(r.x + 2f, r.y + 3f, r.width, r.height);
+            var shadow = new Color(0f, 0f, 0f, 0.65f * colour.a);
+            if (_pass == HudPass.Pictures)
+            {
+                if (!_batchWords) return;
+                SportHud.Text(_hud, below, text, size, shadow, anchor, 0f);
+                SportHud.Text(_hud, r, text, size, colour, anchor, 0f);
+                return;
+            }
+            if (_pass == HudPass.Words && _batchWords) return;
+            SportHud.Text(below, text, size, shadow, anchor, 0f);
             SportHud.Text(r, text, size, colour, anchor, 0f);
         }
 
-        static void DrawTitle(float w, string title, float y = 30f, int size = 104) => Label(new Rect(0f, y, w, size * 1.15f), title, size, Sun);
+        void DrawTitle(float w, string title, float y = 30f, int size = 104) => Label(new Rect(0f, y, w, size * 1.15f), title, size, Sun);
 
+        /// <summary>
+        /// The waiting screen: in the HUD's batch (its pictures and words, <see cref="HudPass"/>) with only the move cards'
+        /// wrapped lines, the cups won, the player cards and the gate's prompt left to IMGUI (drawn once, over the batch).
+        /// </summary>
         void DrawWaiting(float w)
         {
             bool camera = PlayerGate.State(_input) != GateState.NoService;
-            DrawTitle(w, KartStrings.Title);
+            // the big title with IMGUI, after the batch: the batch's glyphs left a gap after its G at 104 px (the box,
+            // 2026-11-27)
+            if (_pass != HudPass.Pictures)
+            {
+                var pass = _pass;
+                _pass = HudPass.All;
+                DrawTitle(w, KartStrings.Title);
+                _pass = pass;
+            }
             const float menuY = 160f;
-            _menu.Draw(w / 2f, menuY, camera, Cups(_menu.Mode == KartMode.Together ? KartMode.Together : KartMode.Solo), _cupIcon);
+            _menu.Draw(w / 2f, menuY, camera, Cups(_menu.Mode == KartMode.Together ? KartMode.Together : KartMode.Solo), _cupIcon, MenuPainter);
             float below = menuY + KartMenu.Height;
-            Label(new Rect(0f, below + 4f, w, 40f), KartStrings.MenuHint, 26, new Color(1f, 1f, 1f, 0.75f));
+            // the hint with IMGUI too: its arrows (↑ ↓ ← →) come from IMGUI's fallback font, and the batch's glyphs drew
+            // them half the size (the box, 2026-11-27)
+            if (_pass != HudPass.Pictures)
+            {
+                var pass = _pass;
+                _pass = HudPass.All;
+                Label(new Rect(0f, below + 4f, w, 40f), KartStrings.MenuHint, 26, new Color(1f, 1f, 1f, 0.75f));
+                _pass = pass;
+            }
             DrawMoves(w, below + 50f);
             if (_menu.Mode != KartMode.Solo)
             {
                 string name = _menu.Mode == KartMode.Together ? KartStrings.TogetherModeSub : KartStrings.VersusModeSub;
                 Label(new Rect(0f, below + 230f, w, 50f), name, 32, Color.white);
+                if (_pass == HudPass.Pictures) return;
+                // the player cards with IMGUI, as before (their labels too)
+                var pass = _pass;
+                _pass = HudPass.All;
                 DrawPlayerCards(w, 800f);
+                _pass = pass;
                 return;
             }
+            if (_pass == HudPass.Pictures) return;
             var old = GUI.matrix;
             GUI.matrix = old * Matrix4x4.Translate(new Vector3(0f, below - 50f, 0f));
             PlayerGate.DrawWaiting(w, _input, "", KartStrings.KeyboardHelp);
             GUI.matrix = old;
         }
 
+        static readonly KartArt.Figure[] MoveIcons = { KartArt.Figure.Wheel, KartArt.Figure.Jump, KartArt.Figure.Wheel, KartArt.Figure.HandsUp };
+
         /// <summary>The moves in a row: the wheel, the jump, the drift, both hands up (a figure and what it does).</summary>
         void DrawMoves(float w, float y)
         {
             Label(new Rect(0f, y, w, 40f), KartStrings.HowTo, 28, Color.white);
-            string[] texts = { KartStrings.HowSteer, KartStrings.HowJump, KartStrings.HowDrift, KartStrings.HowItem };
-            var icons = new[] { KartArt.Figure.Wheel, KartArt.Figure.Jump, KartArt.Figure.Wheel, KartArt.Figure.HandsUp };
             const float card = 440f, gap = 18f;
             float x0 = w / 2f - (card * 4f + gap * 3f) / 2f;
             for (int i = 0; i < 4; i++)
             {
                 var r = new Rect(x0 + i * (card + gap), y + 46f, card, 104f);
-                GameHud.Box(r, new Color(SportHud.Night.r, SportHud.Night.g, SportHud.Night.b, 0.8f));
-                var old = GUI.color;
-                GUI.color = i == 2 ? KartFx.SparkColours[1] : Sun;
-                GUI.DrawTexture(new Rect(r.x + 8f, r.y + 8f, 88f, 88f), _figures[(int)icons[i]]);
-                GUI.color = old;
-                GUI.Label(new Rect(r.x + 100f, r.y + 2f, r.width - 110f, r.height - 4f), texts[i], CardStyle);
+                Block(r, new Color(SportHud.Night.r, SportHud.Night.g, SportHud.Night.b, 0.8f));
+                int icon = (int)MoveIcons[i];
+                Picture(new Rect(r.x + 8f, r.y + 8f, 88f, 88f), _figures[icon], _hudAtlas?.Figures[icon] ?? default,
+                        i == 2 ? KartFx.SparkColours[1] : Sun);
+                // a wrapped line: IMGUI's, after the batch
+                if (_pass == HudPass.Pictures) continue;
+                string text = i switch { 0 => KartStrings.HowSteer, 1 => KartStrings.HowJump, 2 => KartStrings.HowDrift, _ => KartStrings.HowItem };
+                GUI.Label(new Rect(r.x + 100f, r.y + 2f, r.width - 110f, r.height - 4f), text, CardStyle);
             }
+        }
+
+        KartMenu.IPaint _menuPaint;
+        KartMenu.IPaint MenuPainter => _menuPaint ??= new MenuPaint(this);
+
+        /// <summary>The menu through the HUD's pass helpers: into the batch on its pictures pass (boxes, rounded boxes,
+        /// words), IMGUI when not batching; the cup (not on the atlas) with IMGUI after the batch.</summary>
+        sealed class MenuPaint : KartMenu.IPaint
+        {
+            readonly KartGame _game;
+
+            public MenuPaint(KartGame game) => _game = game;
+
+            public void Box(Rect r, Color colour) => _game.Block(r, colour);
+            public void Round(Rect r, Color colour, float radius) => _game.RoundRect(r, colour, radius);
+            public void Text(Rect r, string text, int size, Color colour, TextAnchor anchor) => _game.Words(r, text, size, colour, anchor, 0f);
+
+            public void Cup(Rect r, Texture cup, Color tint)
+            {
+                if (_game._pass == HudPass.Pictures || cup == null) return;
+                var old = GUI.color;
+                GUI.color = tint;
+                GUI.DrawTexture(r, cup);
+                GUI.color = old;
+            }
+        }
+
+        /// <summary>A flat rounded box (<see cref="SportHud.Rounded"/>): the atlas's disc in nine pieces, its corners the
+        /// radius, on the pictures pass.</summary>
+        void RoundRect(Rect r, Color colour, float radius)
+        {
+            if (_pass == HudPass.Pictures)
+            {
+                var disc = _hudAtlas.Circle;
+                float border = Mathf.Min(radius, r.height / 2f, r.width / 2f);
+                _hud.Nine(r, border, disc, new Vector2(disc.width / 2f, disc.height / 2f), colour, true, true);
+            }
+            else if (_pass == HudPass.All) SportHud.Rounded(r, colour, radius);
         }
 
         GUIStyle _cardStyle;

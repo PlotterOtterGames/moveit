@@ -43,7 +43,7 @@ namespace MoveIt.Games.Paint
     /// a moustache or wings on themselves. The picture is framed on the player, so the hands line up with their image.
     /// While nobody paints, the framing follows the player, and the painting moves with it.
     /// </summary>
-    public sealed class PaintGame : MonoBehaviour
+    public sealed partial class PaintGame : MonoBehaviour
     {
         public enum Mode { Paper, Camera }
 
@@ -78,6 +78,8 @@ namespace MoveIt.Games.Paint
             public readonly CursorRope Rope = new CursorRope(6f);
             /// <summary>Seen by the camera, through single unsure frames.</summary>
             public readonly HandPresence Presence = new HandPresence();
+            /// <summary>Local time of the last sample the camera AI was sure of (<see cref="sureVisibility"/>).</summary>
+            public double LastSureAt = double.NegativeInfinity;
             /// <summary>Where this hand's cursor is this frame (HUD pixels), how fast it moves (HUD pixels a second,
             /// y down), and whether it is shown.</summary>
             public Vector2 Cursor, Velocity;
@@ -94,6 +96,46 @@ namespace MoveIt.Games.Paint
             /// <summary>The bucket: the area under the hand, how long it has rested there, the last area it filled.</summary>
             public int FillUnder = -1, FillDone = -1;
             public float FillLinger;
+            /// <summary>Brush strokes: this hand's strokes (cut at rests), the line shown while one is drawn (HUD px) and
+            /// its ribbons.</summary>
+            public readonly StrokeRecorder Recorder = new StrokeRecorder();
+            public readonly List<Vector2> LivePath = new List<Vector2>();
+            public readonly List<Layer> Live = new List<Layer>();
+            /// <summary>The brush went down and the hand rested there: a dab, if it goes away without drawing.</summary>
+            public bool DotPending;
+            public Vector2 DotAt;
+        }
+
+        /// <summary>One ribbon of a stroke being drawn or settling (the neon has two, symmetry doubles them).</summary>
+        sealed class Layer
+        {
+            public readonly RibbonMesh Mesh = new RibbonMesh("Paint stroke");
+            public PaintRibbon.Style Style;
+            public int Pass;
+            public bool Mirrored, Inside;
+            /// <summary>Its path as last built (canvas px, points at most a third of a width apart) and the colouring
+            /// page's area at each point.</summary>
+            public readonly List<Vector2> Path = new List<Vector2>();
+            public readonly List<int> Areas = new List<int>();
+        }
+
+        /// <summary>A finished stroke turning from the line as it was drawn into the line it settled as, then painted in
+        /// (canvas pixels).</summary>
+        sealed class Settling
+        {
+            public readonly List<Vector2> From = new List<Vector2>(), To = new List<Vector2>(), Now = new List<Vector2>();
+            public readonly List<Layer> Layers = new List<Layer>();
+            public float Start, Duration, Seconds;
+            public StrokeKind Kind;
+            public BrushSettings Brush;
+        }
+
+        /// <summary>A little sparkle along a stroke that just settled (HUD px).</summary>
+        struct Glint
+        {
+            public Vector2 At;
+            public float Start, Size;
+            public Color Color;
         }
 
         struct Pop
@@ -109,6 +151,14 @@ namespace MoveIt.Games.Paint
         [SerializeField, Tooltip("Tundu/Fx, premultiplied (One, OneMinusSrcAlpha): the painting.")] Material canvasMaterial;
         [SerializeField, Tooltip("Tundu/Fx, alpha blended: colouring page lines.")] Material lineArtMaterial;
         [SerializeField, Tooltip("Tundu/Brush: stamps into the painting.")] Material brushMaterial;
+        [SerializeField, Tooltip("Tundu/PaintStroke with tools/paint/art.py's paint_strokes.png: brush strokes into the painting.")]
+        Material strokeMaterial;
+        [Header("The studio (tools/paint/art.py)")]
+        [SerializeField, Tooltip("The HUD's pictures, and their rectangles.")] Texture2D uiSheet;
+        [SerializeField] TextAsset uiJson;
+        [SerializeField, Tooltip("The room round the paper (paper mode).")] Texture2D studioTexture;
+        [SerializeField, Tooltip("The drawing board the paper lies on (nine pieces).")] Texture2D boardTexture;
+        [SerializeField, Tooltip("Drawing paper's grain (multiplied over the sheet's colour, repeated).")] Texture2D paperTexture;
 
         [Header("The paper (HUD pixels of a 1080 px tall screen)")]
         [SerializeField, Tooltip("HUD pixels per torso length: a hand's place on the paper is its place around the body. " +
@@ -145,6 +195,15 @@ namespace MoveIt.Games.Paint
         float holdStillSpeed = 1.6f;
         [SerializeField, Tooltip("An arm within this many degrees of hanging straight down is resting (brush up).")]
         float restAngle = 35f;
+        [SerializeField, Tooltip("A wrist sample this visible or more is one the camera AI is sure of (it caps the visibility " +
+                                 "by its own trust in the spot, and holds back the samples it doubts). Only sure moments put " +
+                                 "the brush down or count toward a rest.")]
+        float sureVisibility = 0.6f;
+        [SerializeField, Tooltip("...and the hand counts as sure until this long after the last such sample (seconds).")]
+        float sureWithin = 0.12f;
+        [SerializeField, Tooltip("While a hand paints it is kept this long without a usable sample (seconds; else 0.3): a " +
+                                 "few unsure frames in the middle of a circle no longer end the stroke.")]
+        float paintingGrace = 0.6f;
 
         [Header("The end of a stroke")]
         [SerializeField, Tooltip("When the brush lifts because the hand left, the fast movement just before (torso lengths " +
@@ -158,6 +217,12 @@ namespace MoveIt.Games.Paint
         float wetSeconds = 0.5f;
         [SerializeField, Tooltip("...the easy way: longer, a child's arm sinks slowly.")]
         float easyWetSeconds = 1.2f;
+
+        [Header("Brush strokes")]
+        [SerializeField, Tooltip("A finished stroke turns into its clean line over this long (seconds)...")]
+        float settleSeconds = 0.2f;
+        [SerializeField, Tooltip("...and into an exact shape (a line, a circle, a polygon...) over this long.")]
+        float snapSeconds = 0.32f;
 
         [Header("Two hands: the other hand is the switch")]
         [SerializeField, Tooltip("The switch turns on when the free hand's wrist is this high above the hips " +
@@ -198,8 +263,12 @@ namespace MoveIt.Games.Paint
         const float WayHoldSeconds = 1f;
 
         public Mode CurrentMode { get; private set; } = Mode.Paper;
-        /// <summary>How the brush goes down: the easy way or with two hands. Remembered on the box.</summary>
-        public PaintWay Way { get; private set; } = PaintWay.Easy;
+        /// <summary>How the brush goes down and what it paints (<see cref="PaintWay"/>). Remembered on the box.</summary>
+        public PaintWay Way { get; private set; } = PaintWay.Strokes;
+        /// <summary>Each stroke settles clean (brush strokes), else the paint goes exactly where the hand went (free).</summary>
+        public bool Shaped => Way == PaintWay.Strokes || Way == PaintWay.StrokesTwoHands;
+        /// <summary>One hand paints while the other is raised (two hands), else either hand paints once it is raised.</summary>
+        public bool Switched => Way == PaintWay.TwoHands || Way == PaintWay.StrokesTwoHands;
         public int ColorIndex { get; private set; }
         public PaintTool Tool { get; private set; } = PaintTool.Marker;
         public int SizeIndex { get; private set; } = 1;
@@ -219,8 +288,10 @@ namespace MoveIt.Games.Paint
         public bool RightHanded { get; private set; } = true;
         /// <summary>Two hands: the free hand is raised, the brush paints.</summary>
         public bool SwitchOn { get; private set; }
-        /// <summary>Strokes started since the game opened (the hints go away after a few).</summary>
+        /// <summary>Strokes since the game opened (the hints go away after a few): brush strokes count as they settle.</summary>
         public int StrokeCount { get; private set; }
+        /// <summary>Brush strokes: what each stroke settled as, oldest first (the last 200; for the tests and the log).</summary>
+        public readonly List<StrokeKind> SettledKinds = new List<StrokeKind>();
         /// <summary>Colouring pages finished since the game opened.</summary>
         public int PicturesFinished { get; private set; }
         /// <summary>Where the paper is on the screen (HUD pixels of a 1080 px tall screen); in camera mode the whole screen.</summary>
@@ -231,9 +302,11 @@ namespace MoveIt.Games.Paint
         public string LastPhoto { get; private set; }
 
         PaintCanvas _paperCanvas, _cameraCanvas;
-        Material _bg, _canvasMat, _lineMat, _brush, _shadowMat;
+        Material _bg, _canvasMat, _lineMat, _brush, _shadowMat, _stroke;
         Mesh _quad;
-        Transform _bgQuad, _canvasQuad, _lineQuad, _shadowQuad;
+        Transform _bgQuad, _canvasQuad, _lineQuad, _shadowQuad, _studioQuad, _boardQuad, _boardShadow;
+        Mesh _boardMesh;
+        Material _studioMat, _boardMat, _boardShadowMat;
         Texture2D[] _pages;
         Task<PageRegions>[] _pageRegions;
         RenderTexture[] _parked;
@@ -266,10 +339,11 @@ namespace MoveIt.Games.Paint
         MotionDebugOverlay _mirror;
         bool _mirrorWasVisible;
         float _mirrorSize;
-        GUIStyle _round, _label, _caption;
         int _photoCount;
         double _lastBodySample;
-        const string RightHandedKey = "paint.rightHanded", WayKey = "paint.way";
+        // (the way is remembered under a new key since brush strokes became the default: a box that had the easy way
+        // because it was the default gets brush strokes)
+        const string RightHandedKey = "paint.rightHanded", WayKey = "paint.way2";
 
         Hand BrushHand => RightHanded ? _right : _left;
         Hand FreeHand => RightHanded ? _left : _right;
@@ -292,6 +366,7 @@ namespace MoveIt.Games.Paint
 
         void Start()
         {
+            useGUILayout = false;   // OnGUI uses no GUILayout: no layout event before every repaint
             _hands = new[] { _right, _left };
             _bodyHands = BodyHands.Instance != null ? BodyHands.Instance : FindAnyObjectByType<BodyHands>();
             // The skeleton mirror lives on the app-wide motion rig: small in the corner beside the paper (a child sees
@@ -307,10 +382,26 @@ namespace MoveIt.Games.Paint
             _canvasMat = new Material(canvasMaterial);
             _lineMat = new Material(lineArtMaterial);
             _brush = new Material(brushMaterial);
+            if (strokeMaterial != null) _stroke = new Material(strokeMaterial);
             _shadowMat = new Material(lineArtMaterial);
             _shadowMat.SetTexture("_BaseMap", Texture2D.whiteTexture);
             _shadowMat.SetColor("_BaseColor", new Color(0f, 0f, 0f, 0.3f));
             _quad = MakeQuadMesh();
+            _studioMat = new Material(backgroundMaterial);
+            _studioMat.SetTexture("_BaseMap", studioTexture != null ? studioTexture : Texture2D.whiteTexture);
+            _studioMat.SetColor("_BaseColor", studioTexture != null ? Color.white : Brand.Current.BackgroundColor);
+            _boardMat = new Material(lineArtMaterial);
+            _boardMat.SetTexture("_BaseMap", boardTexture != null ? boardTexture : Texture2D.whiteTexture);
+            _boardMat.SetColor("_BaseColor", boardTexture != null ? Color.white : new Color(0.85f, 0.6f, 0.36f));
+            _boardShadowMat = new Material(_boardMat);
+            _boardShadowMat.SetColor("_BaseColor", new Color(0.05f, 0.12f, 0.2f, 0.28f));
+            _boardMesh = new Mesh { name = "Paint board" };
+            _boardMesh.MarkDynamic();
+            _studioQuad = CreateQuad("Studio", _studioMat, -4);
+            _boardShadow = CreateQuad("Board shadow", _boardShadowMat, -3);
+            _boardShadow.GetComponent<MeshFilter>().sharedMesh = _boardMesh;
+            _boardQuad = CreateQuad("Board", _boardMat, -2);
+            _boardQuad.GetComponent<MeshFilter>().sharedMesh = _boardMesh;
             _shadowQuad = CreateQuad("Paper shadow", _shadowMat, -1);
             _bgQuad = CreateQuad("Background", _bg, 0);
             _canvasQuad = CreateQuad("Painting", _canvasMat, 1);
@@ -324,7 +415,7 @@ namespace MoveIt.Games.Paint
             _right.Tint = Brand.Current.PlayerColor(0);
             _photoCount = Directory.Exists(PhotoDir) ? Directory.GetFiles(PhotoDir, "*.png").Length : 0;
             RightHanded = PlayerPrefs.GetInt(RightHandedKey, 1) == 1;
-            Way = PlayerPrefs.GetInt(WayKey, 0) == 1 ? PaintWay.TwoHands : PaintWay.Easy;
+            Way = (PaintWay)Mathf.Clamp(PlayerPrefs.GetInt(WayKey, (int)PaintWay.Strokes), 0, 3);
 
             _brushLoop = gameObject.AddComponent<AudioSource>();
             _brushLoop.clip = Resources.Load<AudioClip>("Sfx/paint_brush");
@@ -340,7 +431,7 @@ namespace MoveIt.Games.Paint
             Layout();
             _introUntil = Time.unscaledTime + 9f;
             GameAudio.PlayMusic("paint");
-            Debug.Log($"[Paint] Ready: {_pages.Length} colouring pages, paper {paperWidth}x{paperHeight}, {(Way == PaintWay.Easy ? "the easy way" : "two hands")}");
+            Debug.Log($"[Paint] Ready: {_pages.Length} colouring pages, paper {paperWidth}x{paperHeight}, {Way}");
         }
 
         void OnDestroy()
@@ -361,8 +452,15 @@ namespace MoveIt.Games.Paint
                         rt.Release();
                         Destroy(rt);
                     }
-            foreach (var m in new[] { _bg, _canvasMat, _lineMat, _brush, _shadowMat })
+            foreach (var m in new[] { _bg, _canvasMat, _lineMat, _brush, _shadowMat, _stroke, _studioMat, _boardMat, _boardShadowMat })
                 if (m != null) Destroy(m);
+            if (_boardMesh != null) Destroy(_boardMesh);
+            _hud?.Dispose();
+            foreach (var layer in _spareLayers) layer.Mesh.Destroy();
+            foreach (var hand in new[] { _left, _right })
+                foreach (var layer in hand.Live) layer.Mesh.Destroy();
+            foreach (var settling in _settling)
+                foreach (var layer in settling.Layers) layer.Mesh.Destroy();
             if (_quad != null) Destroy(_quad);
         }
 
@@ -390,6 +488,7 @@ namespace MoveIt.Games.Paint
                 }
                 foreach (var hand in _hands) UpdateHand(hand, body, dt);
             }
+            UpdateStrokes();
             Canvas.Dry();
             Canvas.Flush();
             Canvas.Present();
@@ -457,7 +556,9 @@ namespace MoveIt.Games.Paint
 
             bool rightSeen = _right.Presence.Sample(body.Visibility[(int)_right.Wrist], now);
             bool leftSeen = _left.Presence.Sample(body.Visibility[(int)_left.Wrist], now);
-            if (Way == PaintWay.TwoHands)
+            if (rightSeen && body.Visibility[(int)_right.Wrist] >= sureVisibility) _right.LastSureAt = now;
+            if (leftSeen && body.Visibility[(int)_left.Wrist] >= sureVisibility) _left.LastSureAt = now;
+            if (Switched)
             {
                 var free = FreeHand;
                 bool freeSeen = free == _left ? leftSeen : rightSeen;
@@ -477,7 +578,9 @@ namespace MoveIt.Games.Paint
         void UpdateHand(Hand hand, Body body, float dt)
         {
             double now = Time.unscaledTimeAsDouble;
-            bool tracked = body != null && hand.Presence.Tracked(now) && hand.Track.HasSample && _scale > 1f;
+            double grace = hand.Pen.State == PenState.Painting ? paintingGrace : HandPresence.Grace;
+            bool tracked = body != null && hand.Presence.Tracked(now, grace) && hand.Track.HasSample && _scale > 1f;
+            bool sure = now - hand.LastSureAt <= sureWithin;
             Vector2 pos = hand.Cursor;
             bool switchAt = false;
             if (!tracked)
@@ -498,13 +601,14 @@ namespace MoveIt.Games.Paint
             bool onScreen = tracked && pos.x >= 0f && pos.x <= _guiWidth && pos.y >= 0f && pos.y <= GameHud.Height;
             bool resting = tracked && IsResting(body, hand);
             int change;
-            if (Way == PaintWay.Easy) change = hand.Pen.UpdateEasy(now, onScreen, pos, InsidePaper(pos), resting, _scale);
+            if (!Switched) change = hand.Pen.UpdateEasy(now, onScreen, pos, InsidePaper(pos), resting, _scale, sure);
             else if (hand == BrushHand) change = hand.Pen.UpdateSwitch(tracked, pos, onScreen, InsidePaper(pos) >= 0f, resting, switchAt);
             else change = hand.Pen.UpdatePointer(onScreen && !resting, pos);   // the switch hand points, it never paints
             hand.Cursor = pos;
             hand.CursorVisible = hand.Pen.Visible;
             Dwell(hand, hand.CursorVisible ? ButtonAt(pos, hand.Hover) : null, dt);
-            Apply(hand, change, pos, dt);
+            if (Shaped) ApplyStrokes(hand, change, pos, dt, sure);
+            else Apply(hand, change, pos, dt);
         }
 
         /// <summary>Development without a camera: the mouse is the brush, its button puts it down.</summary>
@@ -527,7 +631,8 @@ namespace MoveIt.Games.Paint
             int change = hand.Pen.UpdateMouse(pos, onScreen, onScreen && InsidePaper(pos) >= 0f, held);
             hand.Cursor = pos;
             hand.CursorVisible = onScreen;
-            Apply(hand, change, pos, dt);
+            if (Shaped) ApplyStrokes(hand, change, pos, dt);
+            else Apply(hand, change, pos, dt);
             var button = onScreen ? ButtonAt(pos, null) : null;
             if (button != null && mouse != null && mouse.leftButton.wasPressedThisFrame) Press(button);
             hand.Hover = button;
@@ -630,6 +735,397 @@ namespace MoveIt.Games.Paint
             Debug.Log($"[Paint] Stroke ends: {hand.Stroke.Distance:0} px, tail of {wiped} stamps wiped");
         }
 
+        // ---------------------------------------------------------------- brush strokes
+
+        readonly List<Settling> _settling = new List<Settling>();
+        readonly Stack<Settling> _spareSettling = new Stack<Settling>();
+        readonly Stack<Layer> _spareLayers = new Stack<Layer>();
+        readonly List<Glint> _glints = new List<Glint>();
+        readonly ShapedStroke _shaped = new ShapedStroke();
+        readonly List<Vector2> _path = new List<Vector2>(1024);
+        readonly BrushStroke _dabs = new BrushStroke(23);
+
+        /// <summary>
+        /// Brush strokes, one frame of a hand. The brush goes down and lifts as the easy way's does; while it is down the
+        /// hand's points go into its stroke, a rest ends the stroke (it settles) and moving on begins the next one from
+        /// there; when the brush lifts, the arm's leaving is taken back (as the easy way wipes its wet paint) and the
+        /// stroke settles. The bucket works as it does the easy way.
+        /// </summary>
+        void ApplyStrokes(Hand hand, int change, Vector2 hud, float dt, bool sure = true)
+        {
+            float now = Time.unscaledTime;
+            var rec = hand.Recorder;
+            if (change > 0)
+            {
+                _introUntil = Mathf.Min(_introUntil, now + 0.5f);
+                hand.History.Clear();
+                if (Tool == PaintTool.Fill)
+                {
+                    hand.FillUnder = hand.FillDone = -1;
+                    hand.FillLinger = 0f;
+                    PushUndo();
+                    FillAt(hand, HudToCanvas(hud));
+                }
+                else
+                {
+                    rec.Begin(hud, now, _scale);
+                    hand.DotPending = false;
+                    GameAudio.Sfx("paint_down", 0.35f);
+                    Debug.Log($"[Paint] Stroke starts at {HudToCanvas(hud)} ({Tool}, colour {ColorIndex}, {(hand == _left ? "left" : "right")} hand, " +
+                              (Switched ? "the switch)" : $"arrived by {hand.Pen.LastArrival})"));
+                }
+            }
+            else if (change < 0)
+            {
+                if (rec.Recording)
+                {
+                    var why = hand.Pen.LastLift;
+                    if (why != PenLift.Switch)   // (a deliberate stop, the mouse's button: the stroke ends as it is)
+                    {
+                        bool down = why != PenLift.OffPaper || hud.y > _paper.yMax - 0.05f * _scale;
+                        float since = PaintPen.LeavingSince(hand.History, now, leavingSpeed * _scale, droppingSpeed * _scale, down);
+                        if (!float.IsPositiveInfinity(since)) rec.TrimFrom(since);
+                    }
+                    FinishStroke(hand, lifted: true);
+                }
+                // raised, held still, lowered without drawing: a dab where it rested (eyes, buttons, dots)
+                if (hand.DotPending) SettleDot(hand);
+                hand.DotPending = false;
+                rec.Clear();
+                hand.LivePath.Clear();
+            }
+            if (hand.Pen.State != PenState.Painting) return;
+            _lastPaintAt = now;
+            if (Tool == PaintTool.Fill)
+            {
+                FillWhereItRests(hand, HudToCanvas(hud), dt);
+                return;
+            }
+            hand.History.Add(new PenTrace { Time = now, Speed = hand.Velocity.magnitude, Down = hand.Velocity.y });
+            if (hand.History.Count > 240) hand.History.RemoveAt(0);
+            switch (rec.Add(hud, now, sure))
+            {
+                case StrokeEvent.Paused:
+                    FinishStroke(hand, lifted: false);
+                    break;
+                case StrokeEvent.Resumed:
+                    hand.History.Clear();
+                    break;
+            }
+        }
+
+        /// <summary>
+        /// A hand's stroke is finished (it rested, or the brush lifted): cleaned up (<see cref="StrokeShaper"/>), and it
+        /// starts turning from the line shown into the line it settled as (<see cref="UpdateStrokes"/> paints it in).
+        /// </summary>
+        void FinishStroke(Hand hand, bool lifted)
+        {
+            var rec = hand.Recorder;
+            float now = Time.unscaledTime;
+            if (lifted) rec.End();
+            // the arm dropping right after a rest: nothing new was drawn (the drop's slow start is what the leaving rule
+            // leaves: on the box the scripted arm's was 73 px; a stroke from a rest that ends by the brush lifting, without
+            // a rest at its end, is that drop unless it is long)
+            if (rec.FromRest && rec.Length < (lifted ? 0.22f : 0.1f) * _scale) return;
+            StrokeShaper.Shape(rec.Points, _scale, _shaped);
+            if (_shaped.Kind == StrokeKind.Dot)
+            {
+                // the hand rested where the brush went down: a dab, if it goes away from there without drawing
+                if (!lifted && !rec.FromRest)
+                {
+                    hand.DotPending = true;
+                    hand.DotAt = _shaped.Points[0];
+                }
+                return;
+            }
+            hand.DotPending = false;
+            rec.Live(now, hand.LivePath);
+
+            var s = _spareSettling.Count > 0 ? _spareSettling.Pop() : new Settling();
+            ToCanvas(hand.LivePath, s.From);
+            ToCanvas(_shaped.Points, s.To);
+            s.Now.Clear();
+            s.Kind = _shaped.Kind;
+            s.Brush = Settings;
+            s.Start = now;
+            s.Seconds = Mathf.Max(0.05f, now - rec.StartTime);
+            s.Duration = _shaped.Kind == StrokeKind.Dot ? 0f : _shaped.Snapped ? snapSeconds : settleSeconds;
+            Layers(s.Layers, s.Brush, !Ribbons(s.Brush.Tool));
+            foreach (var l in s.Layers) l.Style.Closed = _shaped.Closed;   // (round its start: no seam)
+            _settling.Add(s);
+            hand.LivePath.Clear();
+            Counted(_shaped.Kind);
+
+            // a glint here and there along it, a chime (a little more for an exact shape)
+            float length = StrokeShaper.Length(_shaped.Points);
+            int glints = _shaped.Kind == StrokeKind.Dot ? 1 : Mathf.Clamp(Mathf.RoundToInt(length / (0.32f * _scale)), 2, 9);
+            for (int i = 0; i < glints; i++)
+            {
+                var at = glints == 1 ? _shaped.Points[0] : StrokeShaper.At(_shaped.Points, (i + 0.5f) / glints);
+                _glints.Add(new Glint { At = at, Start = now + s.Duration * 0.6f + i * 0.035f, Size = _shaped.Snapped ? 36f : 26f, Color = new Color(1f, 0.84f, 0.3f) });
+            }
+            if (_glints.Count > 60) _glints.RemoveRange(0, _glints.Count - 60);
+            if (_shaped.Snapped)
+            {
+                GameAudio.Sfx("paint_snap", 0.75f, 1f + 0.06f * (int)_shaped.Kind);
+                if (_shaped.Closed) _pops.Add(new Pop { At = Centre(_shaped.Points), Start = now + s.Duration * 0.7f, Color = s.Brush.Color });
+            }
+            else if (_shaped.Kind != StrokeKind.Dot) GameAudio.Sfx("paint_settle", 0.55f, 1f, 0.06f);
+            Debug.Log($"[Paint] Stroke settles as {_shaped.Kind}{(_shaped.Corners > 0 ? $" ({_shaped.Corners} corners)" : "")}: " +
+                      $"{rec.Points.Count} points, {rec.Length:0} px, {(lifted ? "the brush lifted" : "a rest")}");
+        }
+
+        /// <summary>A dab where the hand rested (raised, held still, lowered without drawing).</summary>
+        void SettleDot(Hand hand)
+        {
+            float now = Time.unscaledTime;
+            var s = _spareSettling.Count > 0 ? _spareSettling.Pop() : new Settling();
+            s.From.Clear();
+            s.To.Clear();
+            s.Now.Clear();
+            s.To.Add(HudToCanvas(hand.DotAt));
+            s.Kind = StrokeKind.Dot;
+            s.Brush = Settings;
+            s.Start = now;
+            s.Seconds = 0.1f;
+            s.Duration = 0f;
+            foreach (var l in s.Layers) _spareLayers.Push(l);
+            s.Layers.Clear();
+            _settling.Add(s);
+            _glints.Add(new Glint { At = hand.DotAt, Start = now, Size = 28f, Color = new Color(1f, 0.84f, 0.3f) });
+            GameAudio.Sfx("paint_stamp", 0.45f, 1.25f);
+            Counted(StrokeKind.Dot);
+            Debug.Log($"[Paint] A dab at {s.To[0]}");
+        }
+
+        void Counted(StrokeKind kind)
+        {
+            StrokeCount++;
+            SettledKinds.Add(kind);
+            if (SettledKinds.Count > 200) SettledKinds.RemoveAt(0);
+        }
+
+        static Vector2 Centre(List<Vector2> pts)
+        {
+            Vector2 sum = Vector2.zero;
+            int n = pts.Count > 1 && pts[0] == pts[pts.Count - 1] ? pts.Count - 1 : pts.Count;
+            for (int i = 0; i < n; i++) sum += pts[i];
+            return sum / Mathf.Max(1, n);
+        }
+
+        void ToCanvas(List<Vector2> hud, List<Vector2> canvas)
+        {
+            canvas.Clear();
+            foreach (var p in hud) canvas.Add(HudToCanvas(p));
+        }
+
+        /// <summary>Does the tool paint ribbons (the others put their stamps along the stroke when it settles)?</summary>
+        static bool Ribbons(PaintTool tool) =>
+            tool == PaintTool.Marker || tool == PaintTool.Rainbow || tool == PaintTool.Neon || tool == PaintTool.Eraser;
+
+        /// <summary>
+        /// The ribbons a stroke of this tool is made of: the brush (gouache), the rainbow (gouache whose hue goes round),
+        /// the neon (a soft glow and a bright core), the eraser (a felt tip that erases); the other tools show a thin
+        /// guide while drawn and put their stamps along the stroke when it settles. With symmetry each has its mirror.
+        /// </summary>
+        void Layers(List<Layer> layers, BrushSettings brush, bool live)
+        {
+            foreach (var l in layers) _spareLayers.Push(l);
+            layers.Clear();
+            void Add(StrokeTexture texture, float width, Color colour, int pass, bool rainbow = false)
+            {
+                for (int m = 0; m < (brush.Mirror ? 2 : 1); m++)
+                {
+                    var l = _spareLayers.Count > 0 ? _spareLayers.Pop() : new Layer();
+                    l.Style = new PaintRibbon.Style
+                    {
+                        Width = Mathf.Max(3f, width), Texture = texture, Color = colour, Rainbow = rainbow, RainbowPeriod = 900f,
+                        Linear = QualitySettings.activeColorSpace == ColorSpace.Linear,
+                    };
+                    l.Pass = pass;
+                    l.Mirrored = m == 1;
+                    l.Inside = BrushStroke.StaysInside(brush.Tool) && brush.Regions != null;
+                    layers.Add(l);
+                }
+            }
+            float size = brush.Size;
+            switch (brush.Tool)
+            {
+                case PaintTool.Marker: Add(StrokeTexture.Paint, size * 1.15f, brush.Color, 0); break;
+                case PaintTool.Rainbow: Add(StrokeTexture.Paint, size * 1.15f, Color.white, 0, rainbow: true); break;
+                case PaintTool.Neon:
+                    Add(StrokeTexture.Soft, size * 3.2f, brush.Color.WithAlpha(0.5f), 0);
+                    Add(StrokeTexture.Felt, size * 0.45f, Color.Lerp(brush.Color, Color.white, 0.65f), 0);
+                    break;
+                case PaintTool.Eraser: Add(StrokeTexture.Felt, size * 2f, Color.white, 1); break;
+                default:
+                    if (live) Add(StrokeTexture.Felt, size * 0.3f, brush.Color.WithAlpha(0.45f), 0);
+                    break;
+            }
+        }
+
+        /// <summary>
+        /// The strokes on the canvas this frame: each hand's stroke being drawn (the line healing behind the hand), each
+        /// finished stroke turning into its clean line, and painted in when it has (one undo step each).
+        /// </summary>
+        void UpdateStrokes()
+        {
+            float now = Time.unscaledTime;
+            var canvas = Canvas;
+            if (_stroke != null)
+                foreach (var hand in _hands)
+                {
+                    var rec = hand.Recorder;
+                    if (!rec.Recording || rec.Points.Count < 2)
+                    {
+                        hand.LivePath.Clear();
+                        continue;
+                    }
+                    rec.Live(now, hand.LivePath);
+                    ToCanvas(hand.LivePath, _path);
+                    var brush = Settings;
+                    Layers(hand.Live, brush, true);
+                    Show(hand.Live, _path, brush, Mathf.Max(0.05f, now - rec.StartTime), canvas, live: true);
+                }
+            for (int i = 0; i < _settling.Count; i++)
+            {
+                var s = _settling[i];
+                float t = s.Duration <= 0f ? 1f : (now - s.Start) / s.Duration;
+                if (t < 1f)
+                {
+                    if (_stroke != null && s.Layers.Count > 0)
+                    {
+                        float k = 1f - (1f - t) * (1f - t) * (1f - t);
+                        StrokeShaper.Blend(s.From, s.To, k, Mathf.Clamp(Mathf.Max(s.From.Count, s.To.Count * 2), 16, 800), s.Now);
+                        Show(s.Layers, s.Now, s.Brush, s.Seconds, canvas, live: true);
+                    }
+                    continue;
+                }
+                PaintIn(s, canvas);
+                foreach (var l in s.Layers) _spareLayers.Push(l);
+                s.Layers.Clear();
+                _settling.RemoveAt(i--);
+                _spareSettling.Push(s);
+            }
+        }
+
+        /// <summary>Builds a stroke's ribbons along <paramref name="path"/> (canvas px) and shows them over the picture
+        /// this frame, or (<paramref name="live"/> false) paints them into it.</summary>
+        void Show(List<Layer> layers, List<Vector2> path, in BrushSettings brush, float seconds, PaintCanvas canvas, bool live)
+        {
+            if (_stroke == null || path.Count < 2) return;
+            var page = brush.Regions;
+            foreach (var l in layers)
+            {
+                var p = l.Path;
+                Densify(path, Mathf.Max(3f, l.Style.Width * 0.3f), p);
+                if (l.Mirrored)
+                    for (int i = 0; i < p.Count; i++) p[i] = new Vector2(canvas.Width - p[i].x, p[i].y);
+                l.Areas.Clear();
+                if (l.Inside && page != null)
+                {
+                    if (l.Mirrored)
+                        foreach (var q in p) l.Areas.Add(page.At(q.x, q.y));   // (the mirror colours whatever area it falls in)
+                    else PaintRibbon.Areas(page, p, brush.LineSlack, seconds / Mathf.Max(1, p.Count), l.Areas);
+                }
+                l.Mesh.Set(p, l.Style, l.Areas.Count > 0 ? l.Areas : null, canvas.Width, canvas.Height);
+                if (l.Mesh.Empty) continue;
+                if (live) canvas.ShowLive(l.Mesh.Mesh, _stroke, l.Pass);
+                else canvas.Commit(l.Mesh.Mesh, _stroke, l.Pass);
+            }
+        }
+
+        /// <summary>A settled stroke painted into the picture (one undo step): its ribbons, or the tool's stamps along it;
+        /// on a colouring page what it coloured counts, and an area that is mostly coloured fills up.</summary>
+        void PaintIn(Settling s, PaintCanvas canvas)
+        {
+            PushUndo();
+            var brush = s.Brush;
+            if (s.To.Count == 1 || !Ribbons(brush.Tool) || _stroke == null)
+            {
+                // a dab, or stamps along the stroke (stars, spray, glitter): the brush stroke's own, dry at once
+                _dabs.Begin(canvas, brush, s.To[0]);
+                for (int i = 1; i < s.To.Count; i++) _dabs.MoveTo(canvas, brush, s.To[i], 0f);
+                _dabs.End(canvas, brush);
+                foreach (int region in _dabs.Completed) AreaDone(region);
+                _dabs.Completed.Clear();
+                if (brush.Tool == PaintTool.Stamp) GameAudio.Sfx("paint_stamp", 0.7f, 1.1f);
+                return;
+            }
+            Show(s.Layers, s.To, brush, s.Seconds, canvas, live: false);
+            var page = brush.Regions;
+            if (page == null) return;
+            // what it coloured (the brush and the rainbow stay inside the lines), or what the eraser took away
+            float radius = brush.Size * 0.55f;
+            foreach (var l in s.Layers)
+            {
+                if (brush.Tool == PaintTool.Eraser)
+                {
+                    foreach (var q in l.Path) page.Uncover(q, radius * 2f);
+                    continue;
+                }
+                if (!l.Inside || l.Areas.Count != l.Path.Count) continue;
+                _touched.Clear();
+                for (int i = 0; i < l.Path.Count; i++)
+                {
+                    int area = l.Areas[i];
+                    if (area <= 0) continue;
+                    page.Cover(area, l.Path[i], radius);
+                    if (!_touched.Contains(area)) _touched.Add(area);
+                }
+                foreach (int area in _touched)
+                {
+                    if (page.Done(area) || !page.ShouldComplete(area)) continue;
+                    var fill = brush.Tool == PaintTool.Rainbow ? Color.HSVToRGB(UnityEngine.Random.value, 0.75f, 1f) : brush.Color;
+                    canvas.FillRegion(area, fill, behind: true);
+                    page.MarkDone(area);
+                    AreaDone(area);
+                }
+            }
+        }
+
+        /// <summary>The path with points added along long segments (a line or a polygon's side is two points), its own
+        /// points kept (corners stay corners).</summary>
+        static void Densify(List<Vector2> path, float step, List<Vector2> output)
+        {
+            output.Clear();
+            for (int i = 0; i < path.Count; i++)
+            {
+                if (i > 0)
+                {
+                    Vector2 a = path[i - 1], b = path[i];
+                    int extra = Mathf.Min(500, Mathf.FloorToInt(Vector2.Distance(a, b) / step));
+                    for (int k = 1; k <= extra; k++) output.Add(Vector2.Lerp(a, b, k / (extra + 1f)));
+                }
+                output.Add(path[i]);
+            }
+        }
+
+        readonly List<int> _touched = new List<int>();
+
+        /// <summary>Every stroke finished and painted in at once (before something changes the picture: undo, a sheet,
+        /// the mode...).</summary>
+        void FlushStrokes()
+        {
+            if (_hands == null) return;
+            foreach (var hand in _hands)
+            {
+                if (hand.Recorder.Recording) FinishStroke(hand, lifted: true);
+                hand.Recorder.Clear();
+                hand.LivePath.Clear();
+                hand.DotPending = false;
+            }
+            var canvas = Canvas;
+            foreach (var s in _settling)
+            {
+                PaintIn(s, canvas);
+                foreach (var l in s.Layers) _spareLayers.Push(l);
+                s.Layers.Clear();
+                _spareSettling.Push(s);
+            }
+            _settling.Clear();
+        }
+
         /// <summary>Areas of the colouring page a stroke just filled up: a sparkle on each, and is the picture finished?</summary>
         void Sparkle(Hand hand)
         {
@@ -705,6 +1201,7 @@ namespace MoveIt.Games.Paint
         void LiftAll()
         {
             if (_hands == null) return;
+            FlushStrokes();
             foreach (var hand in _hands)
             {
                 if (hand.TailPending) SettleTail(hand);
@@ -850,13 +1347,13 @@ namespace MoveIt.Games.Paint
             }
         }
 
-        /// <summary>The easy way (raise a hand and it paints) or two hands (one paints while the other is raised).</summary>
+        /// <summary>Brush strokes or free, either hand raised or two hands (one paints while the other is raised).</summary>
         public void SetWay(PaintWay way)
         {
             if (way == Way) return;
             LiftAll();
             Way = way;
-            PlayerPrefs.SetInt(WayKey, way == PaintWay.TwoHands ? 1 : 0);
+            PlayerPrefs.SetInt(WayKey, (int)way);
             PlayerPrefs.Save();
             ApplyWay();
             GameAudio.Sfx("ui_select", vary: 0f);
@@ -868,7 +1365,7 @@ namespace MoveIt.Games.Paint
         void ApplyWay()
         {
             SwitchOn = false;
-            float wet = Way == PaintWay.Easy ? easyWetSeconds : wetSeconds;
+            float wet = Switched ? wetSeconds : easyWetSeconds;
             if (_paperCanvas != null) _paperCanvas.WetSeconds = wet;
             if (_cameraCanvas != null) _cameraCanvas.WetSeconds = wet;
             ResetHandTracks();
@@ -1052,7 +1549,7 @@ namespace MoveIt.Games.Paint
                 if (_cameraCanvas == null)
                     _cameraCanvas = new PaintCanvas(cameraCanvasWidth, cameraCanvasHeight, _brush)
                     {
-                        WetSeconds = Way == PaintWay.Easy ? easyWetSeconds : wetSeconds,
+                        WetSeconds = Switched ? wetSeconds : easyWetSeconds,
                     };
                 if (_feed == null) _feed = CameraFeed.Request();
                 _cropValid = _framedSomeone = false;
@@ -1089,10 +1586,13 @@ namespace MoveIt.Games.Paint
             _lineQuad.gameObject.SetActive(paper && page >= 0);
             if (paper && page >= 0) _lineMat.SetTexture("_BaseMap", _pages[page]);
             _shadowQuad.gameObject.SetActive(paper);
+            _studioQuad.gameObject.SetActive(paper);
+            _boardQuad.gameObject.SetActive(paper);
+            _boardShadow.gameObject.SetActive(paper);
             if (paper)
             {
-                _bg.SetTexture("_BaseMap", Texture2D.whiteTexture);
-                _bg.SetTextureScale("_BaseMap", Vector2.one);
+                _bg.SetTexture("_BaseMap", paperTexture != null ? paperTexture : Texture2D.whiteTexture);
+                _bg.SetTextureScale("_BaseMap", paperTexture != null ? new Vector2(paperWidth / (float)paperTexture.width, paperHeight / (float)paperTexture.height) : Vector2.one);
                 _bg.SetTextureOffset("_BaseMap", Vector2.zero);
                 _bg.SetColor("_BaseColor", DarkPaper ? darkPaperColor : paperColor);
             }
@@ -1170,7 +1670,7 @@ namespace MoveIt.Games.Paint
                 if (kb.fKey.wasPressedThisFrame) SavePhoto();
                 if (kb.sKey.wasPressedThisFrame) NextSize();
                 if (kb.hKey.wasPressedThisFrame) SwapHands();
-                if (kb.tKey.wasPressedThisFrame) SetWay(Way == PaintWay.Easy ? PaintWay.TwoHands : PaintWay.Easy);
+                if (kb.tKey.wasPressedThisFrame) SetWay(NextWay);
                 for (int i = 0; i < ToolCount; i++)
                     if (kb[Key.Digit1 + i].wasPressedThisFrame) SelectTool((PaintTool)i);
             }
@@ -1187,12 +1687,22 @@ namespace MoveIt.Games.Paint
                 if (_okHeld >= WayHoldSeconds)
                 {
                     _okHeld = -1f;   // once per press
-                    SetWay(Way == PaintWay.Easy ? PaintWay.TwoHands : PaintWay.Easy);
+                    SetWay(NextWay);
                 }
             }
         }
 
         float _okHeld;
+
+        /// <summary>The way OK held (or T) changes to: brush strokes, brush strokes with two hands, free, free with two
+        /// hands, and round again.</summary>
+        PaintWay NextWay => Way switch
+        {
+            PaintWay.Strokes => PaintWay.StrokesTwoHands,
+            PaintWay.StrokesTwoHands => PaintWay.Easy,
+            PaintWay.Easy => PaintWay.TwoHands,
+            _ => PaintWay.Strokes,
+        };
 
         // ---------------------------------------------------------------- camera picture
 
@@ -1311,7 +1821,52 @@ namespace MoveIt.Games.Paint
             Place(_bgQuad, _paper);
             Place(_canvasQuad, _paper);
             Place(_lineQuad, _paper);
-            Place(_shadowQuad, new Rect(_paper.x + 10f, _paper.y + 14f, _paper.width, _paper.height));
+            Place(_shadowQuad, new Rect(_paper.x + 8f, _paper.y + 10f, _paper.width, _paper.height));
+            Place(_studioQuad, new Rect(0f, 0f, _guiWidth, GameHud.Height));
+            // the board: a little bigger than the paper, in nine pieces (its corners stay round), its shadow on the wall
+            var board = new Rect(_paper.x - 30f, _paper.y - 30f, _paper.width + 60f, _paper.height + 62f);
+            NineMesh(_boardMesh, board, 46f, 64f / 256f, w, h, origin);
+            _boardQuad.position = Vector3.zero;
+            _boardQuad.localScale = Vector3.one;
+            _boardShadow.position = new Vector3(14f / GameHud.Height * h, -18f / GameHud.Height * h, 0f);
+            _boardShadow.localScale = Vector3.one;
+        }
+
+        /// <summary>A picture stretched over a rectangle of the screen (HUD px) in nine pieces: corners
+        /// <paramref name="border"/> px on the screen, <paramref name="uvBorder"/> of the texture; the mesh in world space.</summary>
+        void NineMesh(Mesh mesh, Rect hud, float border, float uvBorder, float worldW, float worldH, Vector3 origin)
+        {
+            float X(float x) => origin.x + (x / _guiWidth - 0.5f) * worldW;
+            float Y(float y) => origin.y + (0.5f - y / GameHud.Height) * worldH;
+            float[] xs = { hud.xMin, hud.xMin + border, hud.xMax - border, hud.xMax };
+            float[] ys = { hud.yMin, hud.yMin + border, hud.yMax - border, hud.yMax };
+            float[] us = { 0f, uvBorder, 1f - uvBorder, 1f };
+            float[] vs = { 1f, 1f - uvBorder, uvBorder, 0f };
+            var verts = new Vector3[16];
+            var uvs = new Vector2[16];
+            var colours = new Color[16];
+            for (int j = 0; j < 4; j++)
+                for (int i = 0; i < 4; i++)
+                {
+                    verts[j * 4 + i] = new Vector3(X(xs[i]), Y(ys[j]), 0f);
+                    uvs[j * 4 + i] = new Vector2(us[i], vs[j]);
+                    colours[j * 4 + i] = Color.white;
+                }
+            var tris = new int[54];
+            int t = 0;
+            for (int j = 0; j < 3; j++)
+                for (int i = 0; i < 3; i++)
+                {
+                    int a = j * 4 + i;
+                    tris[t++] = a; tris[t++] = a + 1; tris[t++] = a + 5;
+                    tris[t++] = a; tris[t++] = a + 5; tris[t++] = a + 4;
+                }
+            mesh.Clear();
+            mesh.vertices = verts;
+            mesh.uv = uvs;
+            mesh.colors = colours;
+            mesh.triangles = tris;
+            mesh.RecalculateBounds();
         }
 
         // ---------------------------------------------------------------- layout
@@ -1367,7 +1922,7 @@ namespace MoveIt.Games.Paint
             if (CurrentMode == Mode.Paper && PageCount > 0) top.Add((ButtonKind.Page, holdSeconds + 0.1f, true));
             top.Add((ButtonKind.Size, quickHoldSeconds + 0.1f, true));
             top.Add((ButtonKind.Symmetry, holdSeconds, false));
-            if (Way == PaintWay.TwoHands) top.Add((ButtonKind.Hand, holdSeconds, false));
+            if (Switched) top.Add((ButtonKind.Hand, holdSeconds, false));
             top.Add((ButtonKind.Mode, bigHoldSeconds, false));
             top.Add((ButtonKind.Photo, bigHoldSeconds, false));
             float bw = 0.235f * s, bh = 0.215f * s, pitch = 0.262f * s;
@@ -1410,454 +1965,14 @@ namespace MoveIt.Games.Paint
             float target = 0f;
             foreach (var hand in _hands)
             {
-                if (hand.Pen.State != PenState.Painting || !hand.Stroke.Active || Tool == PaintTool.Stamp) continue;
+                bool active = Shaped ? hand.Recorder.Recording : hand.Stroke.Active;
+                if (hand.Pen.State != PenState.Painting || !active || Tool == PaintTool.Stamp) continue;
                 bool mouse = _bodyHands != null && _bodyHands.UsingMouse;
                 target = Mathf.Max(target, mouse ? 0.6f : Mathf.Clamp(hand.Velocity.magnitude / (2.7f * _scale), 0.15f, 1f));
             }
             _brushLevel = Mathf.MoveTowards(_brushLevel, target, dt * 4f);
             _brushLoop.volume = _brushLevel * GameAudio.SfxVolume * 0.45f;
             _brushLoop.pitch = 0.85f + 0.35f * _brushLevel;
-        }
-
-        // ---------------------------------------------------------------- drawing
-
-        void OnGUI()
-        {
-            float w = GameHud.Begin();
-            EnsureStyles();
-            var brand = Brand.Current;
-            bool camera = CurrentMode == Mode.Camera;
-
-            if (camera && (_feed == null || !_feed.IsLive))
-                GameHud.Text(new Rect(0, 470, w, 80), PaintStrings.WaitingCamera, GameHud.Medium);
-
-            var panel = brand.SurfaceColor;
-            panel.a = camera ? 0.6f : 1f;
-            Panel(_toolBar, panel);
-            Panel(_colorBar, panel);
-            Panel(_topBar, panel);
-            foreach (var b in _buttons) DrawButton(b, brand);
-
-            if (Mirror) DrawSymmetryAxis();
-            DrawProgress(brand);
-            DrawPops();
-            foreach (var hand in _hands) DrawCursor(hand);
-
-            float now = Time.unscaledTime;
-            if (now < _celebrateUntil) DrawCelebration(w, brand);
-            else if (now < _introUntil) DrawIntro(brand);
-            if (now < _toastUntil)
-            {
-                var r = new Rect(w * 0.5f - 500f, 1014f, 1000f, 58f);
-                Panel(r, new Color(0f, 0f, 0f, 0.7f));
-                GameHud.Text(r, _toast, GameHud.Small);
-            }
-            else DrawStatus(w);
-            DrawWay(brand);
-            if (_flash > 0f) GameHud.Box(new Rect(0, 0, w, GameHud.Height), _flashColor.WithAlpha(Mathf.Clamp01(_flash) * 0.85f));
-        }
-
-        void DrawButton(Button b, Brand brand)
-        {
-            bool selected = b.Kind switch
-            {
-                ButtonKind.Tool => (int)Tool == b.Index,
-                ButtonKind.Color => ColorIndex == b.Index,
-                ButtonKind.Symmetry => Mirror,
-                ButtonKind.Page => PageIndex >= 0,
-                _ => false,
-            };
-            var r = b.Rect;
-            float progress = Math.Max(Progress(_left, b), Progress(_right, b));
-            float k = _scale / ReferenceScale;
-
-            if (b.Kind == ButtonKind.Color)
-            {
-                // a pot of paint: a darker rim, the paint, a shine; the chosen one bigger in a white ring
-                float d = r.width * (selected ? 1f : 0.82f);
-                var c = Around(r.center, d);
-                var color = Palette[b.Index];
-                if (selected) Icon(Around(r.center, d + 12f * k), PaintArt.Disc, Color.white);
-                Icon(c, PaintArt.Disc, Color.Lerp(color, new Color(0.05f, 0.06f, 0.14f), 0.35f));
-                Icon(Around(r.center, d - 12f * k), PaintArt.Disc, color);
-                Icon(c, PaintArt.IconTexture(PaintArt.Icon.Shine), Color.white);
-                if (progress > 0f) Icon(Around(r.center, d * 0.6f * progress), PaintArt.Disc, Color.white.WithAlpha(0.85f));
-                return;
-            }
-
-            Panel(r, selected ? brand.PrimaryColor : new Color(1f, 1f, 1f, 0.12f));
-            if (progress > 0f)
-                GameHud.Box(new Rect(r.x + 6f, r.yMax - 6f - (r.height - 12f) * progress, r.width - 12f, (r.height - 12f) * progress), new Color(1f, 1f, 1f, 0.35f));
-            var paint = Palette[ColorIndex];
-            var ink = selected ? brand.BackgroundColor : Color.white;
-            float iconSize = b.Kind == ButtonKind.Tool ? r.width * 0.74f : r.height * 0.56f;
-            var iconRect = b.Kind == ButtonKind.Tool ? Around(r.center, iconSize) : new Rect(r.center.x - iconSize * 0.5f, r.y + r.height * 0.08f, iconSize, iconSize);
-            switch (b.Kind)
-            {
-                case ButtonKind.Tool:
-                    switch ((PaintTool)b.Index)
-                    {
-                        case PaintTool.Marker: Icon(iconRect, PaintArt.IconTexture(PaintArt.Icon.Brush), paint); break;
-                        case PaintTool.Rainbow: Icon(iconRect, PaintArt.IconTexture(PaintArt.Icon.Rainbow), Color.white); break;
-                        case PaintTool.Spray: Icon(iconRect, PaintArt.IconTexture(PaintArt.Icon.Spray), paint); break;
-                        case PaintTool.Neon: Icon(iconRect, PaintArt.IconTexture(PaintArt.Icon.Neon), paint); break;
-                        case PaintTool.Glitter: Icon(iconRect, PaintArt.IconTexture(PaintArt.Icon.Glitter), Color.Lerp(paint, Color.white, 0.5f)); break;
-                        case PaintTool.Stamp:
-                            GUI.color = paint;
-                            GUI.DrawTextureWithTexCoords(Shrink(iconRect, 0.9f), PaintArt.BrushAtlas, PaintArt.ShapeUv(StampShape));
-                            GUI.color = Color.white;
-                            break;
-                        case PaintTool.Eraser: Icon(iconRect, PaintArt.IconTexture(PaintArt.Icon.Eraser), Color.white); break;
-                        case PaintTool.Fill:
-                            Icon(iconRect, PaintArt.IconTexture(PaintArt.Icon.Fill), Color.white);
-                            Icon(new Rect(iconRect.x + 4f * k, iconRect.yMax - 30f * k, 26f * k, 26f * k), PaintArt.Disc, paint);
-                            break;
-                    }
-                    return;
-                case ButtonKind.Size:
-                {
-                    float d = Mathf.Min(BrushHudSize, r.height * 0.5f);
-                    Icon(Around(new Vector2(r.center.x, r.y + r.height * 0.36f), d), PaintArt.Disc, ink);
-                    Label(r, SizeNames[SizeIndex], ink);
-                    return;
-                }
-                case ButtonKind.Undo: Icon(iconRect, PaintArt.IconTexture(PaintArt.Icon.Undo), ink); Label(r, PaintStrings.Undo, ink); return;
-                case ButtonKind.Symmetry: Icon(iconRect, PaintArt.IconTexture(PaintArt.Icon.Symmetry), Color.white); Label(r, PaintStrings.Symmetry, ink); return;
-                case ButtonKind.Hand:
-                    // the painting hand; the icon is a right hand, mirrored for the left
-                    GUI.color = ink;
-                    GUI.DrawTextureWithTexCoords(iconRect, PaintArt.IconTexture(PaintArt.Icon.Hand),
-                        RightHanded ? new Rect(0f, 0f, 1f, 1f) : new Rect(1f, 0f, -1f, 1f));
-                    GUI.color = Color.white;
-                    Label(r, PaintStrings.HandButton(RightHanded), ink);
-                    return;
-                case ButtonKind.Page:
-                    Icon(iconRect, PaintArt.IconTexture(PaintArt.Icon.Page), Color.white);
-                    Label(r, PageIndex < 0 ? PaintStrings.Page : $"{PaintStrings.Page} {PageIndex + 1}/{PageCount}", ink);
-                    return;
-                case ButtonKind.Clear: Icon(iconRect, PaintArt.IconTexture(PaintArt.Icon.Clear), ink); Label(r, PaintStrings.Clear, ink); return;
-                case ButtonKind.Mode:
-                    bool toCamera = CurrentMode == Mode.Paper;
-                    Icon(iconRect, PaintArt.IconTexture(toCamera ? PaintArt.Icon.Camera : PaintArt.Icon.Paper), ink);
-                    Label(r, toCamera ? PaintStrings.CameraMode : PaintStrings.PaperMode, ink);
-                    return;
-                case ButtonKind.Photo: Icon(iconRect, PaintArt.IconTexture(PaintArt.Icon.Photo), Color.white); Label(r, PaintStrings.Photo, ink); return;
-            }
-        }
-
-        float Progress(Hand hand, Button b) => hand.Hover == b ? DwellProgress(hand) : 0f;
-
-        /// <summary>A hand's cursor: a ring that fills on buttons; on the paper a brush tip in the colour (hollow while the
-        /// brush is up); two hands: the switch hand shows whether the brush is down.</summary>
-        void DrawCursor(Hand hand)
-        {
-            var pen = hand.Pen;
-            if (!hand.CursorVisible || !pen.Visible) return;
-            var g = hand.Cursor;
-            if (hand.Hover != null || InsidePaper(g) < 0f)
-            {
-                Icon(Around(g, 54f), PaintArt.Ring, hand.Tint);
-                float p = DwellProgress(hand);
-                if (p > 0f) Icon(Around(g, 44f * p), PaintArt.Disc, hand.Tint.WithAlpha(0.8f));
-                return;
-            }
-            if (Way == PaintWay.TwoHands && hand != BrushHand)
-            {
-                if (SwitchOn)
-                {
-                    float pulse = 1f + 0.08f * Mathf.Sin(Time.unscaledTime * 10f);
-                    Icon(Around(g, 56f * pulse), PaintArt.Disc, Palette[ColorIndex].WithAlpha(0.9f));
-                    Icon(Around(g, 64f * pulse), PaintArt.Ring, Color.white);
-                }
-                else
-                {
-                    Icon(Around(g, 56f), PaintArt.Ring, hand.Tint.WithAlpha(0.7f));
-                    Icon(Around(g, 12f), PaintArt.Disc, hand.Tint.WithAlpha(0.7f));
-                }
-                return;
-            }
-            float brush = Mathf.Max(18f, BrushHudSize * (Tool == PaintTool.Eraser ? 2f : 1f));
-            var color = Tool == PaintTool.Eraser ? Color.white : Palette[ColorIndex];
-            if (pen.State == PenState.Painting)
-            {
-                Icon(Around(g, brush), PaintArt.Disc, color.WithAlpha(0.85f));
-                Icon(Around(g, brush + 14f), PaintArt.Ring, hand.Tint);
-            }
-            else
-            {
-                // brush up: a hollow brush the size of the stroke, with the colour in the middle
-                Icon(Around(g, brush + 14f), PaintArt.Ring, hand.Tint);
-                Icon(Around(g, Mathf.Min(brush, 22f)), PaintArt.Disc, color.WithAlpha(0.9f));
-            }
-        }
-
-        /// <summary>Symmetry on: a dotted line down the middle of the sheet (what is painted on one side appears on the other).</summary>
-        void DrawSymmetryAxis()
-        {
-            float x = _paper.center.x;
-            var c = Brand.Current.SecondaryColor.WithAlpha(0.55f);
-            for (float y = _paper.yMin + 10f; y < _paper.yMax - 16f; y += 34f) GameHud.Box(new Rect(x - 2.5f, y, 5f, 18f), c);
-        }
-
-        /// <summary>A colouring page: how many of its areas are coloured (stars on a pill under the sheet's corner).</summary>
-        void DrawProgress(Brand brand)
-        {
-            var page = Regions;
-            if (page == null || page.CountedTotal == 0) return;
-            int done = page.CountedDone, total = page.CountedTotal;
-            var r = new Rect(_paper.xMin, _paper.yMax + 8f, 230f, 50f);
-            Panel(r, brand.SurfaceColor);
-            GUI.color = done == total ? brand.PrimaryColor : Color.white;
-            GUI.DrawTextureWithTexCoords(new Rect(r.x + 10f, r.y + 4f, 42f, 42f), PaintArt.BrushAtlas, PaintArt.ShapeUv(BrushShape.Star));
-            GUI.color = Color.white;
-            _label.normal.textColor = Color.white;
-            _label.alignment = TextAnchor.MiddleLeft;
-            GUI.Label(new Rect(r.x + 62f, r.y, 80f, r.height), PaintStrings.Parts(done, total), _label);
-            var bar = new Rect(r.x + 132f, r.y + 19f, 84f, 12f);
-            GameHud.Box(bar, new Color(1f, 1f, 1f, 0.2f));
-            GameHud.Box(new Rect(bar.x, bar.y, bar.width * done / total, bar.height), brand.LeafColor);
-        }
-
-        /// <summary>An area of the page filled up: a ring pops open there, with four little stars.</summary>
-        void DrawPops()
-        {
-            float now = Time.unscaledTime;
-            for (int i = _pops.Count - 1; i >= 0; i--)
-            {
-                float t = (now - _pops[i].Start) / 0.7f;
-                if (t >= 1f)
-                {
-                    _pops.RemoveAt(i);
-                    continue;
-                }
-                float ease = 1f - (1f - t) * (1f - t);
-                Icon(Around(_pops[i].At, 40f + 150f * ease), PaintArt.Ring, Color.white.WithAlpha(1f - t));
-                for (int s = 0; s < 4; s++)
-                {
-                    float a = s * Mathf.PI * 0.5f + 0.6f;
-                    var p = _pops[i].At + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * (30f + 80f * ease);
-                    GUI.color = Brand.Current.PrimaryColor.WithAlpha(1f - t);
-                    GUI.DrawTextureWithTexCoords(Around(p, 34f * (1f - 0.4f * t)), PaintArt.BrushAtlas, PaintArt.ShapeUv(BrushShape.Star));
-                }
-                GUI.color = Color.white;
-            }
-        }
-
-        /// <summary>The picture is finished: "Bravo!" and confetti over the sheet.</summary>
-        void DrawCelebration(float w, Brand brand)
-        {
-            float t = 4f - (_celebrateUntil - Time.unscaledTime);
-            var colors = Palette;
-            for (int i = 0; i < 70; i++)
-            {
-                // each piece falls on its own, from above the sheet (a fixed pattern: no state to keep)
-                float seed = i * 12.9898f;
-                float x = _paper.xMin + Mathf.Repeat(Mathf.Sin(seed) * 43758.5f, 1f) * _paper.width;
-                float speed = 260f + 220f * Mathf.Repeat(Mathf.Sin(seed * 1.7f) * 2371.3f, 1f);
-                float y = _paper.yMin - 60f - 400f * Mathf.Repeat(Mathf.Sin(seed * 2.3f) * 951.7f, 1f) + speed * t;
-                if (y < _paper.yMin - 20f || y > _paper.yMax) continue;
-                float sway = Mathf.Sin(t * 5f + i) * 14f;
-                float size = 12f + 10f * Mathf.Repeat(i * 0.37f, 1f);
-                GameHud.Box(new Rect(x + sway, y, size, size * (0.5f + 0.5f * Mathf.Abs(Mathf.Sin(t * 7f + i)))), colors[i % 9]);
-            }
-            float pop = t < 0.35f ? 1f + 0.25f * Mathf.Sin(Mathf.Clamp01(t / 0.35f) * Mathf.PI) : 1f;
-            var r = new Rect(_paper.center.x - 380f, _paper.center.y - 130f, 760f, 240f);
-            Panel(r, new Color(0.08f, 0.1f, 0.22f, 0.9f));
-            var matrix = GUI.matrix;
-            GUI.matrix = matrix * Matrix4x4.TRS(r.center, Quaternion.identity, new Vector3(pop, pop, 1f)) * Matrix4x4.Translate(-r.center);
-            GameHud.Text(new Rect(r.x, r.y + 14f, r.width, 130f), PaintStrings.Bravo, GameHud.Big, TextAnchor.MiddleCenter, brand.PrimaryColor);
-            GUI.matrix = matrix;
-            GameHud.Text(new Rect(r.x, r.y + 150f, r.width, 70f), PaintStrings.PictureDone, GameHud.Small);
-        }
-
-        /// <summary>
-        /// How to paint, shown by a little figure doing it (a child who can't read sees a hand go up and paint come out):
-        /// at the start, and when the way changes. It goes when the first stroke starts.
-        /// </summary>
-        void DrawIntro(Brand brand)
-        {
-            bool camera = CurrentMode == Mode.Camera;
-            var r = new Rect(_frameHud.x - 500f, Mathf.Max(170f, _paper.center.y - 200f), 1000f, 400f);
-            Panel(r, new Color(0.08f, 0.1f, 0.22f, 0.92f));
-            DrawFigure(new Vector2(r.x + 170f, r.y + 26f), brand);
-            float tx = r.x + 370f, tw = r.width - 395f;
-            GameHud.Text(new Rect(tx, r.y + 24f, tw, 100f), camera ? PaintStrings.CameraTitle : PaintStrings.Title,
-                camera ? GameHud.Medium : GameHud.Big, TextAnchor.MiddleLeft, brand.PrimaryColor);
-            if (Way == PaintWay.Easy)
-            {
-                GameHud.Text(new Rect(tx, r.y + 130f, tw, 70f), PaintStrings.EasyHowTo, GameHud.Medium, TextAnchor.MiddleLeft);
-                GameHud.Text(new Rect(tx, r.y + 205f, tw, 56f), PaintStrings.EasyStop, GameHud.Small, TextAnchor.MiddleLeft);
-            }
-            else
-            {
-                GameHud.Text(new Rect(tx, r.y + 130f, tw, 56f), PaintStrings.PaintWith(RightHanded), GameHud.Small, TextAnchor.MiddleLeft);
-                GameHud.Text(new Rect(tx, r.y + 186f, tw, 84f), PaintStrings.SwitchHowTo(RightHanded), GameHud.Small, TextAnchor.MiddleLeft);
-            }
-            GameHud.Text(new Rect(tx, r.y + 280f, tw, 90f), camera ? PaintStrings.CameraHowTo : PageIndex >= 0 ? PaintStrings.PageHowTo : PaintStrings.HowToButtons,
-                GameHud.Small, TextAnchor.MiddleLeft, brand.MutedTextColor);
-        }
-
-        /// <summary>
-        /// The figure on the how-to card, drawn from lines and discs, in a loop of 4 s: the arm goes up, paint comes out
-        /// of the hand as it draws a loop, the arm goes down. Two hands: the other hand goes to the chest first, and when
-        /// it drops the paint stops although the hand moves on. <paramref name="top"/> = the top of its head's box.
-        /// </summary>
-        void DrawFigure(Vector2 top, Brand brand)
-        {
-            float t = Mathf.Repeat(Time.unscaledTime, 4f);
-            bool two = Way == PaintWay.TwoHands;
-            bool rightPaints = !two || RightHanded;
-            float side = rightPaints ? 1f : -1f;   // the screen is a mirror: the right hand is on the screen's right
-            float cx = top.x, y0 = top.y;
-            Vector2 head = new Vector2(cx, y0 + 52f);
-            Vector2 shoulderA = new Vector2(cx + 44f * side, y0 + 118f), shoulderB = new Vector2(cx - 44f * side, y0 + 118f);
-            Vector2 restA = new Vector2(cx + 66f * side, y0 + 236f), restB = new Vector2(cx - 66f * side, y0 + 236f);
-            Vector2 loopCentre = new Vector2(cx + 118f * side, y0 + 96f);
-            Vector2 LoopAt(float k) => loopCentre + new Vector2(Mathf.Cos(-k * Mathf.PI * 2f) * 40f * side, Mathf.Sin(-k * Mathf.PI * 2f) * 40f);
-            float Ease(float a, float b) => Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(a, b, t));
-
-            // the painting hand: rest, up to the loop's start, around it, down again
-            Vector2 handA = t < 1.5f ? Vector2.Lerp(restA, LoopAt(0f), Ease(0.6f, 1.2f))
-                : t < 3f ? LoopAt((t - 1.5f) / 1.5f)
-                : Vector2.Lerp(LoopAt(1f), restA, Ease(3f, 3.5f));
-            // two hands: the switch hand at the chest from 1.0 to 2.5 s (the paint stops there, the hand goes on)
-            float up = two ? Ease(1f, 1.3f) * (1f - Ease(2.5f, 2.8f)) : 0f;
-            Vector2 handB = Vector2.Lerp(restB, new Vector2(cx - 58f * side, y0 + 150f), up);
-            float paintFrom = two ? 1.5f : 1.5f, paintTo = two ? 2.5f : 3f;
-
-            var skin = new Color(1f, 0.82f, 0.66f);
-            var shirt = brand.AccentColor;
-            var paint = Palette[ColorIndex];
-            // the paint so far (it fades when the loop starts over)
-            float fade = t > 3.6f ? 1f - (t - 3.6f) / 0.4f : 1f;
-            if (t > paintFrom)
-                for (float k = paintFrom; k <= Mathf.Min(t, paintTo); k += 0.03f)
-                    Icon(Around(LoopAt((k - 1.5f) / 1.5f), 22f), PaintArt.Disc, paint.WithAlpha(fade));
-            // legs, body, head
-            var trousers = Color.Lerp(brand.SurfaceColor, Color.white, 0.22f);
-            GameHud.Line(new Vector2(cx - 22f, y0 + 228f), new Vector2(cx - 26f, y0 + 330f), trousers, 22f);
-            GameHud.Line(new Vector2(cx + 22f, y0 + 228f), new Vector2(cx + 26f, y0 + 330f), trousers, 22f);
-            Panel(new Rect(cx - 50f, y0 + 100f, 100f, 140f), shirt);
-            var ink = new Color(0.1f, 0.1f, 0.2f);
-            Icon(Around(head + new Vector2(0f, -9f), 102f), PaintArt.Disc, new Color(0.36f, 0.22f, 0.13f));   // hair
-            Icon(Around(head + new Vector2(0f, 4f), 90f), PaintArt.Disc, skin);
-            Icon(Around(head + new Vector2(-16f, 2f), 11f), PaintArt.Disc, ink);
-            Icon(Around(head + new Vector2(16f, 2f), 11f), PaintArt.Disc, ink);
-            GameHud.Line(head + new Vector2(-11f, 20f), head + new Vector2(0f, 26f), ink, 4f);                 // a smile
-            GameHud.Line(head + new Vector2(0f, 26f), head + new Vector2(11f, 20f), ink, 4f);
-            Arm(shoulderB, handB, -side, shirt, skin);
-            Arm(shoulderA, handA, side, shirt, skin);
-            if (two && up > 0.6f)   // the switch is up: a glow on that hand
-                Icon(Around(handB, 46f + 6f * Mathf.Sin(t * 12f)), PaintArt.Ring, Color.white);
-            if (t > 1.2f && t < paintTo) Icon(Around(handA, 34f), PaintArt.Ring, Color.white);   // the brush is down
-        }
-
-        /// <summary>An arm of the how-to figure: two bones of 62 px from the shoulder to the hand, the elbow bent outward.</summary>
-        void Arm(Vector2 shoulder, Vector2 hand, float outward, Color sleeve, Color skin)
-        {
-            const float bone = 62f;
-            Vector2 d = hand - shoulder;
-            float reach = Mathf.Min(d.magnitude, bone * 1.98f);
-            Vector2 dir = d.sqrMagnitude > 1e-4f ? d.normalized : Vector2.down;
-            Vector2 mid = shoulder + dir * (reach * 0.5f);
-            float bend = Mathf.Sqrt(Mathf.Max(0f, bone * bone - reach * reach * 0.25f));
-            Vector2 normal = new Vector2(-dir.y, dir.x);
-            if (Vector2.Dot(normal, new Vector2(outward, 0.6f)) < 0f) normal = -normal;   // elbows point out and down
-            Vector2 elbow = mid + normal * bend;
-            Vector2 end = shoulder + dir * reach;
-            GameHud.Line(shoulder, elbow, sleeve, 20f);
-            GameHud.Line(elbow, end, skin, 17f);
-            Icon(Around(elbow, 20f), PaintArt.Disc, sleeve);
-            Icon(Around(end, 26f), PaintArt.Disc, skin);
-        }
-
-        void DrawStatus(float w)
-        {
-            var motion = MotionSystem.Instance;
-            float now = Time.unscaledTime;
-            if (now < _introUntil || now < _celebrateUntil) return;
-            bool anyCursor = _hands.Any(h => h.CursorVisible);
-            var brush = BrushHand;
-            string status = motion == null || !motion.IsConnected ? $"{PaintStrings.MouseHelp}   ·   {PaintStrings.KeyboardHelp}"
-                : motion.ActiveBody == null ? PaintStrings.StepIn
-                : Way == PaintWay.Easy ? (!anyCursor && now - _lastPaintAt > 4f ? PaintStrings.RaiseAHand : null)
-                : StrokeCount < 3 && !SwitchOn && brush.CursorVisible && InsidePaper(brush.Cursor) >= 0f ? PaintStrings.RaiseToPaint(RightHanded)
-                : null;
-            if (status == null) return;
-            var r = new Rect(340f, 1020f, w - 720f, 50f);
-            Panel(r, new Color(0f, 0f, 0f, 0.55f));
-            _label.normal.textColor = Color.white;
-            _label.alignment = TextAnchor.MiddleCenter;
-            int size = _label.fontSize;
-            if (status.Length > 60) _label.fontSize = 15;   // (the keyboard help, without a camera service)
-            GUI.Label(r, status, _label);
-            _label.fontSize = size;
-        }
-
-        /// <summary>The way to paint, small in the corner (a grown-up changes it with OK on the remote).</summary>
-        void DrawWay(Brand brand)
-        {
-            var r = new Rect(20f, GameHud.Height - 76f, 300f, 60f);
-            Panel(r, brand.SurfaceColor.WithAlpha(0.9f));
-            if (_okHeld > 0f) GameHud.Box(new Rect(r.x + 6f, r.yMax - 8f, (r.width - 12f) * Mathf.Clamp01(_okHeld / WayHoldSeconds), 4f), brand.PrimaryColor);
-            var hand = PaintArt.IconTexture(PaintArt.Icon.Hand);
-            if (Way == PaintWay.TwoHands)
-            {
-                GUI.DrawTextureWithTexCoords(new Rect(r.x + 8f, r.y + 10f, 40f, 40f), hand, new Rect(1f, 0f, -1f, 1f));
-                GUI.DrawTexture(new Rect(r.x + 42f, r.y + 10f, 40f, 40f), hand);
-            }
-            else GUI.DrawTexture(new Rect(r.x + 24f, r.y + 8f, 44f, 44f), hand);
-            _label.alignment = TextAnchor.MiddleLeft;
-            _label.normal.textColor = Color.white;
-            GUI.Label(new Rect(r.x + 92f, r.y + 4f, 200f, 28f), PaintStrings.WayName(Way), _label);
-            _label.normal.textColor = brand.MutedTextColor;
-            int size = _label.fontSize;
-            _label.fontSize = 17;
-            GUI.Label(new Rect(r.x + 92f, r.y + 30f, 204f, 24f), PaintStrings.WayHint, _label);
-            _label.fontSize = size;
-        }
-
-        static Rect Around(Vector2 c, float size) => new Rect(c.x - size / 2f, c.y - size / 2f, size, size);
-
-        static Rect Shrink(Rect r, float k) =>
-            new Rect(r.center.x - r.width * k / 2f, r.center.y - r.height * k / 2f, r.width * k, r.height * k);
-
-        static void Icon(Rect r, Texture tex, Color tint)
-        {
-            var old = GUI.color;
-            GUI.color = tint;
-            GUI.DrawTexture(r, tex, ScaleMode.ScaleToFit, true);
-            GUI.color = old;
-        }
-
-        /// <summary>A button's caption along its bottom edge (smaller with the frame: camera mode's buttons are).</summary>
-        void Label(Rect button, string text, Color color)
-        {
-            float k = _scale / ReferenceScale;
-            _caption.fontSize = Mathf.Clamp(Mathf.RoundToInt(22f * k), 14, 22);
-            _caption.normal.textColor = color;
-            GUI.Label(new Rect(button.x - 10f, button.yMax - 36f * k, button.width + 20f, 32f * k), text, _caption);
-        }
-
-        void Panel(Rect r, Color color)
-        {
-            var old = GUI.color;
-            GUI.color = color;
-            // (a 9-slice box smaller than its border draws a square: the corners shrink with the box)
-            int corner = Mathf.Clamp((int)(Mathf.Min(r.width, r.height) * 0.5f) - 1, 2, 20);
-            if (_round.border.left != corner) _round.border = _corners[corner] ??= new RectOffset(corner, corner, corner, corner);
-            GUI.Box(r, GUIContent.none, _round);
-            GUI.color = old;
-        }
-
-        readonly RectOffset[] _corners = new RectOffset[21];
-
-        void EnsureStyles()
-        {
-            if (_round != null) return;
-            _round = new GUIStyle { normal = { background = PaintArt.Rounded }, border = new RectOffset(20, 20, 20, 20) };
-            _label = new GUIStyle(GameHud.Small) { fontSize = 22, fontStyle = FontStyle.Bold, wordWrap = false, clipping = TextClipping.Overflow };
-            _caption = new GUIStyle(_label) { alignment = TextAnchor.MiddleCenter };
         }
 
         static Color Hex(string hex) => ColorUtility.TryParseHtmlString(hex, out var c) ? c : Color.magenta;

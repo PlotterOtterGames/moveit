@@ -4,7 +4,9 @@
     "references": [
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner",
-        "MoveIt.Games.Sword"
+        "MoveIt.Games.Sword",
+        "MoveIt.Motion",
+        "MoveIt.Games.Tennis"
     ],
     "includePlatforms": [
         "Editor"

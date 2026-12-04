@@ -58,7 +58,8 @@ namespace MoveIt.Shell
             {
                 Scene = "Sword", Color = new Color(0.27f, 0.7f, 0.36f),
                 Title = () => T("Shpata!", "Swords!"),
-                Description = () => T("Godit kalorësit me shpatë dhe mbrohu nga goditjet e tyre", "Hit the knights with your sword and block their blows"),
+                Description = () => T("Duelo me kalorësit mbi ujë dhe shtyji në ujë: nga liqeni deri te retë",
+                                      "Duel the knights over the water and push them in: from the lake to the clouds"),
             },
             new Entry
             {
@@ -156,6 +157,9 @@ namespace MoveIt.Shell
 
         void Start()
         {
+            // OnGUI uses no GUILayout: no layout event before every repaint (it ran all the home screen's code twice a
+            // frame; key events still come)
+            useGUILayout = false;
             _input = BodyInput.Instance != null ? BodyInput.Instance : FindAnyObjectByType<BodyInput>();
             _input?.ResetLane();
             PlayerGate.Use(_input, Area);
@@ -459,11 +463,19 @@ namespace MoveIt.Shell
             GameHud.Text(new Rect(40, 20, 800, 70), brand.name, GameHud.Medium, TextAnchor.MiddleLeft, brand.PrimaryColor);
             GameHud.Text(new Rect(40, 82, 800, 40), brand.Tagline, GameHud.Small, TextAnchor.MiddleLeft, new Color(1f, 1f, 1f, 0.7f));
 
-            var motion = MotionSystem.Instance;
-            bool camera = motion != null && motion.IsConnected;
-            string status = $"Wi-Fi: {(AndroidDevice.IsOnline ? "OK" : "—")}     {T("Kamera", "Camera")}: {(camera ? "OK" : "—")}     {DateTime.Now:HH:mm}";
-            GameHud.Text(new Rect(w - 840, 20, 800, 70), status, GameHud.Small, TextAnchor.MiddleRight);
+            // made once a second, not every frame (a new string, the clock read through the time zone, the network's state)
+            if (_status == null || Time.unscaledTime - _statusAt >= 1f || Time.unscaledTime < _statusAt)
+            {
+                var motion = MotionSystem.Instance;
+                bool camera = motion != null && motion.IsConnected;
+                _status = $"Wi-Fi: {(AndroidDevice.IsOnline ? "OK" : "—")}     {T("Kamera", "Camera")}: {(camera ? "OK" : "—")}     {DateTime.Now:HH:mm}";
+                _statusAt = Time.unscaledTime;
+            }
+            GameHud.Text(new Rect(w - 840, 20, 800, 70), _status, GameHud.Small, TextAnchor.MiddleRight);
         }
+
+        string _status;
+        float _statusAt;
 
         void DrawHome(float w, Brand brand)
         {

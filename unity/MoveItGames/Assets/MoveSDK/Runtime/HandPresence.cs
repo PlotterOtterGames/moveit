@@ -28,6 +28,13 @@ namespace MoveIt.Motion
 
         public bool Tracked(double now) => _seen && now - _lastSeen <= Grace;
 
+        /// <summary>Seen within <paramref name="grace"/> seconds (a game that would rather hold on longer, e.g. through a
+        /// brush stroke: Pikturo!).</summary>
+        public bool Tracked(double now, double grace) => _seen && now - _lastSeen <= grace;
+
+        /// <summary>Local time of the last usable sample.</summary>
+        public double LastSeen => _lastSeen;
+
         public void Reset() => _seen = false;
     }
 }

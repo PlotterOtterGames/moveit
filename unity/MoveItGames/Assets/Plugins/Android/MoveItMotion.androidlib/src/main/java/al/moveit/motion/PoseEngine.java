@@ -100,11 +100,16 @@ final class PoseEngine {
     String model() { return model; }
     String delegate() { return delegate; }
 
-    /** "auto", "full" or "lite": re-opens with that model if it changes. Call on the analysis thread. */
+    /**
+     * "auto", "full" or "lite": re-opens with that model if it changes. Call on the analysis thread. "auto" asked again
+     * after it fell back to lite tries full again (every scene load asks): until 2026-11-21 a fallback lasted until a
+     * scene asked for "lite" or "full", so the home screen and every "auto" scene after it ran lite (Pikturo! did, all
+     * through the user's play test of its hands over the body, where full puts a wrist wrong half as often).
+     */
     void setModel(String requested) throws Exception {
         boolean auto = "auto".equals(requested);
         String next = auto ? "full" : requested;
-        if (auto == autoModel && (auto || next.equals(model))) return;
+        if (auto == autoModel && next.equals(model)) return;
         autoModel = auto;
         model = next;
         Log.i(TAG, "Pose model set to " + requested);
@@ -125,9 +130,9 @@ final class PoseEngine {
      * A frame the pose AI doesn't look at, while nobody is followed: on the NPU it goes into the person detector's
      * running average (the frames just before the next look). Call on the analysis thread.
      */
-    void watch(ByteBuffer rgba, int width, int height, int rowStride, long captureNs) {
+    void watch(CameraFrame frame, long captureNs) {
         NpuPose engine = npu;
-        if (engine != null && inFlight == null && !engine.tracking()) engine.watch(rgba, width, height, rowStride, captureNs);
+        if (engine != null && inFlight == null && !engine.tracking()) engine.watch(frame, captureNs);
     }
 
     /** The packets' "src": android-rknn-full, android-mediapipe-gpu-lite, ... (docs/protocol.md). */
@@ -275,7 +280,7 @@ final class PoseEngine {
         finish();  // a pipelined frame still on the NPU first
         long timestamp = Math.max(captureNs, lastTimestamp + 1_000_000L);  // must increase
         lastTimestamp = timestamp;
-        if (npu != null) return detectNpu(frame, null, 0, 0, 0, inferenceMs, timestamp, pose);
+        if (npu != null) return detectNpu(frame, null, inferenceMs, timestamp, pose);
         if (landmarker == null) return false;
         long start = SystemClock.elapsedRealtime();
         PoseLandmarkerResult result;
@@ -298,20 +303,19 @@ final class PoseEngine {
         return true;
     }
 
-    /** True while the NPU runs the pose AI: it can then read the camera's buffer itself ({@link #detect(ByteBuffer,
-     *  int, int, int, float[], long, Pose)}). */
+    /** True while the NPU runs the pose AI: it can then read the camera's buffers itself ({@link #detect(CameraFrame,
+     *  float[], long, Pose)}). */
     boolean usesNpu() {
         return npu != null;
     }
 
-    /** The NPU straight from the camera's RGBA buffer (direct), without copying it into a Bitmap first. */
-    boolean detect(ByteBuffer rgba, int width, int height, int rowStride, float[] inferenceMs, long captureNs, Pose pose)
-            throws Exception {
+    /** The NPU straight from the camera's buffers (its YUV planes, or CameraX's RGBA), without a Bitmap first. */
+    boolean detect(CameraFrame frame, float[] inferenceMs, long captureNs, Pose pose) throws Exception {
         finish();  // a pipelined frame still on the NPU first
         long timestamp = Math.max(captureNs, lastTimestamp + 1_000_000L);  // must increase
         lastTimestamp = timestamp;
         if (npu == null) return false;
-        return detectNpu(null, rgba, width, height, rowStride, inferenceMs, timestamp, pose);
+        return detectNpu(null, frame, inferenceMs, timestamp, pose);
     }
 
     /**
@@ -322,12 +326,11 @@ final class PoseEngine {
      * loss of accuracy, docs/hardware.md). Returns false when this frame needs {@link #detect} instead: nobody
      * followed (the person detector), the NPU isn't used, or the frame before lost the person.
      */
-    boolean submit(ByteBuffer rgba, int width, int height, int rowStride, long captureNs, PipelinedResult result)
-            throws Exception {
+    boolean submit(CameraFrame frame, long captureNs, PipelinedResult result) throws Exception {
         NpuPose engine = npu;
         if (engine == null || (inFlight == null && !engine.tracking())) return false;
         long timestamp = Math.max(captureNs, lastTimestamp + 1_000_000L);  // must increase
-        int slot = engine.prepare(rgba, width, height, rowStride, timestamp);   // beside the NPU's run of the frame before
+        int slot = engine.prepare(frame, timestamp);                            // beside the NPU's run of the frame before
         finish();                                                               // that frame's pose is out
         if (npu != engine || slot < 0 || !engine.tracking()) return false;      // re-opened or lost: the detector now
         lastTimestamp = timestamp;
@@ -378,11 +381,11 @@ final class PoseEngine {
         if (npu != null && npu.tracking()) autoModel(lastRunMs, NPU_SLOW_MS);
     }
 
-    private boolean detectNpu(Bitmap frame, ByteBuffer rgba, int width, int height, int rowStride, float[] inferenceMs,
-                              long timestampNs, Pose pose) throws Exception {
+    private boolean detectNpu(Bitmap frame, CameraFrame buffers, float[] inferenceMs, long timestampNs, Pose pose)
+            throws Exception {
         boolean found;
         try {
-            found = frame != null ? npu.process(frame, timestampNs) : npu.process(rgba, width, height, rowStride, timestampNs);
+            found = frame != null ? npu.process(frame, timestampNs) : npu.process(buffers, timestampNs);
             npuErrors = 0;
         } catch (Throwable e) {
             Log.w(TAG, "Pose frame failed on the NPU: " + e.getMessage());
@@ -414,7 +417,8 @@ final class PoseEngine {
                 + (twin ? ", twin" : "") + (bench ? ", bench" : "") + ")";
     }
 
-    /** Auto model: after a warm-up, full drops to lite once if it's slower than slowMs per frame on average. */
+    /** Auto model: after a warm-up, full drops to lite if it's slower than slowMs per frame on average (until the next
+     *  scene asks for "auto" again: {@link #setModel}). */
     private void autoModel(float ms, float slowMs) throws Exception {
         if (!autoModel || !"full".equals(model) || ++frames <= 60) return;  // skip warm-up frames
         slowAverage = slowAverage < 0 ? ms : 0.9f * slowAverage + 0.1f * ms;

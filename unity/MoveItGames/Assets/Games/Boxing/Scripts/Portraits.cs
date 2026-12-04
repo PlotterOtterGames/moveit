@@ -45,7 +45,9 @@ namespace MoveIt.Games.Boxing
             {
                 _rt[index] = new RenderTexture(Size, Size, 16, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB)
                 {
-                    name = index == 0 ? "Hero portrait" : "Opponent portrait", antiAliasing = 2,
+                    // no MSAA: on the box's OpenGL ES an MSAA texture is made single-sampled and URP's pass asking for two
+                    // samples logged an error at every portrait (found 2026-11-25 with Shpata!'s copy of this code)
+                    name = index == 0 ? "Hero portrait" : "Opponent portrait", antiAliasing = 1,
                 };
                 _rt[index].Create();
             }

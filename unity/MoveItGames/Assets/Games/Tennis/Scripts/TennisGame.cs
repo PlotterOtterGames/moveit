@@ -238,6 +238,8 @@ namespace MoveIt.Games.Tennis
             foreach (var h in _humans) h.Detector.RightHanded = h.RightHanded;
             _dot = TennisArt.Dot();
             _cup = TennisArt.Cup();
+            _menuBatch = new HudBatch(HudShapes.Texture, HudShapes.Texture);
+            _menuPaint = new HudPaint(_menuBatch);
             _netCell = TennisArt.NetCell();
             _net = new Material(netMaterial) { name = "Net (cells)" };   // a copy: the texture is made in code
             _net.SetTexture("_BaseMap", _netCell);
@@ -262,6 +264,7 @@ namespace MoveIt.Games.Tennis
         void OnDestroy()
         {
             AndroidMotionService.SetFocus(0);
+            _menuBatch?.Dispose();
             if (_dot != null) Destroy(_dot);
             if (_cup != null) Destroy(_cup);
             if (_netCell != null) Destroy(_netCell);
@@ -1159,7 +1162,7 @@ namespace MoveIt.Games.Tennis
             switch (Current)
             {
                 case Phase.Waiting:
-                    DrawWaiting(w);
+                    DrawWaitingScreen(w);
                     break;
                 case Phase.Intro:
                     Label(new Rect(0, 470, w, 60), TennisStrings.BestOf3, 34, Color.white);
@@ -1243,21 +1246,51 @@ namespace MoveIt.Games.Tennis
         /// the players still have to do: one player the camera's gate (step in, stand still, raise your hands) and how to
         /// play; two players a card each on their side with their status.
         /// </summary>
+        HudBatch _menuBatch;
+        HudPaint _menuPaint;
+
+        /// <summary>
+        /// The waiting screen in one HUD batch (its menu, hint and labels: ~40 IMGUI draws a frame before, 2026-11-27), then
+        /// what IMGUI keeps after it: the title (the batch's glyphs left a gap in a 104 px word in Gara!'s), the cups, the
+        /// gate's prompt, the hints and the player cards. PerfLab hudbatch=0: all IMGUI.
+        /// </summary>
+        void DrawWaitingScreen(float w)
+        {
+            var paint = _menuPaint;
+            if (paint == null || Event.current.type != EventType.Repaint || PerfSwitches.Get("hudbatch") == "0")
+            {
+                if (paint != null) paint.Pass = HudPaintPass.All;
+                DrawWaiting(w);
+                return;
+            }
+            _menuBatch.Clear();
+            paint.Pass = HudPaintPass.Pictures;
+            DrawWaiting(w);
+            _menuBatch.Draw(GUI.matrix);
+            paint.Pass = HudPaintPass.Words;
+            DrawWaiting(w);
+            paint.Pass = HudPaintPass.All;
+        }
+
         void DrawWaiting(float w)
         {
+            var paint = _menuPaint ?? HudPaint.Imgui;
             bool camera = PlayerGate.State(_input) != GateState.NoService;
-            DrawTitle(w, TennisStrings.Title);
+            if (paint.ImguiPass) DrawTitle(w, TennisStrings.Title);
             const float menuY = 168f;
-            _menu.Draw(w / 2f, menuY, camera, Cups(_menu.Mode == TennisMode.Together ? TennisMode.Together : TennisMode.Solo), _cup);
+            _menu.Draw(w / 2f, menuY, camera, Cups(_menu.Mode == TennisMode.Together ? TennisMode.Together : TennisMode.Solo), _cup, paint);
             float below = menuY + TennisMenu.Height;
-            Label(new Rect(0f, below + 6f, w, 44f), TennisStrings.MenuHint, 26, new Color(1f, 1f, 1f, 0.75f));
+            // the hint with IMGUI, after the batch: its arrows (↑ ↓ ← →) come from IMGUI's fallback font, and the batch's
+            // glyphs drew them half the size (the box, 2026-11-27)
+            if (paint.ImguiPass) Label(new Rect(0f, below + 6f, w, 44f), TennisStrings.MenuHint, 26, new Color(1f, 1f, 1f, 0.75f));
             if (TwoWaiting)
             {
                 string name = _menu.Mode == TennisMode.Together ? TennisStrings.TogetherModeSub : TennisStrings.VersusModeSub;
-                Label(new Rect(0f, below + 58f, w, 56f), name, 36, Color.white);
-                DrawPlayerCards(w, 590f);
+                paint.Label(new Rect(0f, below + 58f, w, 56f), name, 36, Color.white);
+                if (paint.ImguiPass) DrawPlayerCards(w, 590f);
                 return;
             }
+            if (!paint.ImguiPass) return;
             // the camera's gate, moved down below the menu (its title left out: the menu's is at the top)
             var old = GUI.matrix;
             GUI.matrix = old * Matrix4x4.Translate(new Vector3(0f, below - 230f, 0f));

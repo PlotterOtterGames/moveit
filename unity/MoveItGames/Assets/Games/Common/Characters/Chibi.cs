@@ -1,7 +1,12 @@
 using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
 using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
+
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("MoveIt.Games.Common.Tests")]
 
 namespace MoveIt.Games
 {
@@ -13,23 +18,62 @@ namespace MoveIt.Games
     /// <see cref="TurnHead"/> turns the head, all from the rest pose (arms hanging a little out). Faces: <see cref="SetFace"/>
     /// (a smile, a grin, happy closed eyes, sad), blinking by itself; <see cref="Flash"/>.
     /// The model and its material are loaded from Resources/Chibi (made by art/chibi/build.py --export).
+    /// <para>
+    /// Making one is cheap (2026-11-25: a new opponent froze Shpata!'s map for 0.17-0.71 s on the box). A character is a copy
+    /// of its model's armature alone (<see cref="RigOf"/>, made once; copying the whole wardrobe of ~90 skinned pieces and
+    /// destroying all but its own was the old way), its pieces' meshes are read from the model itself and merged once per
+    /// set of pieces (<see cref="MergedOf"/>), and which pieces are closed surfaces comes from the table the import writes
+    /// (Resources/Chibi/ChibiClosed, <see cref="IsClosed"/>): working that out on the box was ~93 % of a new look's time.
+    /// </para>
     /// </summary>
     public sealed class Chibi : MonoBehaviour
     {
         public enum Face { Smile, Grin, Happy, Sad }
 
-        static GameObject _model, _lowModel;
-        static bool _lowLoaded;
-        // other figures with the chibis' bones and regions (Resources/Chibi/<name>: Zana!'s tall fairies, "Heroine")
-        static readonly Dictionary<string, GameObject> Models = new Dictionary<string, GameObject>();
+        // ---------------------------------------------------------------- the models, their pieces, the merged looks
+
+        /// <summary>A figure's model (Resources/Chibi/&lt;Name&gt;: the chibi, its low-detail copy, Zana!'s tall
+        /// "Heroine"): its pieces by name and, made the first time a character needs it, its armature alone.</summary>
+        sealed class Model
+        {
+            public string Name;
+            public GameObject Asset;
+            public GameObject Rig;
+            public Dictionary<string, SkinnedMeshRenderer> Renderers;   // the pieces by name
+            public readonly Dictionary<string, Piece> Pieces = new Dictionary<string, Piece>();
+        }
+
+        /// <summary>What merging a piece needs, read from its model once: the mesh, its skin's bones by name (in its order)
+        /// and their bind poses, whether it's a closed surface (-1: not looked up yet).</summary>
+        sealed class Piece
+        {
+            public string Name;
+            public Mesh Mesh;
+            public string[] Bones;
+            public Matrix4x4[] Bindposes;
+            public int Closed = -1;
+        }
+
+        /// <summary>A set of pieces merged into one mesh, and its skin's bones by name, in its order.</summary>
+        sealed class MergedMesh
+        {
+            public Mesh Mesh;
+            public string[] Bones;
+        }
+
+        const string LowModel = "Chibi_Low";
+        const string ClosedTablePath = "Chibi/ChibiClosed";
+        static readonly Dictionary<string, Model> Models = new Dictionary<string, Model>();
+        static readonly Dictionary<string, MergedMesh> Merged = new Dictionary<string, MergedMesh>();
+        static Dictionary<string, (int vertices, long indices, bool closed)> _closedTable;
         static Material _material;
-        static readonly Dictionary<string, Mesh> Merged = new Dictionary<string, Mesh>();
+        static bool _lowMissing;
 
         ChibiLook _look;
         SkinnedMeshRenderer _renderer, _lowRenderer;
         bool _low;
         string[] _pieces;                       // the look's pieces, outermost first
-        Dictionary<string, Transform> _boneMap; // this character's bones by name
+        Dictionary<string, Transform> _boneMap; // this character's bones (its armature's transforms) by name
         MaterialPropertyBlock _block;
         readonly Vector4[] _regions = new Vector4[24];
 
@@ -97,24 +141,71 @@ namespace MoveIt.Games
         {
             get
             {
-                if (_model == null) _model = Resources.Load<GameObject>("Chibi/Chibi");
                 if (_material == null) _material = Resources.Load<Material>("Chibi/ChibiMaterial");
-                return _model != null && _material != null;
+                return ModelOf(ChibiLook.ChibiModel) != null && _material != null;
             }
         }
 
-        /// <summary>The figure <paramref name="model"/> draws with: the chibi, or another made with its bones and regions
-        /// (Resources/Chibi/&lt;model&gt;; art/fairy/heroine.py's "Heroine").</summary>
-        static GameObject ModelOf(string model)
+        /// <summary>The figure <paramref name="name"/> draws with: the chibi, its low-detail copy, or another made with its
+        /// bones and regions (Resources/Chibi/&lt;name&gt;; art/fairy/heroine.py's "Heroine"). Null when it's missing.</summary>
+        static Model ModelOf(string name)
         {
-            if (string.IsNullOrEmpty(model) || model == ChibiLook.ChibiModel) return _model;
-            if (!Models.TryGetValue(model, out var m))
-            {
-                m = Resources.Load<GameObject>($"Chibi/{model}");
-                if (m == null) Debug.LogError($"[Chibi] Resources/Chibi/{model} is missing");
-                Models[model] = m;
-            }
+            if (string.IsNullOrEmpty(name)) name = ChibiLook.ChibiModel;
+            // (an asset gone: reimported in the editor while play sessions keep these)
+            if (Models.TryGetValue(name, out var m) && (m == null || m.Asset != null)) return m;
+            var asset = Resources.Load<GameObject>($"Chibi/{name}");
+            if (asset == null && name != ChibiLook.ChibiModel && name != LowModel) Debug.LogError($"[Chibi] Resources/Chibi/{name} is missing");
+            m = asset != null ? new Model { Name = name, Asset = asset } : null;
+            Models[name] = m;
             return m;
+        }
+
+        /// <summary>A piece of a model by name (null: the model has none), read from the model the first time.</summary>
+        static Piece PieceOf(Model model, string name)
+        {
+            if (model.Pieces.TryGetValue(name, out var p)) return p;
+            if (model.Renderers == null)
+            {
+                model.Renderers = new Dictionary<string, SkinnedMeshRenderer>();
+                foreach (var r in model.Asset.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                    if (!model.Renderers.ContainsKey(r.name)) model.Renderers[r.name] = r;
+            }
+            if (model.Renderers.TryGetValue(name, out var smr) && smr.sharedMesh != null)
+            {
+                var bones = smr.bones;
+                var names = new string[bones.Length];
+                for (int i = 0; i < bones.Length; i++) names[i] = bones[i] != null ? bones[i].name : "";
+                p = new Piece { Name = name, Mesh = smr.sharedMesh, Bones = names, Bindposes = smr.sharedMesh.bindposes };
+            }
+            model.Pieces[name] = p;
+            return p;
+        }
+
+        /// <summary>
+        /// The model's armature alone: a copy of the model without its pieces or its animator, inactive, kept for the whole
+        /// run (made once per model). Each character is a copy of it, so a character never holds the other ~90 pieces of the
+        /// wardrobe, not even for a frame (a camera drawing in the frame a character was made drew them all, uncoloured).
+        /// </summary>
+        static GameObject RigOf(Model model)
+        {
+            if (model.Rig != null) return model.Rig;
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            // copied under an inactive holder: none of the pieces wakes up (registers, skins) before it goes
+            var holder = new GameObject("Chibi rig (making)");
+            holder.SetActive(false);
+            var rig = Instantiate(model.Asset, holder.transform, false);
+            foreach (var smr in rig.GetComponentsInChildren<SkinnedMeshRenderer>(true)) DestroyImmediate(smr.gameObject);
+            var animator = rig.GetComponent<Animator>();
+            if (animator != null) DestroyImmediate(animator);
+            rig.SetActive(false);
+            rig.transform.SetParent(null, false);
+            DestroyImmediate(holder);
+            rig.name = $"{model.Name} (rig)";
+            if (Application.isPlaying) DontDestroyOnLoad(rig);
+            else rig.hideFlags = HideFlags.HideAndDontSave;   // tests in edit mode
+            model.Rig = rig;
+            Debug.Log($"[Chibi] {model.Name}'s armature ready in {watch.ElapsedMilliseconds} ms");
+            return rig;
         }
 
         /// <summary>A new chibi in <paramref name="look"/> under <paramref name="parent"/>, standing in its rest pose.</summary>
@@ -128,50 +219,35 @@ namespace MoveIt.Games
                 empty.transform.SetParent(parent, false);
                 return empty;
             }
-            var go = Instantiate(model, parent, false);
+            // made inactive (the armature is), woken once dressed; without a parent, in the scene (not the armature's:
+            // it outlives scene loads)
+            var go = Instantiate(RigOf(model), parent, false);
+            if (parent == null && go.scene != SceneManager.GetActiveScene()) SceneManager.MoveGameObjectToScene(go, SceneManager.GetActiveScene());
             go.name = name;
             var c = go.AddComponent<Chibi>();
-            c.Build(look);
+            c.Build(look, model);
+            go.SetActive(true);
             return c;
         }
 
-        void Build(ChibiLook look)
+        void Build(ChibiLook look, Model model)
         {
             _look = look;
             FindBones();
-            var all = GetComponentsInChildren<SkinnedMeshRenderer>(true);
-            // the bones by name, from the pieces' own bone lists (a piece object may share a bone's name: "Head")
-            _boneMap = new Dictionary<string, Transform>();
-            foreach (var smr in all)
-                foreach (var b in smr.bones)
-                    if (b != null) _boneMap[b.name] = b;
-            var parts = new List<SkinnedMeshRenderer>();
             // outermost first: drawn in that order, the depth test skips what they cover
             var pieces = look.Pieces();
             System.Array.Reverse(pieces);
             _pieces = pieces;
+            var parts = new List<Piece>(pieces.Length);
             foreach (string piece in pieces)
             {
-                var smr = System.Array.Find(all, r => r.name == piece);
-                if (smr != null) parts.Add(smr);
+                var p = PieceOf(model, piece);
+                if (p != null) parts.Add(p);
                 else Debug.LogWarning($"[Chibi] No piece {piece}");
             }
             string key = (look.IsChibi ? "" : look.Model + ":") + string.Join("+", pieces);
-            if (!Merged.TryGetValue(key, out var mesh) || mesh == null)
-            {
-                mesh = Merge(parts, Same, key, split: true);
-                Merged[key] = mesh;
-            }
-            _renderer = NewRenderer("Mesh", mesh, BonesOf(parts, Same));
-            // off at once: Destroy waits for the frame's end, and a camera drawing this frame (Superboks!'s portraits) drew
-            // every piece of the wardrobe, uncoloured, over the merged figure
-            foreach (var smr in all)
-            {
-                smr.gameObject.SetActive(false);
-                Destroy(smr.gameObject);
-            }
-            var animator = GetComponent<Animator>();
-            if (animator != null) Destroy(animator);
+            var merged = MergedOf(key, parts, model, split: true, look.Name);
+            _renderer = NewRenderer("Mesh", merged.Mesh, BonesOf(merged.Bones));
             _block = new MaterialPropertyBlock();
             Recolour(look);
 
@@ -225,46 +301,55 @@ namespace MoveIt.Games
         bool BuildLow()
         {
             if (_look != null && !_look.IsChibi) return false;   // only the chibi has a low-detail copy
-            if (!_lowLoaded)
+            var low = ModelOf(LowModel);
+            if (low == null)
             {
-                _lowLoaded = true;
-                _lowModel = Resources.Load<GameObject>("Chibi/Chibi_Low");
-                if (_lowModel == null) Debug.LogWarning("[Chibi] Resources/Chibi/Chibi_Low is missing (art/chibi/build.py --low): full detail only");
+                if (!_lowMissing) Debug.LogWarning("[Chibi] Resources/Chibi/Chibi_Low is missing (art/chibi/build.py --low): full detail only");
+                _lowMissing = true;
+                return false;
             }
-            if (_lowModel == null || _renderer == null || _pieces == null) return false;
-            var all = _lowModel.GetComponentsInChildren<SkinnedMeshRenderer>(true);
-            var parts = new List<SkinnedMeshRenderer>();
+            if (_renderer == null || _pieces == null) return false;
+            var parts = new List<Piece>(_pieces.Length);
             foreach (string piece in _pieces)
             {
-                var smr = System.Array.Find(all, r => r.name == piece);
-                if (smr != null) parts.Add(smr);
+                var p = PieceOf(low, piece);
+                if (p != null) parts.Add(p);
             }
-            Transform Resolve(Transform t) => t != null && _boneMap.TryGetValue(t.name, out var b) ? b : null;
-            foreach (var smr in parts)
-                foreach (var b in smr.bones)
-                    if (Resolve(b) == null)
+            foreach (var p in parts)
+                foreach (string b in p.Bones)
+                    if (!_boneMap.ContainsKey(b))
                     {
-                        Debug.LogWarning($"[Chibi] Chibi_Low's bone {(b != null ? b.name : "null")} isn't in Chibi: full detail only");
+                        Debug.LogWarning($"[Chibi] Chibi_Low's bone {b} isn't in Chibi: full detail only");
                         return false;
                     }
-            string key = "low:" + string.Join("+", _pieces);
-            if (!Merged.TryGetValue(key, out var mesh) || mesh == null)
-            {
-                mesh = Merge(parts, Resolve, key, split: false);
-                Merged[key] = mesh;
-            }
-            _lowRenderer = NewRenderer("Mesh (low)", mesh, BonesOf(parts, Resolve));
+            var merged = MergedOf("low:" + string.Join("+", _pieces), parts, low, split: false, _look != null ? _look.Name : "");
+            _lowRenderer = NewRenderer("Mesh (low)", merged.Mesh, BonesOf(merged.Bones));
             _lowRenderer.enabled = _low;
             ApplyBlock();
             return true;
         }
 
-        static Transform Same(Transform t) => t;
+        /// <summary>This character's bones for a merged mesh's skin, found by name in its armature.</summary>
+        Transform[] BonesOf(string[] names)
+        {
+            var bones = new Transform[names.Length];
+            for (int i = 0; i < names.Length; i++)
+                if (!_boneMap.TryGetValue(names[i], out bones[i])) Debug.LogWarning($"[Chibi] No bone {names[i]}");
+            return bones;
+        }
 
+        /// <summary>
+        /// The bones games pose and the face's, by name in the armature (its transforms' names are unique). Until 2026-11-26
+        /// they were looked up among the whole copied model, pieces too, the last one winning: the pieces named "Head",
+        /// "Eyes", "EyesHappy", "Mouth", "MouthOpen" and "MouthSad" came after the armature and won, and went with the pieces
+        /// at the frame's end, so on the chibis the head never turned, every face showed all its expressions at once (eyes
+        /// with the happy arcs over them, three mouths) and nobody blinked (on Zana!'s Heroine only the mouths were lost).
+        /// </summary>
         void FindBones()
         {
             var map = new Dictionary<string, Transform>();
             foreach (var t in GetComponentsInChildren<Transform>(true)) map[t.name] = t;
+            _boneMap = map;
             Transform B(string n) => map.TryGetValue(n, out var t) ? t : map.TryGetValue(n.Replace('.', '_'), out t) ? t : null;
             _hips = B("Hips");
             _spine = B("Spine");
@@ -286,83 +371,120 @@ namespace MoveIt.Games
             }
         }
 
-        /// <summary>The pieces' bones (this character's: <paramref name="resolve"/> maps a piece's bone to it), each once,
-        /// in the order the pieces name them.</summary>
-        static Transform[] BonesOf(List<SkinnedMeshRenderer> parts, System.Func<Transform, Transform> resolve)
+        /// <summary>The pieces merged (made the first time a set of pieces is asked for, then kept for the run).</summary>
+        static MergedMesh MergedOf(string key, List<Piece> parts, Model model, bool split, string who)
         {
-            var list = new List<Transform>();
-            foreach (var smr in parts)
-                foreach (var b in smr.bones)
-                {
-                    var t = resolve(b);
-                    if (!list.Contains(t)) list.Add(t);
-                }
-            return list.ToArray();
+            if (Merged.TryGetValue(key, out var m) && m.Mesh != null) return m;
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            m = Merge(parts, model, key, split, readable: false);
+            Merged[key] = m;
+            Debug.Log($"[Chibi] {(string.IsNullOrEmpty(who) ? "A look" : who)}: {parts.Count} pieces of {model.Name} merged " +
+                      $"({m.Mesh.vertexCount} vertices) in {watch.Elapsed.TotalMilliseconds:0.0} ms");
+            return m;
         }
 
-        /// <summary>The pieces as one mesh: vertices, normals, both UV channels (the second = region, occlusion),
-        /// triangles (with <paramref name="split"/> submesh 0 the open pieces, 1 the closed ones: <see cref="IsClosed"/>;
-        /// else one) and skin weights, the bones in <see cref="BonesOf"/> order.</summary>
-        static Mesh Merge(List<SkinnedMeshRenderer> parts, System.Func<Transform, Transform> resolve, string key, bool split)
+        /// <summary>
+        /// The pieces as one mesh: vertices, normals, both UV channels (the second = region, occlusion), triangles (with
+        /// <paramref name="split"/> submesh 0 the open pieces, 1 the closed ones: <see cref="IsClosed"/>; else one) and skin
+        /// weights, the bones each once in the order the pieces name them (later pieces' bind poses win). Each piece's data
+        /// copied straight into arrays of the final sizes. <paramref name="readable"/> keeps the mesh's CPU copy (tests);
+        /// else it goes once the mesh is on the GPU.
+        /// </summary>
+        static MergedMesh Merge(List<Piece> parts, Model model, string key, bool split, bool readable)
         {
-            var bones = BonesOf(parts, resolve);
-            var index = new Dictionary<Transform, int>();
-            for (int i = 0; i < bones.Length; i++) index[bones[i]] = i;
-            var bind = new Matrix4x4[bones.Length];
-            var verts = new List<Vector3>();
-            var normals = new List<Vector3>();
-            var uv1 = new List<Vector2>();
-            var tris = new List<int>();
-            var closedTris = new List<int>();
-            var perVertex = new List<byte>();
-            var weights = new List<BoneWeight1>();
-            var tv = new List<Vector3>();
-            var tn = new List<Vector3>();
-            var tu = new List<Vector2>();
-            var tt = new List<int>();
-            foreach (var smr in parts)
+            var names = new List<string>();
+            var index = new Dictionary<string, int>();
+            foreach (var p in parts)
+                foreach (string b in p.Bones)
+                    if (!index.ContainsKey(b))
+                    {
+                        index[b] = names.Count;
+                        names.Add(b);
+                    }
+            var bind = new Matrix4x4[names.Count];
+            var closed = new bool[parts.Count];
+            int vertices = 0, weights = 0, openIndices = 0, closedIndices = 0;
+            for (int i = 0; i < parts.Count; i++)
             {
-                var m = smr.sharedMesh;
-                var map = new int[smr.bones.Length];
-                for (int i = 0; i < smr.bones.Length; i++)
-                {
-                    map[i] = index[resolve(smr.bones[i])];
-                    bind[map[i]] = m.bindposes[i];
-                }
-                int start = verts.Count;
-                m.GetVertices(tv);
-                verts.AddRange(tv);
-                m.GetNormals(tn);
-                normals.AddRange(tn);
-                m.GetUVs(1, tu);
-                if (tu.Count != tv.Count) tu = new List<Vector2>(new Vector2[tv.Count]);
-                uv1.AddRange(tu);
-                var into = split && IsClosed(m) ? closedTris : tris;
-                for (int sub = 0; sub < m.subMeshCount; sub++)
-                {
-                    m.GetTriangles(tt, sub);
-                    foreach (int i in tt) into.Add(start + i);
-                }
-                var counts = m.GetBonesPerVertex();
-                var all = m.GetAllBoneWeights();
-                perVertex.AddRange(counts);
-                foreach (var w in all) weights.Add(new BoneWeight1 { boneIndex = map[w.boneIndex], weight = w.weight });
+                var mesh = parts[i].Mesh;
+                vertices += mesh.vertexCount;
+                weights += mesh.GetAllBoneWeights().Length;
+                closed[i] = split && IsClosed(model, parts[i]);
+                if (closed[i]) closedIndices += (int)IndexCount(mesh);
+                else openIndices += (int)IndexCount(mesh);
             }
-            var mesh = new Mesh { name = $"Chibi {key}" };
-            if (verts.Count > 65000) mesh.indexFormat = IndexFormat.UInt32;
-            mesh.SetVertices(verts);
-            mesh.SetNormals(normals);
-            mesh.SetUVs(1, uv1);
-            mesh.subMeshCount = split ? 2 : 1;
-            mesh.SetTriangles(tris, 0);
-            if (split) mesh.SetTriangles(closedTris, 1);
-            using (var c = new NativeArray<byte>(perVertex.ToArray(), Allocator.Temp))
-            using (var w = new NativeArray<BoneWeight1>(weights.ToArray(), Allocator.Temp))
-                mesh.SetBoneWeights(c, w);
-            mesh.bindposes = bind;
-            mesh.RecalculateBounds();
-            mesh.UploadMeshData(true);
-            return mesh;
+            var verts = new Vector3[vertices];
+            var normals = new Vector3[vertices];
+            var uv1 = new Vector2[vertices];
+            var open = new int[openIndices];
+            var shut = new int[closedIndices];
+            var perVertex = new NativeArray<byte>(vertices, Allocator.Temp);
+            var skin = new NativeArray<BoneWeight1>(weights, Allocator.Temp, NativeArrayOptions.UninitializedMemory);
+            var v3 = new List<Vector3>();
+            var v2 = new List<Vector2>();
+            var tris = new List<int>();
+            int start = 0, w = 0, o = 0, s = 0;
+            for (int i = 0; i < parts.Count; i++)
+            {
+                var p = parts[i];
+                var mesh = p.Mesh;
+                int n = mesh.vertexCount;
+                var map = new int[p.Bones.Length];
+                for (int b = 0; b < map.Length; b++)
+                {
+                    map[b] = index[p.Bones[b]];
+                    bind[map[b]] = p.Bindposes[b];
+                }
+                mesh.GetVertices(v3);
+                v3.CopyTo(0, verts, start, n);
+                mesh.GetNormals(v3);
+                if (v3.Count == n) v3.CopyTo(0, normals, start, n);
+                mesh.GetUVs(1, v2);
+                if (v2.Count == n) v2.CopyTo(0, uv1, start, n);   // none: region 0, no occlusion
+                for (int sub = 0; sub < mesh.subMeshCount; sub++)
+                {
+                    mesh.GetTriangles(tris, sub);
+                    if (closed[i])
+                        for (int t = 0; t < tris.Count; t++) shut[s++] = start + tris[t];
+                    else
+                        for (int t = 0; t < tris.Count; t++) open[o++] = start + tris[t];
+                }
+                var counts = mesh.GetBonesPerVertex();
+                if (counts.Length == n) NativeArray<byte>.Copy(counts, 0, perVertex, start, n);
+                var from = mesh.GetAllBoneWeights();
+                for (int k = 0; k < from.Length; k++)
+                {
+                    var x = from[k];
+                    skin[w++] = new BoneWeight1 { boneIndex = map[x.boneIndex], weight = x.weight };
+                }
+                start += n;
+            }
+            // (a submesh that isn't triangles has indices GetTriangles doesn't give)
+            if (o != open.Length) System.Array.Resize(ref open, o);
+            if (s != shut.Length) System.Array.Resize(ref shut, s);
+            var merged = new Mesh { name = $"Chibi {key}" };
+            if (vertices > 65000) merged.indexFormat = IndexFormat.UInt32;
+            merged.SetVertices(verts);
+            merged.SetNormals(normals);
+            merged.SetUVs(1, uv1);
+            merged.subMeshCount = split ? 2 : 1;
+            merged.SetTriangles(open, 0);
+            if (split) merged.SetTriangles(shut, 1);
+            merged.SetBoneWeights(perVertex, skin);
+            perVertex.Dispose();
+            skin.Dispose();
+            merged.bindposes = bind;
+            merged.RecalculateBounds();
+            merged.UploadMeshData(!readable);
+            return new MergedMesh { Mesh = merged, Bones = names.ToArray() };
+        }
+
+        /// <summary>All of a mesh's indices, every submesh.</summary>
+        static long IndexCount(Mesh mesh)
+        {
+            long n = 0;
+            for (int sub = 0; sub < mesh.subMeshCount; sub++) n += mesh.GetIndexCount(sub);
+            return n;
         }
 
         /// <summary>Its materials and colours applied now rather than in its LateUpdate: for a camera that draws it in the
@@ -463,17 +585,86 @@ namespace MoveIt.Games
             }
         }
 
-        static readonly Dictionary<Mesh, bool> ClosedMeshes = new Dictionary<Mesh, bool>();
+        /// <summary>
+        /// Whether a piece is a closed surface (<see cref="IsClosedSurface"/>), from the table the import wrote
+        /// (Resources/Chibi/ChibiClosed, <see cref="ClosedTableText"/>: worked out on the box it was ~93 % of a new look's
+        /// time, 0.1-0.65 s for a few pieces). A piece the table doesn't have as it is now (a model exported without the
+        /// editor importing it since) is worked out here, with a warning.
+        /// </summary>
+        static bool IsClosed(Model model, Piece p)
+        {
+            if (p.Closed < 0)
+            {
+                if (ClosedInTable(model.Name, p.Name, p.Mesh, out bool known)) p.Closed = known ? 1 : 0;
+                else
+                {
+                    var watch = System.Diagnostics.Stopwatch.StartNew();
+                    p.Closed = IsClosedSurface(p.Mesh) ? 1 : 0;
+                    Debug.LogWarning($"[Chibi] {model.Name}'s {p.Name} isn't in Resources/Chibi/ChibiClosed as it is now " +
+                                     $"(MoveIt → Chibi → Write Closed Table): worked out in {watch.ElapsedMilliseconds} ms");
+                }
+            }
+            return p.Closed == 1;
+        }
+
+        /// <summary>What the import's table says about a piece: false when it isn't there, or its mesh has changed since
+        /// (another vertex or index count).</summary>
+        internal static bool ClosedInTable(string model, string piece, Mesh mesh, out bool closed)
+        {
+            if (_closedTable == null)
+            {
+                _closedTable = new Dictionary<string, (int, long, bool)>();
+                var text = Resources.Load<TextAsset>(ClosedTablePath);
+                if (text == null) Debug.LogWarning($"[Chibi] Resources/{ClosedTablePath} is missing (MoveIt → Chibi → Write Closed Table)");
+                else
+                    foreach (string line in text.text.Split('\n'))
+                    {
+                        var f = line.Trim().Split(' ');
+                        if (f.Length != 5 || f[0].Length == 0 || f[0][0] == '#') continue;
+                        _closedTable[f[0] + " " + f[1]] = (int.Parse(f[2], CultureInfo.InvariantCulture),
+                                                           long.Parse(f[3], CultureInfo.InvariantCulture), f[4] == "1");
+                    }
+            }
+            closed = false;
+            if (!_closedTable.TryGetValue(model + " " + piece, out var entry) || entry.vertices != mesh.vertexCount ||
+                entry.indices != IndexCount(mesh)) return false;
+            closed = entry.closed;
+            return true;
+        }
 
         /// <summary>
-        /// Whether a piece is a closed surface (every edge between two triangles, once the vertices split for the regions
+        /// The table of closed pieces for <paramref name="models"/> (what Resources/Chibi/ChibiClosed holds: a line a piece,
+        /// "model piece vertices indices closed"). Assets/Editor/ChibiArtImport.cs writes it whenever a model in that folder
+        /// is imported.
+        /// </summary>
+        public static string ClosedTableText(IEnumerable<GameObject> models)
+        {
+            var text = new StringBuilder();
+            text.Append("# Which pieces of the chibi models are closed surfaces (Chibi.IsClosedSurface: their back faces are culled).\n");
+            text.Append("# Written by Assets/Editor/ChibiArtImport.cs when a model in this folder is imported: don't edit.\n");
+            text.Append("# model piece vertices indices closed\n");
+            foreach (var model in models)
+                foreach (var smr in model.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                {
+                    var mesh = smr.sharedMesh;
+                    if (mesh == null) continue;
+                    text.Append(model.name).Append(' ').Append(smr.name).Append(' ')
+                        .Append(mesh.vertexCount.ToString(CultureInfo.InvariantCulture)).Append(' ')
+                        .Append(IndexCount(mesh).ToString(CultureInfo.InvariantCulture)).Append(' ')
+                        .Append(IsClosedSurface(mesh) ? '1' : '0').Append('\n');
+                }
+            return text.ToString();
+        }
+
+        /// <summary>
+        /// Whether a mesh is a closed surface (every edge between two triangles, once the vertices split for the regions
         /// and normals are joined by position): its back faces never show, so they can be culled. Clothes have open hems
         /// and necks (two-sided, the inside shows); the head, hair, shoes and most hats are closed (2026-11-13: in the low
-        /// and the full model alike).
+        /// and the full model alike). Slow on the box (dictionaries a vertex and an edge): the import works it out
+        /// (<see cref="ClosedTableText"/>).
         /// </summary>
-        static bool IsClosed(Mesh mesh)
+        public static bool IsClosedSurface(Mesh mesh)
         {
-            if (ClosedMeshes.TryGetValue(mesh, out bool known)) return known;
             var verts = new List<Vector3>();
             mesh.GetVertices(verts);
             var weld = new int[verts.Count];
@@ -506,8 +697,57 @@ namespace MoveIt.Games
                     closed = false;
                     break;
                 }
-            ClosedMeshes[mesh] = closed;
             return closed;
+        }
+
+        // ---------------------------------------------------------------- for tests (MoveIt.Games.Common.Tests)
+
+        /// <summary>Pieces of a model merged as a character gets them (<paramref name="pieces"/> outermost first), the mesh
+        /// kept readable, not kept for the run; <paramref name="bones"/> = its skin's bones by name.</summary>
+        internal static Mesh MergeForTests(string model, string[] pieces, bool split, out string[] bones)
+        {
+            var m = ModelOf(model);
+            var parts = new List<Piece>();
+            foreach (string piece in pieces)
+            {
+                var p = PieceOf(m, piece);
+                if (p != null) parts.Add(p);
+            }
+            var merged = Merge(parts, m, "test", split, readable: true);
+            bones = merged.Bones;
+            return merged.Mesh;
+        }
+
+        /// <summary>The bones this character found by name for posing and its face (null: none).</summary>
+        internal Dictionary<string, Transform> NamedBonesForTests()
+        {
+            var named = new Dictionary<string, Transform>
+            {
+                ["Hips"] = _hips, ["Spine"] = _spine, ["Head"] = _head, ["Eyes"] = _eyes, ["EyesHappy"] = _eyesHappy,
+                ["Mouth"] = _mouth, ["MouthOpen"] = _mouthOpen, ["MouthSad"] = _mouthSad,
+            };
+            for (int s = 0; s < 2; s++)
+            {
+                string side = s == 0 ? "L" : "R";
+                named[$"UpperArm.{side}"] = _upper[s];
+                named[$"Forearm.{side}"] = _fore[s];
+                named[$"Hand.{side}"] = _hand[s];
+                named[$"Thigh.{side}"] = _thigh[s];
+                named[$"Shin.{side}"] = _shin[s];
+                named[$"Foot.{side}"] = _foot[s];
+            }
+            return named;
+        }
+
+        /// <summary>The armatures made (in edit mode they'd outlive the test), gone.</summary>
+        internal static void ForgetArmatures()
+        {
+            foreach (var m in Models.Values)
+                if (m != null && m.Rig != null)
+                {
+                    DestroyImmediate(m.Rig);
+                    m.Rig = null;
+                }
         }
 
         // ---------------------------------------------------------------- posing (games call these every frame)

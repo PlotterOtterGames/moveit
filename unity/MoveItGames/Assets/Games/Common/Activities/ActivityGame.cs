@@ -71,6 +71,8 @@ namespace MoveIt.Games
 
         protected virtual void Start()
         {
+            // OnGUI uses no GUILayout: no layout event before every repaint (it ran all the HUD's code twice a frame)
+            useGUILayout = false;
             _input = BodyInput.Instance != null ? BodyInput.Instance : FindAnyObjectByType<BodyInput>();
             _mirror = MotionSystem.Instance != null ? MotionSystem.Instance.GetComponent<MotionDebugOverlay>() : null;
             if (_mirror != null) _mirrorWasVisible = _mirror.Visible;

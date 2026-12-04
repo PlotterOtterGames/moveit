@@ -425,7 +425,8 @@ def paint():
 
 
 def sword():
-    """Shpata! 'Little Knights': a jaunty toy-soldier march, ocarina over pizzicato and harp, snare and tambourine."""
+    """Shpata! 'Little Knights' as it was until 2026-11-24 (a jaunty toy-soldier march, ocarina over pizzicato and harp,
+    snare and tambourine): tools/music/sword_songs.py's "Dueli mbi Ujë" replaces it (main() lets the module's win)."""
     s = Song("sword", "Little Knights", 126,
              "D | G | A7 | D | Bm | G | Em7 A7 | D | G | A | F#m7 | Bm | Em7 | A7 | D G | Em7 A7", seed=27)
     lead = s.track("Ocarina", 0, OCARINA, 108, 60, 55)
@@ -859,10 +860,12 @@ def one_shot(name):
 
 
 def main():
+    import dress_songs                     # Vishu!'s songs (tools/music/dress_songs.py, 2026-11-23: they replace dress() and runway() here)
     import fairy_songs                     # Zana!'s songs (tools/music/fairy_songs.py)
     import runner_songs                    # Vrapo!'s songs (tools/music/runner_songs.py, 2026-11-18: they replace runner() here)
     import space_songs                     # Yjet!'s songs (tools/music/space_songs.py), one per planet
-    songs = {**SONGS, **space_songs.SONGS, **fairy_songs.SONGS, **runner_songs.SONGS}
+    import sword_songs                     # Shpata!'s songs (tools/music/sword_songs.py, 2026-11-24: they replace sword() here)
+    songs = {**SONGS, **space_songs.SONGS, **fairy_songs.SONGS, **runner_songs.SONGS, **dress_songs.SONGS, **sword_songs.SONGS}
     ap = argparse.ArgumentParser(description="Write Tundu's soundtrack as MIDI files")
     ap.add_argument("songs", nargs="*", help=f"which ones (default: all): {', '.join(songs)}")
     ap.add_argument("--force", action="store_true", help="overwrite existing .mid files (your edits are lost)")

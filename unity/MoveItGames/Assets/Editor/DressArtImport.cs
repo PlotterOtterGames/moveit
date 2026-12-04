@@ -15,8 +15,8 @@ namespace MoveIt.EditorTools
     {
         public const string Folder = "Assets/Games/Dress/Art/";
 
-        // 2: the atlas and thumbnails as data (re-imports them)
-        public override uint GetVersion() => 2;
+        // 2: the atlas and thumbnails as data (re-imports them); 3: the HUD's sheets crisper, the backdrops without mipmaps
+        public override uint GetVersion() => 3;
 
         void OnPreprocessTexture()
         {
@@ -24,6 +24,10 @@ namespace MoveIt.EditorTools
             var importer = (TextureImporter)assetImporter;
             bool mask = assetPath.EndsWith("_mask.png");
             bool outfitColours = assetPath.EndsWith("outfit_atlas.png") || assetPath.EndsWith("outfit_thumbs.png");
+            // the interface's sheets: lettering and thin gold lines, ASTC 4 x 4 on the box (6 x 6 smeared them); the painted
+            // boutique and stage fill the screen 1:1: no mipmaps (a third less memory, never drawn smaller)
+            bool sheet = assetPath.EndsWith("dress_ui.png") || assetPath.EndsWith("dress_show.png");
+            bool backdrop = assetPath.EndsWith("boutique.png") || assetPath.EndsWith("stage.png");
             importer.textureType = mask ? TextureImporterType.SingleChannel : TextureImporterType.Default;
             if (mask)
             {
@@ -35,8 +39,8 @@ namespace MoveIt.EditorTools
             importer.sRGBTexture = !mask && !outfitColours;
             importer.alphaSource = mask ? TextureImporterAlphaSource.None : TextureImporterAlphaSource.FromInput;
             importer.alphaIsTransparency = !mask;
-            importer.mipmapEnabled = true;
-            importer.filterMode = FilterMode.Trilinear;
+            importer.mipmapEnabled = !backdrop;
+            importer.filterMode = backdrop ? FilterMode.Bilinear : FilterMode.Trilinear;
             importer.wrapMode = TextureWrapMode.Clamp;
             importer.npotScale = TextureImporterNPOTScale.None;
             importer.maxTextureSize = 4096;
@@ -44,7 +48,7 @@ namespace MoveIt.EditorTools
             importer.SetPlatformTextureSettings(new TextureImporterPlatformSettings
             {
                 name = "Android", overridden = true, maxTextureSize = 4096,
-                format = mask ? TextureImporterFormat.EAC_R : TextureImporterFormat.ASTC_6x6,
+                format = mask ? TextureImporterFormat.EAC_R : sheet ? TextureImporterFormat.ASTC_4x4 : TextureImporterFormat.ASTC_6x6,
                 compressionQuality = 60,
             });
         }

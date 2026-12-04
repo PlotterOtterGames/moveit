@@ -74,7 +74,10 @@ namespace MoveIt.Motion
         /// <summary>Switches the pose model while the service runs: "auto", "full" or "lite".</summary>
         public static void SetModel(string model)
         {
-            if (model == Model) return;
+            // "auto" goes to the service every time (each scene load asks): there it tries full again if it had fallen
+            // back to lite (until 2026-11-21 a fallback lasted the whole session: Pikturo! ran lite through the user's play
+            // test because the home screen had asked for "auto" too)
+            if (model == Model && model != "auto") return;
             Model = model;
 #if UNITY_ANDROID && !UNITY_EDITOR
             try
@@ -195,6 +198,28 @@ namespace MoveIt.Motion
             catch (Exception e)
             {
                 Debug.LogWarning($"[AndroidMotion] setCameraSize failed: {e.Message}");
+            }
+#endif
+        }
+
+        static string _cameraFrames = "";
+
+        /// <summary>The camera frames' format: "1" = the camera's own YUV, read in place by the pose engine (only the
+        /// pixels it needs converted), "0" = RGBA converted by CameraX on its own thread first, "" = the default:
+        /// PerfLab's yuv=, for comparing the two on the box (docs/hardware.md "The camera frames as YUV").</summary>
+        public static void SetCameraFrames(string frames)
+        {
+            if (frames == _cameraFrames) return;
+            _cameraFrames = frames;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            try
+            {
+                using var service = new AndroidJavaClass("al.moveit.motion.MotionService");
+                service.CallStatic("setCameraFrames", frames);
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"[AndroidMotion] setCameraFrames failed: {e.Message}");
             }
 #endif
         }

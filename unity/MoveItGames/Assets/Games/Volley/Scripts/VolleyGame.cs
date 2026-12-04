@@ -203,6 +203,8 @@ namespace MoveIt.Games.Volley
 
             _dot = TennisArt.Dot();
             _cup = TennisArt.Cup();
+            _menuBatch = new HudBatch(HudShapes.Texture, HudShapes.Texture);
+            _menuPaint = new HudPaint(_menuBatch);
             _shadowAtlas = TennisArt.ShadowAtlas();
             _shadows = new Material(shadowMaterial) { name = "Shadows (atlas)" };
             _shadows.SetTexture("_BaseMap", _shadowAtlas);
@@ -220,6 +222,7 @@ namespace MoveIt.Games.Volley
 
         void OnDestroy()
         {
+            _menuBatch?.Dispose();
             foreach (var t in new[] { _dot, _cup, _shadowAtlas, _icons[1], _icons[2], _icons[3] })
                 if (t != null) Destroy(t);
             if (_cupMesh != null) Destroy(_cupMesh);
@@ -1016,7 +1019,7 @@ namespace MoveIt.Games.Volley
             switch (Current)
             {
                 case Phase.Waiting:
-                    DrawWaiting(w);
+                    DrawWaitingScreen(w);
                     break;
                 case Phase.Intro:
                     Label(new Rect(0, 470, w, 60), VolleyStrings.FirstTo(pointsToWin), 34, Color.white);
@@ -1180,22 +1183,53 @@ namespace MoveIt.Games.Volley
 
         /// <summary>The waiting screen: the title, the menu, then the three moves (a figure each), and what the players
         /// still have to do (one player: the camera's gate; two: a card each).</summary>
+        HudBatch _menuBatch;
+        HudPaint _menuPaint;
+
+        /// <summary>
+        /// The waiting screen in one HUD batch (its menu, labels and the move cards' panels: ~50 IMGUI draws a frame before,
+        /// 2026-11-27), then what IMGUI keeps after it: the title (the batch's glyphs left a gap in a 104 px word in
+        /// Gara!'s), the cups, the move cards' figures and wrapped lines, the gate's prompt and the player cards. PerfLab
+        /// hudbatch=0: all IMGUI.
+        /// </summary>
+        void DrawWaitingScreen(float w)
+        {
+            var paint = _menuPaint;
+            if (paint == null || Event.current.type != EventType.Repaint || PerfSwitches.Get("hudbatch") == "0")
+            {
+                if (paint != null) paint.Pass = HudPaintPass.All;
+                DrawWaiting(w);
+                return;
+            }
+            _menuBatch.Clear();
+            paint.Pass = HudPaintPass.Pictures;
+            DrawWaiting(w);
+            _menuBatch.Draw(GUI.matrix);
+            paint.Pass = HudPaintPass.Words;
+            DrawWaiting(w);
+            paint.Pass = HudPaintPass.All;
+        }
+
         void DrawWaiting(float w)
         {
+            var paint = _menuPaint ?? HudPaint.Imgui;
             bool camera = PlayerGate.State(_input) != GateState.NoService;
-            DrawTitle(w, VolleyStrings.Title);
+            if (paint.ImguiPass) DrawTitle(w, VolleyStrings.Title);
             const float menuY = 168f;
-            _menu.Draw(w / 2f, menuY, camera, Cups(_menu.Mode == VolleyMode.Together ? VolleyMode.Together : VolleyMode.Solo), _cup);
+            _menu.Draw(w / 2f, menuY, camera, Cups(_menu.Mode == VolleyMode.Together ? VolleyMode.Together : VolleyMode.Solo), _cup, paint);
             float below = menuY + VolleyMenu.Height;
-            Label(new Rect(0f, below + 6f, w, 44f), VolleyStrings.MenuHint, 26, new Color(1f, 1f, 1f, 0.75f));
-            DrawMoves(w, below + 58f);
+            // the hint with IMGUI, after the batch: its arrows (↑ ↓ ← →) come from IMGUI's fallback font, and the batch's
+            // glyphs drew them half the size (the box, 2026-11-27)
+            if (paint.ImguiPass) Label(new Rect(0f, below + 6f, w, 44f), VolleyStrings.MenuHint, 26, new Color(1f, 1f, 1f, 0.75f));
+            DrawMoves(w, below + 58f, paint);
             if (TwoWaiting)
             {
                 string name = _menu.Mode == VolleyMode.Together ? VolleyStrings.TogetherModeSub : VolleyStrings.VersusModeSub;
-                Label(new Rect(0f, below + 244f, w, 50f), name, 32, Color.white);
-                DrawPlayerCards(w, 790f);
+                paint.Label(new Rect(0f, below + 244f, w, 50f), name, 32, Color.white);
+                if (paint.ImguiPass) DrawPlayerCards(w, 790f);
                 return;
             }
+            if (!paint.ImguiPass) return;
             var old = GUI.matrix;
             GUI.matrix = old * Matrix4x4.Translate(new Vector3(0f, below - 64f, 0f));
             PlayerGate.DrawWaiting(w, _input, "", VolleyStrings.KeyboardHelp);
@@ -1204,22 +1238,22 @@ namespace MoveIt.Games.Volley
 
         /// <summary>The four moves in a row (receive, set, hit, block: a figure and what it does), and under them how to
         /// defend.</summary>
-        void DrawMoves(float w, float y)
+        static readonly Move[] MoveIcons = { Move.Bump, Move.Set, Move.Hit, Move.Set };
+
+        void DrawMoves(float w, float y, HudPaint paint)
         {
-            Label(new Rect(0f, y, w, 40f), VolleyStrings.HowTo, 28, Color.white);
-            string[] texts = { VolleyStrings.HowBump, VolleyStrings.HowSet, VolleyStrings.HowHit, VolleyStrings.HowBlock };
-            Move[] icons = { Move.Bump, Move.Set, Move.Hit, Move.Set };
+            paint.Label(new Rect(0f, y, w, 40f), VolleyStrings.HowTo, 28, Color.white);
             const float card = 440f, gap = 18f;
             float x0 = w / 2f - (card * 4f + gap * 3f) / 2f;
             for (int i = 0; i < 4; i++)
             {
                 var r = new Rect(x0 + i * (card + gap), y + 48f, card, 96f);
-                GameHud.Box(r, new Color(SportHud.Night.r, SportHud.Night.g, SportHud.Night.b, 0.8f));
-                var old = GUI.color;
-                GUI.color = i == 3 ? Coral : Sun;
-                GUI.DrawTexture(new Rect(r.x + 8f, r.y + 6f, 84f, 84f), _icons[(int)icons[i]]);
-                GUI.color = old;
-                GUI.Label(new Rect(r.x + 96f, r.y + 2f, r.width - 106f, r.height - 4f), texts[i], CardStyle);
+                paint.Box(r, new Color(SportHud.Night.r, SportHud.Night.g, SportHud.Night.b, 0.8f));
+                // the figure and the wrapped line: IMGUI's, after the batch
+                if (!paint.ImguiPass) continue;
+                paint.Picture(new Rect(r.x + 8f, r.y + 6f, 84f, 84f), _icons[(int)MoveIcons[i]], i == 3 ? Coral : Sun);
+                string text = i switch { 0 => VolleyStrings.HowBump, 1 => VolleyStrings.HowSet, 2 => VolleyStrings.HowHit, _ => VolleyStrings.HowBlock };
+                GUI.Label(new Rect(r.x + 96f, r.y + 2f, r.width - 106f, r.height - 4f), text, CardStyle);
             }
             Label(new Rect(0f, y + 150f, w, 40f), VolleyStrings.HowDefend, 26, Sun);
         }

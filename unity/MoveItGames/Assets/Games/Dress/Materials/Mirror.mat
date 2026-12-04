@@ -23,6 +23,10 @@ Material:
   m_SavedProperties:
     serializedVersion: 3
     m_TexEnvs:
+    - _Backdrop:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     - _BaseMap:
         m_Texture: {fileID: 0}
         m_Scale: {x: 1, y: 1}
@@ -37,10 +41,13 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
+    - _BackdropMix: 0
+    - _HaloKeep: 0.3
     - _Live: 1
     - _MaxGain: 2.2
     - _PersonLift: 1.22
     - _PersonOn: 0
+    - _RoomBackdrop: 0
     - _RoomBlur: 0.85
     - _RoomDim: 0.3
     - _Saturation: 1.22

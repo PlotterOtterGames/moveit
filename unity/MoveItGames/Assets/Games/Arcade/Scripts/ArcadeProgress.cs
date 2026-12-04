@@ -28,12 +28,12 @@ namespace MoveIt.Games.Arcade
         /// <summary>The score for one, two and three stars, per booth (a minute; one player).</summary>
         public static int[] StarsAt(Machine m) => m switch
         {
-            Machine.Whack => new[] { 400, 1000, 2000 },
+            Machine.Whack => new[] { 500, 1300, 2600 },
             Machine.Slice => new[] { 400, 800, 1250 },
             Machine.Wall => new[] { 500, 1000, 1500 },
             Machine.Catch => new[] { 300, 800, 1500 },
-            Machine.Flap => new[] { 250, 500, 800 },
-            _ => new[] { 700, 1300, 1800 },
+            Machine.Flap => new[] { 450, 850, 1300 },   // with the obstacles and the star chain (2026-11-23)
+            _ => new[] { 400, 900, 1500 },
         };
 
         public readonly int[] Best = { -1, -1, -1, -1, -1, -1 };
@@ -93,13 +93,15 @@ namespace MoveIt.Games.Arcade
         public string Save()
         {
             var c = CultureInfo.InvariantCulture;
-            return $"v1;best={string.Join(",", System.Array.ConvertAll(Best, b => b.ToString(c)))};party={PartyBest.ToString(c)};tickets={Tickets.ToString(c)}";
+            return $"v2;best={string.Join(",", System.Array.ConvertAll(Best, b => b.ToString(c)))};party={PartyBest.ToString(c)};tickets={Tickets.ToString(c)}";
         }
 
         public static ArcadeProgress Load(string text)
         {
             var p = new ArcadeProgress();
-            if (string.IsNullOrEmpty(text) || !text.StartsWith("v1;")) return p;
+            if (string.IsNullOrEmpty(text) || !(text.StartsWith("v1;") || text.StartsWith("v2;"))) return p;
+            // v1 (before 2026-11-22): the sixth booth was Topi!'s keep-ups; Koshi! starts without a best
+            bool v1 = text.StartsWith("v1;");
             foreach (var part in text.Split(';'))
             {
                 int eq = part.IndexOf('=');
@@ -110,7 +112,8 @@ namespace MoveIt.Games.Arcade
                     case "best":
                         var bests = value.Split(',');
                         for (int i = 0; i < Mathf.Min(bests.Length, Machines); i++)
-                            if (int.TryParse(bests[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out int b)) p.Best[i] = Mathf.Max(-1, b);
+                            if (!(v1 && i == (int)Machine.Hoops) && int.TryParse(bests[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out int b))
+                                p.Best[i] = Mathf.Max(-1, b);
                         break;
                     case "party":
                         if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int party)) p.PartyBest = Mathf.Max(-1, party);
@@ -148,7 +151,7 @@ namespace MoveIt.Games.Arcade
             Wins = new int[Players];
             Total = new int[Players];
             var rng = new System.Random(seed);
-            var all = new List<Machine> { Machine.Whack, Machine.Slice, Machine.Wall, Machine.Catch, Machine.Flap, Machine.KeepUp };
+            var all = new List<Machine> { Machine.Whack, Machine.Slice, Machine.Wall, Machine.Catch, Machine.Flap, Machine.Hoops };
             for (int i = all.Count - 1; i > 0; i--)
             {
                 int j = rng.Next(i + 1);

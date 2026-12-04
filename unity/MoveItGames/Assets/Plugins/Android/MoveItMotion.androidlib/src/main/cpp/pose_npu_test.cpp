@@ -27,9 +27,18 @@
 // TUNDU_NPU_UPRIGHT=0, TUNDU_NPU_TRUST=0 (the heatmap's trust, the hold, the quick visibility; its parts alone:
 // TUNDU_NPU_HOLD=0, TUNDU_NPU_CAP=0, TUNDU_NPU_RESCUE=0), TUNDU_NPU_SWAP=0 (the left/right guard), TUNDU_NPU_COAST=0 (a
 // low pose score ends the track at once), TUNDU_NPU_BACKOFF=0. All of them = the engine of 2026-11-08.
+//   pose_npu_test --bench <model.rknn>... [--loops N]
+// Any RKNN model's time on the NPU with a uint8 input of its size (a grey picture): the run alone (RKNN's own count) and
+// with setting the input and getting the outputs as floats, the median of N runs (2026-11-21: MediaPipe's hand landmark
+// models, for a close-up precise way in Pikturo!).
+// --yuv / --yuvrgba (with --clip, any order or --people): each decoded frame turned into NV12, the camera's YUV, then
+// --yuv: the engine reads that YUV (the app since 2026-12-03); --yuvrgba: the same YUV converted the way CameraX did, then
+// the RGBA path (the app before). The two must write the same poses (tools: compare the jsonl files without the timings).
 //   pose_npu_test --selftest
 // No models: the picture work the camera thread does on every frame (the game's camera picture: frame_scale.h; the
-// detector's shrink: DetectorEye), its ARM code against the plain C it must equal byte for byte, and each one's time.
+// detector's shrink: DetectorEye; the landmark crop and the YUV conversion, yuv_rgb.h), its ARM code against the plain C
+// it must equal byte for byte, the YUV paths against the RGBA paths on the same frames converted as CameraX did, and each
+// one's time.
 #include <android/bitmap.h>
 #include <android/imagedecoder.h>
 #include <time.h>
@@ -42,6 +51,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -147,6 +157,116 @@ struct Frame {
     int width = 0, height = 0, stride = 0;
 };
 
+// ---------------------------------------------------------------- YUV frames
+// A YUV_420_888 frame in memory: planes laid out like NV12 (layout 0), NV21 (1), I420 (2), or U and V in planes of their
+// own with pixel stride 2 (3: Android allows it; only the plain C reads it), rows padded.
+struct YuvFrame {
+    std::vector<uint8_t> luma, chroma;
+    tundu::Yuv yuv;
+};
+
+static void LayOut(int W, int H, int layout, YuvFrame* f) {
+    const int pad = 32, cw = (W + 1) / 2, ch = (H + 1) / 2;
+    tundu::Yuv& y = f->yuv;
+    y.width = W;
+    y.height = H;
+    y.yStride = W + pad;
+    f->luma.resize((size_t)y.yStride * H);
+    y.y = f->luma.data();
+    if (layout <= 1) {                   // one plane of pairs
+        y.uvPixelStride = 2;
+        y.uvStride = cw * 2 + pad;
+        f->chroma.resize((size_t)y.uvStride * ch);
+        y.u = f->chroma.data() + (layout == 0 ? 0 : 1);
+        y.v = f->chroma.data() + (layout == 0 ? 1 : 0);
+    } else if (layout == 2) {            // two planes
+        y.uvPixelStride = 1;
+        y.uvStride = cw + pad;
+        f->chroma.resize((size_t)y.uvStride * ch * 2);
+        y.u = f->chroma.data();
+        y.v = f->chroma.data() + (size_t)y.uvStride * ch;
+    } else {                             // two planes, every other byte
+        y.uvPixelStride = 2;
+        y.uvStride = cw * 2 + pad;
+        f->chroma.resize((size_t)y.uvStride * ch * 2);
+        y.u = f->chroma.data();
+        y.v = f->chroma.data() + (size_t)y.uvStride * ch;
+    }
+}
+
+// The whole frame converted pixel by pixel with the definition (yuv_rgb.h YuvPixel): CameraX's RGBA frame.
+static void ToRgba(const tundu::Yuv& f, uint8_t* rgba, int stride) {
+    for (int y = 0; y < f.height; y++)
+        for (int x = 0; x < f.width; x++) {
+            uint8_t* p = rgba + (size_t)y * stride + (size_t)x * 4;
+            const size_t c = (size_t)(y >> 1) * f.uvStride + (size_t)(x >> 1) * f.uvPixelStride;
+            tundu::YuvPixel(f.y[(size_t)y * f.yStride + x], f.u[c], f.v[c], p);
+            p[3] = 255;
+        }
+}
+
+// A decoded clip frame as NV12, the way a camera would carry it (full-range BT.601, each block's chroma from its 2 x 2
+// pixels): only so that recorded clips can go through the YUV path; any formula would do.
+static void ToNv12(const Frame& in, YuvFrame* out) {
+    LayOut(in.width, in.height, 0, out);
+    tundu::Yuv& f = out->yuv;
+    for (int y = 0; y < in.height; y++) {
+        const uint8_t* p = in.pixels.data() + (size_t)y * in.stride;
+        uint8_t* l = out->luma.data() + (size_t)y * f.yStride;
+        for (int x = 0; x < in.width; x++, p += 4) l[x] = uint8_t((77 * p[0] + 150 * p[1] + 29 * p[2] + 128) >> 8);
+    }
+    for (int cy = 0; cy < (in.height + 1) / 2; cy++)
+        for (int cx = 0; cx < (in.width + 1) / 2; cx++) {
+            int r = 0, g = 0, b = 0, n = 0;
+            for (int dy = 0; dy < 2; dy++)
+                for (int dx = 0; dx < 2; dx++) {
+                    const int x = 2 * cx + dx, y = 2 * cy + dy;
+                    if (x >= in.width || y >= in.height) continue;
+                    const uint8_t* p = in.pixels.data() + (size_t)y * in.stride + (size_t)x * 4;
+                    r += p[0];
+                    g += p[1];
+                    b += p[2];
+                    n++;
+                }
+            r /= n;
+            g /= n;
+            b /= n;
+            uint8_t* c = out->chroma.data() + (size_t)cy * f.uvStride + (size_t)cx * 2;
+            c[0] = tundu::Clamp255(((-43 * r - 85 * g + 128 * b + 128) >> 8) + 128);
+            c[1] = tundu::Clamp255(((128 * r - 107 * g - 21 * b + 128) >> 8) + 128);
+        }
+}
+
+// A clip frame for the engine: the decoded RGBA as it is (frames "rgba"), or as NV12 read as YUV ("yuv"), or that NV12
+// converted the way CameraX did and read as RGBA ("yuvrgba").
+struct ClipPicture {
+    std::string kind = "rgba";
+    YuvFrame nv12;
+    double convertMs = 0;   // the last frame's NV12 (and back), part of no timing the engine reports
+    bool IsYuv() const { return kind == "yuv"; }
+    void From(Frame& fr) {
+        if (kind == "rgba") return;
+        const double t0 = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        ToNv12(fr, &nv12);
+        if (kind == "yuvrgba") ToRgba(nv12.yuv, fr.pixels.data(), fr.stride);
+        convertMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count() - t0;
+    }
+    // the engine's calls on this frame (img: the decoded RGBA, or CameraX's conversion of the NV12)
+    int Prepare(PoseNpu& npu, const tundu::Rgba& img, int64_t t) const {
+        return IsYuv() ? npu.Prepare(nv12.yuv, t) : npu.Prepare(img, t);
+    }
+    bool Process(PoseNpu& npu, const tundu::Rgba& img, int64_t t, Pose* pose) const {
+        return IsYuv() ? npu.Process(nv12.yuv, t, pose) : npu.Process(img, t, pose);
+    }
+    bool Process(PoseNpu& npu, const tundu::Rgba& img, int64_t t, tundu::Frame* frame) const {
+        return IsYuv() ? npu.Process(nv12.yuv, t, frame) : npu.Process(img, t, frame);
+    }
+    void Watch(PoseNpu& npu, const tundu::Rgba& img, int64_t t) const {
+        if (IsYuv()) npu.Watch(nv12.yuv, t);
+        else npu.Watch(img, t);
+    }
+};
+
 static bool Decode(const uint8_t* jpeg, size_t size, Frame* out) {
     AImageDecoder* dec = nullptr;
     if (AImageDecoder_createFromBuffer(jpeg, size, &dec) != ANDROID_IMAGE_DECODER_SUCCESS) return false;
@@ -190,7 +310,9 @@ static void WriteLine(FILE* f, const std::string& label, int n, double seconds, 
 }
 
 static int RunClip(PoseNpu& npu, const std::string& label, const std::string& outDir, const std::string& clipPath,
-                   const std::string& order, bool idleLooks) {
+                   const std::string& order, bool idleLooks, const std::string& frames) {
+    ClipPicture pic;
+    pic.kind = frames;
     const std::vector<uint8_t> data = ReadFile(clipPath);
     const auto jpegs = SplitJpegs(data);
     std::string log = clipPath.substr(0, clipPath.rfind('.')) + ".log";
@@ -208,7 +330,7 @@ static int RunClip(PoseNpu& npu, const std::string& label, const std::string& ou
     }
     auto seconds = [&](size_t n) { return times[n] - times[0]; };
     auto ns = [&](size_t n) { return (int64_t)std::llround(seconds(n) * 1e9) + 1; };
-    Stat decode, crop, run, frame, look;
+    Stat decode, crop, run, frame, look, convert;
     int found = 0, detections = 0, ghosts = 0, dips = 0, swaps = 0;
     size_t lastSeen = 0;    // the last frame with someone followed (--idle)
     const double started = Ms();
@@ -254,8 +376,10 @@ static int RunClip(PoseNpu& npu, const std::string& label, const std::string& ou
             const double d0 = Ms();
             if (!Decode(data.data() + jpegs[n].first, jpegs[n].second, &fr)) continue;
             decode.Add(Ms() - d0);
+            pic.From(fr);
+            convert.Add(pic.convertMs);
             const tundu::Rgba img{fr.pixels.data(), fr.width, fr.height, fr.stride};
-            const int slot = npu.Prepare(img, ns(n));
+            const int slot = pic.Prepare(npu, img, ns(n));
             std::unique_lock<std::mutex> lock(m);
             cv.wait(lock, [&] { return !busy && jobs.empty(); });
             if (slot >= 0 && npu.Tracking()) {
@@ -264,7 +388,7 @@ static int RunClip(PoseNpu& npu, const std::string& label, const std::string& ou
                 continue;
             }
             lock.unlock();   // the worker is idle: no job queued or running until the next push
-            npu.Process(img, ns(n), &pose);   // nobody followed: the detector, here
+            pic.Process(npu, img, ns(n), &pose);   // nobody followed: the detector, here
             detections += pose.detected;
             found += pose.found;
             ghosts += pose.rejected;
@@ -284,11 +408,13 @@ static int RunClip(PoseNpu& npu, const std::string& label, const std::string& ou
             const double d0 = Ms();
             if (!Decode(data.data() + jpegs[n].first, jpegs[n].second, &fr)) continue;
             decode.Add(Ms() - d0);
+            pic.From(fr);
+            convert.Add(pic.convertMs);
             const tundu::Rgba img{fr.pixels.data(), fr.width, fr.height, fr.stride};
             const double f0 = Ms();
             if (order == "pipelined") {
                 // the crop before the frame before has run: its crop box is one frame older
-                const int slot = npu.Prepare(img, ns(n));
+                const int slot = pic.Prepare(npu, img, ns(n));
                 if (pending >= 0) {
                     npu.RunJob(pending, &pose);
                     crop.Add(pose.cropMs);
@@ -309,12 +435,12 @@ static int RunClip(PoseNpu& npu, const std::string& label, const std::string& ou
             }
             if (idleLooks && !npu.Tracking() && n > lastSeen + 60 && n % 8 != 0) {
                 // idle: three frames before each look are only watched, the others not even that
-                if (n % 8 >= 5) npu.Watch(img, ns(n));
+                if (n % 8 >= 5) pic.Watch(npu, img, ns(n));
                 pose = Pose();
                 WriteLine(out, label, (int)n, seconds(n), W, H, pose);
                 continue;
             }
-            npu.Process(img, ns(n), &pose);
+            pic.Process(npu, img, ns(n), &pose);
             detections += pose.detected;
             ghosts += pose.rejected;
             dips += pose.coasting;
@@ -337,11 +463,12 @@ static int RunClip(PoseNpu& npu, const std::string& label, const std::string& ou
         }
     }
     std::fclose(out);
-    std::printf("%s %s%s: %zu frames in %.1f s, a person in %d, %d detector runs, %d ghosts rejected, %d dips, "
+    std::printf("%s %s%s, %s frames: %zu frames in %.1f s, a person in %d, %d detector runs, %d ghosts rejected, %d dips, "
                 "%d frames with the sides put back -> %s\n",
-                label.c_str(), order.c_str(), idleLooks ? " idle" : "", jpegs.size(), (Ms() - started) / 1000, found,
-                detections, ghosts, dips, swaps, outPath.c_str());
+                label.c_str(), order.c_str(), idleLooks ? " idle" : "", frames.c_str(), jpegs.size(),
+                (Ms() - started) / 1000, found, detections, ghosts, dips, swaps, outPath.c_str());
     decode.Print("decode (JPEG)");
+    if (frames != "rgba") convert.Print("into NV12 (and back)");
     look.Print("detector look");
     crop.Print("landmark crop");
     run.Print("landmark run (NPU stage)");
@@ -404,7 +531,9 @@ static int RunPeople(PoseNpu& npu, const Picture& p, int frames, int loops) {
 // --people N --clip (see the top of the file). focusLeft > 0: the person on the picture's left half has the focus
 // (PoseNpu::SetFocus) with that share of the runs, the whole clip (what a game does for the player who has to move).
 static int RunClipPeople(PoseNpu& npu, const std::string& label, const std::string& outDir, const std::string& clipPath,
-                         float focusLeft = 0) {
+                         float focusLeft, const std::string& frames) {
+    ClipPicture pic;
+    pic.kind = frames;
     const std::vector<uint8_t> data = ReadFile(clipPath);
     const auto jpegs = SplitJpegs(data);
     std::vector<double> times = CaptureTimes(clipPath.substr(0, clipPath.rfind('.')) + ".log");
@@ -424,10 +553,11 @@ static int RunClipPeople(PoseNpu& npu, const std::string& label, const std::stri
     Frame picture;
     for (size_t n = 0; n < jpegs.size(); n++) {
         if (!Decode(data.data() + jpegs[n].first, jpegs[n].second, &picture)) continue;
+        pic.From(picture);
         const tundu::Rgba img{picture.pixels.data(), picture.width, picture.height, picture.stride};
         const double seconds = times[n] - times[0];
         tundu::Frame f;
-        npu.Process(img, (int64_t)std::llround(seconds * 1e9) + 1, &f);
+        pic.Process(npu, img, (int64_t)std::llround(seconds * 1e9) + 1, &f);
         detections += f.detected;
         ended += f.lost;
         ghosts += f.rejected;
@@ -456,6 +586,258 @@ static int RunClipPeople(PoseNpu& npu, const std::string& label, const std::stri
                 "followed after %d frames -> %s.people.txt\n", label.c_str(), jpegs.size(), withPose, poses, runs, tracks,
                 ended, ghosts, dips, detections, backoff, two, stem.c_str());
     return 0;
+}
+
+// --bench (see the top of the file).
+static int Bench(int argc, char** argv) {
+    int loops = 50;
+    std::vector<std::string> models;
+    for (int i = 2; i < argc; i++) {
+        if (!std::strcmp(argv[i], "--loops") && i + 1 < argc) loops = std::atoi(argv[++i]);
+        else models.push_back(argv[i]);
+    }
+    for (const auto& path : models) {
+        FILE* f = std::fopen(path.c_str(), "rb");
+        if (!f) {
+            std::fprintf(stderr, "%s: can't open\n", path.c_str());
+            continue;
+        }
+        std::fseek(f, 0, SEEK_END);
+        std::vector<uint8_t> data((size_t)std::ftell(f));
+        std::fseek(f, 0, SEEK_SET);
+        size_t got = std::fread(data.data(), 1, data.size(), f);
+        std::fclose(f);
+        rknn_context ctx = 0;
+        if (got != data.size() || rknn_init(&ctx, data.data(), (uint32_t)data.size(), 0, nullptr) != RKNN_SUCC) {
+            std::fprintf(stderr, "%s: rknn_init failed\n", path.c_str());
+            continue;
+        }
+        rknn_input_output_num io{};
+        rknn_query(ctx, RKNN_QUERY_IN_OUT_NUM, &io, sizeof(io));
+        rknn_tensor_attr in{};
+        in.index = 0;
+        rknn_query(ctx, RKNN_QUERY_INPUT_ATTR, &in, sizeof(in));
+        std::vector<uint8_t> picture(in.n_elems, 128);
+        std::vector<double> whole, run;
+        for (int k = 0; k < loops + 5; k++) {
+            rknn_input input{};
+            input.index = 0;
+            input.type = RKNN_TENSOR_UINT8;
+            input.fmt = RKNN_TENSOR_NHWC;
+            input.size = (uint32_t)picture.size();
+            input.buf = picture.data();
+            std::vector<rknn_output> outs(io.n_output);
+            for (auto& o : outs) o.want_float = 1;
+            const auto t0 = std::chrono::steady_clock::now();
+            rknn_inputs_set(ctx, 1, &input);
+            rknn_run(ctx, nullptr);
+            rknn_outputs_get(ctx, io.n_output, outs.data(), nullptr);
+            const auto t1 = std::chrono::steady_clock::now();
+            rknn_outputs_release(ctx, io.n_output, outs.data());
+            rknn_perf_run perf{};
+            if (k < 5) continue;   // warm-up
+            whole.push_back(std::chrono::duration<double, std::milli>(t1 - t0).count());
+            run.push_back(rknn_query(ctx, RKNN_QUERY_PERF_RUN, &perf, sizeof(perf)) == 0 ? perf.run_duration / 1000.0 : -1);
+        }
+        std::sort(whole.begin(), whole.end());
+        std::sort(run.begin(), run.end());
+        std::printf("%s: input %u x %u x %u, %u outputs; NPU run %.1f ms, with input and float outputs %.1f ms (median of %d)\n",
+                    path.c_str(), in.dims[1], in.dims[2], in.dims[3], io.n_output, run[run.size() / 2],
+                    whole[whole.size() / 2], loops);
+        rknn_destroy(ctx);
+    }
+    return 0;
+}
+
+// The YUV half of --selftest (2026-12-03): the conversion's definition against libyuv's own NEON steps, the ARM rows
+// against the plain C and the definition, and every reader of the camera's YUV (the game's picture, the detector's eye,
+// the landmark crop) against the same reader of the RGBA frame CameraX would have made of it.
+template <typename Now, typename Fill>
+static bool SelfTestYuv(const Now& now, const Fill& fill, int runs) {
+    bool ok = true;
+    // CameraX's libyuv rows (row_neon64.cc NVTORGB + RGBTORGB8): unsigned 16 bits, the subtraction floored at 0, the
+    // narrowing shift saturating at 255; for every Y, U, V
+    long wrong = 0;
+    for (int y = 0; y < 256; y++)
+        for (int u = 0; u < 256; u++)
+            for (int v = 0; v < 256; v++) {
+                uint8_t rgb[3];
+                tundu::YuvPixel(y, u, v, rgb);
+                const uint32_t y1 = (uint32_t(y * 0x0101) * 16320u) >> 16;
+                const auto steps = [](uint32_t plus, uint32_t minus) {
+                    return std::min<uint32_t>((plus > minus ? plus - minus : 0) >> 6, 255);
+                };
+                wrong += rgb[0] != steps(y1 + 90u * v, 11488);
+                wrong += rgb[1] != steps(y1 + 8736, 22u * u + 46u * v);
+                wrong += rgb[2] != steps(y1 + 113u * u, 14432);
+            }
+    std::printf("YUV to RGB: the definition %s libyuv's NEON steps for all 16777216 Y, U, V\n",
+                wrong ? "DIFFERS FROM" : "=");
+    ok = ok && wrong == 0;
+
+    const auto cpu = [] {   // the whole process's CPU time: the crop runs on two threads
+        timespec t;
+        clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t);
+        return t.tv_sec * 1e3 + t.tv_nsec * 1e-6;
+    };
+    const char* names[] = {"NV12", "NV21", "I420", "U, V apart"};
+    const int sizes[][2] = {{1024, 768}, {1001, 767}};
+    for (const auto& size : sizes) {
+        const int W = size[0], H = size[1], stride = W * 4 + 64;
+        for (int layout = 0; layout < 4; layout++) {
+            YuvFrame f;
+            LayOut(W, H, layout, &f);
+            fill(f.luma, 0);
+            fill(f.chroma, 0);
+            std::vector<uint8_t> def((size_t)stride * H, 0);
+            ToRgba(f.yuv, def.data(), stride);
+            const tundu::Rgba rgba{def.data(), W, H, stride};
+            // the rows, whole and in pieces with odd ends (a crop's area starts and ends anywhere); nothing written
+            // outside a piece
+            tundu::YuvRows fastRows, plainRows;
+            plainRows.Simd(false);
+            const int pieces[][4] = {{0, 0, W, H}, {1, 3, 38, 9}, {0, 0, 17, 2}, {W - 33, H - 5, W, H}, {5, 6, W - 7, 30}};
+            long off = 0;
+            for (const auto& piece : pieces)
+                for (const tundu::YuvRows* rows : {&fastRows, &plainRows}) {
+                    std::vector<uint8_t> out((size_t)stride * H, 0xA5);
+                    rows->Rect(f.yuv, piece[0], piece[1], piece[2], piece[3], out.data(), stride);
+                    for (int y = 0; y < H; y++)
+                        for (int x = 0; x < W * 4 + 64; x++) {
+                            const size_t i = (size_t)y * stride + x;
+                            const bool in = y >= piece[1] && y < piece[3] && x >= piece[0] * 4 && x < piece[2] * 4;
+                            off += in ? out[i] != def[i] : out[i] != 0xA5;
+                        }
+                }
+            double tFast = 0, tPlain = 0;
+            if (layout < 3) {
+                std::vector<uint8_t> out((size_t)stride * H);
+                const double t0 = now();
+                for (int i = 0; i < runs; i++) fastRows.Rect(f.yuv, 0, 0, W, H, out.data(), stride);
+                const double t1 = now();
+                for (int i = 0; i < runs; i++) plainRows.Rect(f.yuv, 0, 0, W, H, out.data(), stride);
+                tFast = (t1 - t0) / runs;
+                tPlain = (now() - t1) / runs;
+            }
+            std::printf("YUV rows %4d x %3d %-10s: ARM and plain C %s the definition (%ld bytes off)", W, H, names[layout],
+                        off ? "DIFFER FROM" : "=", off);
+            if (layout < 3) std::printf(", the whole frame %.2f ms of CPU (plain C %.2f)", tFast, tPlain);
+            std::printf("\n");
+            ok = ok && off == 0;
+            if (layout != 0 && W != 1024) continue;   // the readers on NV12 (the box camera's), and every layout at 1024
+
+            // the game's picture: the camera's size and half of it
+            for (int half = 0; half < 2; half++) {
+                const int w = half ? W / 2 : W, h = half ? H / 2 : H;
+                tundu::FrameScaler fromYuv, fromYuvPlain, fromRgba;
+                fromYuvPlain.Simd(false);
+                std::vector<uint8_t> a((size_t)w * h * 4, 1), b((size_t)w * h * 4, 2), c((size_t)w * h * 4, 3);
+                const bool ran = fromYuv.Run(f.yuv, a.data(), w, h) && fromYuvPlain.Run(f.yuv, b.data(), w, h) &&
+                                 fromRgba.Run(def.data(), W, H, stride, c.data(), w, h);
+                const bool same = ran && a == c && b == c;
+                const double t0 = now();
+                for (int i = 0; i < runs; i++) fromYuv.Run(f.yuv, a.data(), w, h);
+                const double t1 = now();
+                for (int i = 0; i < runs; i++) fromRgba.Run(def.data(), W, H, stride, c.data(), w, h);
+                const double t2 = now();
+                std::printf("  game's picture -> %4d x %3d: from YUV (ARM, plain C) %s from RGBA, %.2f ms of CPU a frame "
+                            "(from RGBA %.2f)\n", w, h, same ? "=" : "DIFFERS FROM", (t1 - t0) / runs, (t2 - t1) / runs);
+                ok = ok && same;
+            }
+
+            // the detector's eye: six looks (the newest alone and the average by turns), dark frames among them (the
+            // gamma; random chroma on a dark luma: the clamping)
+            {
+                const int size = 224;
+                tundu::DetectorEye fromYuv(size), fromYuvPlain(size), fromRgba(size);
+                fromYuvPlain.Simd(false);
+                bool same = true;
+                for (int i = 0; i < 6; i++) {
+                    fill(f.luma, i % 3 == 2 ? 3 : 0);
+                    fill(f.chroma, 0);
+                    ToRgba(f.yuv, def.data(), stride);
+                    float box[3];
+                    const int64_t ns = (int64_t)(i + 1) * 33333333;
+                    const uint8_t* a = fromYuv.Look(f.yuv, ns, box);
+                    const std::vector<uint8_t> kept(a, a + (size_t)size * size * 3);
+                    const uint8_t* b = fromYuvPlain.Look(f.yuv, ns, box);
+                    const std::vector<uint8_t> keptPlain(b, b + kept.size());
+                    same = same && !std::memcmp(kept.data(), fromRgba.Look(rgba, ns, box), kept.size()) &&
+                           kept == keptPlain;
+                }
+                const double t0 = now();
+                for (int i = 0; i < runs; i++) fromYuv.Watch(f.yuv, 1000000000 + i);
+                const double t1 = now();
+                for (int i = 0; i < runs; i++) fromRgba.Watch(rgba, 1000000000 + i);
+                const double t2 = now();
+                std::printf("  detector's eye -> %d: from YUV (ARM, plain C) %s from RGBA, %.2f ms of CPU a frame (from "
+                            "RGBA %.2f)\n", size, same ? "=" : "DIFFERS FROM", (t1 - t0) / runs, (t2 - t1) / runs);
+                ok = ok && same;
+            }
+
+            // the landmark crop: a standing player, turned, past every edge, bigger than the picture, outside it, small;
+            // the converted area's surroundings poisoned first (the crop must read nothing else)
+            {
+                const float rois[][4] = {{W * 0.5f, H * 0.55f, H * 0.9f, 0.f},   {W * 0.4f, H * 0.5f, H * 0.6f, 0.52f},
+                                         {W * 0.05f, H * 0.5f, H * 0.7f, -0.2f}, {W * 0.97f, H * 0.9f, H * 1.4f, 3.f},
+                                         {W * 0.5f, H * 0.1f, H * 2.5f, 1.2f},   {W * 1.6f, H * 0.5f, H * 0.5f, 0.f},
+                                         {W * 0.3f, -H * 0.4f, H * 0.3f, 0.f},   {W * 0.6f, H * 0.4f, 40.f, 0.7f}};
+                const size_t crop = 256 * 256 * 3;
+                std::vector<uint8_t> a(crop), b(crop), c(crop);
+                tundu::CropScratch scratch, scratchPlain;
+                // the crop's pictures poisoned: a byte the warp reads that wasn't converted for this crop shows
+                const auto poison = [&](tundu::CropScratch& s, uint8_t value) {
+                    for (auto& picture : s.picture) picture.assign((size_t)W * H * 4, value);
+                };
+                int differing = 0;
+                for (const auto& roi : rois) {
+                    poison(scratch, 0x5A);
+                    poison(scratchPlain, 0xC3);
+                    PoseNpu::CropRgb(rgba, roi, a.data());
+                    PoseNpu::CropRgb(f.yuv, roi, b.data(), &scratch, true);
+                    PoseNpu::CropRgb(f.yuv, roi, c.data(), &scratchPlain, false);
+                    differing += a != b || a != c;
+                }
+                double tRgba[2], tYuv[2];   // CPU (both threads), wall
+                const auto timed = [&](double* t, const std::function<void()>& crop) {
+                    const double c0 = cpu(), w0 = Ms();
+                    for (int i = 0; i < runs; i++) crop();
+                    t[0] = (cpu() - c0) / runs;
+                    t[1] = (Ms() - w0) / runs;
+                };
+                timed(tRgba, [&] { PoseNpu::CropRgb(rgba, rois[0], a.data()); });
+                timed(tYuv, [&] { PoseNpu::CropRgb(f.yuv, rois[0], b.data(), &scratch, true); });
+                std::printf("  landmark crop: from YUV (ARM, plain C) %s from RGBA in %d of %zu crops; a standing "
+                            "player's: %.2f ms of CPU, %.2f ms long (from RGBA %.2f, %.2f)\n",
+                            differing ? "DIFFERS FROM" : "=", int(sizeof(rois) / sizeof(rois[0])) - differing,
+                            sizeof(rois) / sizeof(rois[0]), tYuv[0], tYuv[1], tRgba[0], tRgba[1]);
+                ok = ok && differing == 0;
+
+                // the same crops as the NPU's float16 input (what the app hands the NPU): from YUV (ARM, plain C)
+                // against from RGBA, and timed as the app before (RGBA) and since 2026-12-03 (YUV)
+                const size_t halves = 256 * 256 * 3;
+                std::vector<uint16_t> ha(halves), hc(halves), hd(halves);
+                int halfDiffering = 0;
+                for (const auto& roi : rois) {
+                    poison(scratch, 0x5A);
+                    poison(scratchPlain, 0xC3);
+                    PoseNpu::CropHalf(rgba, roi, ha.data());
+                    PoseNpu::CropHalf(f.yuv, roi, hc.data(), &scratch, true);
+                    PoseNpu::CropHalf(f.yuv, roi, hd.data(), &scratchPlain, false);
+                    halfDiffering += ha != hc || ha != hd;
+                }
+                double tBefore[2], tAfter[2];
+                timed(tBefore, [&] { PoseNpu::CropHalf(rgba, rois[0], ha.data()); });
+                timed(tAfter, [&] { PoseNpu::CropHalf(f.yuv, rois[0], hc.data(), &scratch, true); });
+                std::printf("  NPU's float16 crop: from YUV (ARM, plain C) %s from RGBA in %d of %zu crops; a standing "
+                            "player's: %.2f ms of CPU, %.2f ms long (from RGBA %.2f, %.2f)\n",
+                            halfDiffering ? "DIFFERS FROM" : "=", int(sizeof(rois) / sizeof(rois[0])) - halfDiffering,
+                            sizeof(rois) / sizeof(rois[0]), tAfter[0], tAfter[1], tBefore[0], tBefore[1]);
+                ok = ok && halfDiffering == 0;
+            }
+        }
+    }
+    return ok;
 }
 
 // --selftest (see the top of the file). Random pictures: every byte differs from its neighbours, so a wrong pixel, row
@@ -568,12 +950,14 @@ static int SelfTest() {
                     same ? "=" : "DIFFERS FROM", (t1 - t0) / runs, (t2 - t1) / runs);
         ok = ok && same;
     }
+    ok = SelfTestYuv(now, fill, runs) && ok;
     std::printf(ok ? "selftest OK\n" : "selftest FAILED\n");
     return ok ? 0 : 1;
 }
 
 int main(int argc, char** argv) {
     if (argc >= 2 && !std::strcmp(argv[1], "--selftest")) return SelfTest();
+    if (argc >= 2 && !std::strcmp(argv[1], "--bench")) return Bench(argc, argv);
     if (argc < 6) {
         std::fprintf(stderr, "usage: %s <detector.rknn> <landmarks.rknn> <label> <out_dir> <name.WxH.rgba>... [--loops N]\n", argv[0]);
         return 2;
@@ -582,7 +966,7 @@ int main(int argc, char** argv) {
     bool peopleGiven = false;   // --people 1 --clip: the one-player engine with RunClipPeople's frame-by-frame account
     float rate = 0, focusLeft = 0;
     bool perf = false, crop = false, twin = false, idle = false;
-    std::string clip, order = "serial";
+    std::string clip, order = "serial", kind = "rgba";
     std::vector<Picture> pictures;
     for (int i = 5; i < argc; i++) {
         if (!std::strcmp(argv[i], "--people") && i + 1 < argc) {
@@ -604,6 +988,10 @@ int main(int argc, char** argv) {
         }
         if (!std::strcmp(argv[i], "--idle")) {
             idle = true;
+            continue;
+        }
+        if (!std::strcmp(argv[i], "--yuv") || !std::strcmp(argv[i], "--yuvrgba")) {
+            kind = argv[i] + 2;
             continue;
         }
         if (!std::strcmp(argv[i], "--clip") && i + 1 < argc) {
@@ -647,9 +1035,9 @@ int main(int argc, char** argv) {
     std::printf("%s\n", npu.Versions().c_str());
     if (!clip.empty() && (people > 1 || peopleGiven)) {
         npu.SetPeople(people, rate, twin);
-        return RunClipPeople(npu, argv[3], argv[4], clip, focusLeft);
+        return RunClipPeople(npu, argv[3], argv[4], clip, focusLeft, kind);
     }
-    if (!clip.empty()) return RunClip(npu, argv[3], argv[4], clip, order, idle);
+    if (!clip.empty()) return RunClip(npu, argv[3], argv[4], clip, order, idle, kind);
     if (people > 1 || twin) {
         npu.SetPeople(people, rate, twin);
         int status = 0;

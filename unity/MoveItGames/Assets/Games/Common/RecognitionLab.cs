@@ -37,6 +37,7 @@ namespace MoveIt.Games
 
         void Start()
         {
+            useGUILayout = false;   // OnGUI uses no GUILayout: no layout event before every repaint
             // The motion rig (with its overlay) comes from the menu in corner mode: show the skeleton full screen here.
             // Its overlay, not "any" overlay: this scene's own rig is a duplicate that removes itself at the end of this
             // first frame, and when the search found that one, the real overlay stayed as the menu's settings panel

@@ -1,11 +1,12 @@
-// JNI for al.moveit.motion.NpuPose: the camera frame (an RGBA Bitmap or the camera's own buffer, read in place) in, the
-// frame's poses out as floats (up to tundu::kMaxPeople people).
+// JNI for al.moveit.motion.NpuPose: the camera frame (an RGBA Bitmap, or the camera's own buffers read in place: CameraX's
+// RGBA, or since 2026-12-03 its YUV planes) in, the frame's poses out as floats (up to tundu::kMaxPeople people).
 #include <android/bitmap.h>
 #include <jni.h>
 
 #include <string>
 
 #include "pose_npu.h"
+#include "yuv_jni.h"
 
 using tundu::Frame;
 using tundu::Pose;
@@ -147,6 +148,37 @@ JNIEXPORT jint JNICALL Java_al_moveit_motion_NpuPose_nativePrepareBuffer(JNIEnv*
     const uint8_t* pixels = (const uint8_t*)env->GetDirectBufferAddress(buffer);
     if (!pixels) return -2;
     return Get(handle)->Prepare(tundu::Rgba{pixels, (int)width, (int)height, (int)rowStride}, timestampNs);
+}
+
+// The same three from the camera's YUV_420_888 planes (direct buffers, read in place; yuv_rgb.h): only the pixels the
+// engine reads are converted. -2 = planes that don't fit their buffers.
+JNIEXPORT jint JNICALL Java_al_moveit_motion_NpuPose_nativeProcessYuv(JNIEnv* env, jclass, jlong handle, jobject y,
+                                                                       jobject u, jobject v, jint width, jint height,
+                                                                       jint yStride, jint uvStride, jint uvPixelStride,
+                                                                       jlong timestampNs, jfloatArray out) {
+    tundu::Yuv image;
+    if (!tundu::YuvFromJava(env, y, u, v, width, height, yStride, uvStride, uvPixelStride, &image)) return -2;
+    Frame frame;
+    const bool ok = Get(handle)->Process(image, timestampNs, &frame);
+    return ok ? Pack(env, frame, out) : -1;
+}
+
+JNIEXPORT void JNICALL Java_al_moveit_motion_NpuPose_nativeWatchYuv(JNIEnv* env, jclass, jlong handle, jobject y,
+                                                                     jobject u, jobject v, jint width, jint height,
+                                                                     jint yStride, jint uvStride, jint uvPixelStride,
+                                                                     jlong timestampNs) {
+    tundu::Yuv image;
+    if (tundu::YuvFromJava(env, y, u, v, width, height, yStride, uvStride, uvPixelStride, &image))
+        Get(handle)->Watch(image, timestampNs);
+}
+
+JNIEXPORT jint JNICALL Java_al_moveit_motion_NpuPose_nativePrepareYuv(JNIEnv* env, jclass, jlong handle, jobject y,
+                                                                       jobject u, jobject v, jint width, jint height,
+                                                                       jint yStride, jint uvStride, jint uvPixelStride,
+                                                                       jlong timestampNs) {
+    tundu::Yuv image;
+    if (!tundu::YuvFromJava(env, y, u, v, width, height, yStride, uvStride, uvPixelStride, &image)) return -2;
+    return Get(handle)->Prepare(image, timestampNs);
 }
 
 // That slot through the NPU: -1 = failed (nativeError), else the number of people still found (their poses in out).

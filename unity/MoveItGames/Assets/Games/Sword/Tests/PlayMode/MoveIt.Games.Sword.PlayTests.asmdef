@@ -6,7 +6,8 @@
         "UnityEditor.TestRunner",
         "MoveIt.Games.Sword",
         "MoveIt.Games.Common",
-        "MoveIt.Motion"
+        "MoveIt.Motion",
+        "MoveIt.Games.Tennis"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],

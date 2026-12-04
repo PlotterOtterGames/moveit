@@ -13,17 +13,23 @@ namespace MoveIt.Games.Arcade.Tests
 
         // ------------------------------------------------------------------------------------------ Godit! (whack)
 
+        /// <summary>A player at the cabinet: notices a mole after their reaction, takes the nearer hand over its hole (up
+        /// above the line), brings it down past the line, lifts it again; a child is slower, lets some go and drops the
+        /// hands between moles.</summary>
         static Action<float, int, SimBody> WhackBrain(WhackRules rules, Profile prof, int seed)
         {
             var rng = new System.Random(seed);
             var noticed = new Dictionary<int, float>();
             var skipped = new HashSet<int>();
-            var ready = prof == Profile.Child ? 0.4f : 1.0f;   // a child lets the hands drop between moles
+            var striking = new int[2];          // per hand: the critter it's after (0 = none)
+            var down = new bool[2];
+            float rest = prof == Profile.Child ? 0.2f : WhackRules.TableY + 0.35f;
             return (t, p, body) =>
             {
                 float step = prof.HandSpeed * Sim.Dt;
+                var board = rules.Boards[p];
                 WhackRules.Critter target = null;
-                foreach (var c in rules.Boards[p].Critters)
+                foreach (var c in board.Critters)
                 {
                     if (c.State is not (WhackRules.State.Rising or WhackRules.State.Up) || c.Kind == WhackRules.Kind.Hedgehog) continue;
                     if (!noticed.ContainsKey(c.Id))
@@ -32,103 +38,177 @@ namespace MoveIt.Games.Arcade.Tests
                         if (rng.NextDouble() < prof.Skip) skipped.Add(c.Id);
                     }
                     if (skipped.Contains(c.Id) || t - noticed[c.Id] < prof.Reaction) continue;
+                    if (c.Id == striking[0] || c.Id == striking[1]) continue;
                     if (target == null || c.Id < target.Id) target = c;
                 }
-                var waitL = new Vector2(-0.75f, ready);
-                var waitR = new Vector2(0.75f, ready);
-                if (target != null)
+                for (int h = 0; h < 2; h++)
                 {
-                    var hole = WhackRules.Holes[target.Hole];
-                    bool left = hole.x < 0f || hole.x == 0f && Vector2.Distance(body.LeftHand, hole) < Vector2.Distance(body.RightHand, hole);
-                    if (left)
+                    var hand = h == 0 ? body.LeftHand : body.RightHand;
+                    var home = new Vector2(h == 0 ? -0.75f : 0.75f, rest);
+                    if (target != null && striking[h] == 0)
                     {
-                        body.LeftHand = SimBody.Toward(body.LeftHand, hole, step);
-                        body.RightHand = SimBody.Toward(body.RightHand, waitR, step);
+                        float tx = rules.HoleX(target.Hole);
+                        bool mine = h == 0 ? tx < 0f || tx == 0f && target.Id % 2 == 0 : tx > 0f || tx == 0f && target.Id % 2 == 1;
+                        if (mine)
+                        {
+                            striking[h] = target.Id;
+                            down[h] = false;
+                            target = null;
+                        }
                     }
-                    else
+                    if (striking[h] != 0)
                     {
-                        body.RightHand = SimBody.Toward(body.RightHand, hole, step);
-                        body.LeftHand = SimBody.Toward(body.LeftHand, waitL, step);
+                        int id = striking[h];
+                        var c = board.Critters.Find(k => k.Id == id);
+                        if (c == null || c.State is WhackRules.State.Hit or WhackRules.State.Sinking)
+                        {
+                            striking[h] = 0;
+                            hand = SimBody.Toward(hand, new Vector2(hand.x, WhackRules.TableY + 0.4f), step);
+                        }
+                        else
+                        {
+                            float x = rules.HoleX(c.Hole);
+                            var above = new Vector2(x, WhackRules.TableY + 0.4f);
+                            if (!down[h])
+                            {
+                                hand = SimBody.Toward(hand, above, step);
+                                if (Vector2.Distance(hand, above) < 0.05f) down[h] = true;
+                            }
+                            else hand = SimBody.Toward(hand, new Vector2(x, WhackRules.TableY - 0.3f), step * 1.4f);
+                        }
                     }
-                }
-                else
-                {
-                    body.LeftHand = SimBody.Toward(body.LeftHand, waitL, step);
-                    body.RightHand = SimBody.Toward(body.RightHand, waitR, step);
+                    else hand = SimBody.Toward(hand, home, step);
+                    if (h == 0) body.LeftHand = hand;
+                    else body.RightHand = hand;
                 }
             };
         }
 
-        static int PlayWhack(Profile prof, int seed = 7, int players = 1)
+        static WhackRules PlayWhack(Profile prof, int seed = 7, int players = 1)
         {
             var rules = new WhackRules(players, 60f, seed);
             Sim.Run(rules, new[] { prof, prof }, WhackBrain(rules, prof, seed + 1), seed);
             var b = rules.Boards[0];
             System.Console.WriteLine($"whack {prof.Name}: {rules.Score[0]} points, {b.Hits} hits ({b.Golds} gold), {b.Escapes} escaped, " +
-                                  $"{b.Hedgehogs} hedgehogs, best combo {b.BestCombo}");
-            return rules.Score[0];
+                                     $"{b.Hedgehogs} hedgehogs, {b.Strikes} strikes, best combo {b.BestCombo}");
+            return rules;
         }
 
         [Test]
         public void Whack_Balance_PerfectToIdle()
         {
-            int perfect = PlayWhack(Profile.Perfect), good = PlayWhack(Profile.Good), child = PlayWhack(Profile.Child), idle = PlayWhack(Profile.Idle);
+            int perfect = PlayWhack(Profile.Perfect).Score[0], good = PlayWhack(Profile.Good).Score[0];
+            int child = PlayWhack(Profile.Child).Score[0], idle = PlayWhack(Profile.Idle).Score[0];
             Assert.Greater(perfect, good - 40, "a perfect player scores at least as a good one");
             Assert.Greater(good, child, "a good player beats a child");
             Assert.Greater(child, idle, "a child beats standing still");
-            Assert.AreEqual(0, idle, "standing still bonks nothing (no hole by the resting hands)");
+            Assert.AreEqual(0, idle, "standing still bonks nothing (the hands hang below the line)");
             Assert.AreEqual(3, ArcadeProgress.Stars(Machine.Whack, perfect), "a perfect player gets three stars");
             Assert.GreaterOrEqual(ArcadeProgress.Stars(Machine.Whack, child), 1, "a child gets a star or more");
         }
 
         [Test]
-        public void Whack_AHandLeftInAHole_DoesntBonkEveryMole_AMovingOneDoes()
+        public void Whack_TheHolesAreOneRow_EveryStrikeAlongItLandsInOne()
         {
-            var rules = new WhackRules(1, 60f, 3);
+            var rules = new WhackRules(1, 60f, 1);
+            for (int h = 0; h < WhackRules.Holes.Length; h++) Assert.AreEqual(WhackRules.TableY, rules.HolePoint(h).y, "every hole at one height");
+            for (float x = -1.6f; x <= 1.6f; x += 0.05f)
+                Assert.GreaterOrEqual(rules.HoleAt(x), 0, $"a strike at {x:0.00} lands in a hole");
+            Assert.AreEqual(0, rules.HoleAt(-1.2f));
+            Assert.AreEqual(2, rules.HoleAt(0.1f));
+            Assert.AreEqual(4, rules.HoleAt(1.5f));
+            Assert.AreEqual(-1, rules.HoleAt(2.4f), "far out to the side is off the cabinet");
+        }
+
+        /// <summary>Steps <paramref name="rules"/> with a body whose right hand goes through <paramref name="path"/>
+        /// (one point a frame), returning the events.</summary>
+        static List<ArcadeEvent> Hand(WhackRules rules, IEnumerable<Vector2> path)
+        {
+            var seen = new List<ArcadeEvent>();
             var body = StageBody.Standing();
-            body[Part.RightHand] = WhackRules.Holes[4];   // camping on the right hole at the shoulder
-            int frames = 0;
-            while (!rules.Finished && frames++ < 1800)
+            foreach (var at in path)
+            {
+                body[Part.RightHand] = at;
+                rules.Events.Clear();
+                rules.Step(Sim.Dt, new[] { body });
+                seen.AddRange(rules.Events);
+            }
+            return seen;
+        }
+
+        static WhackRules WithMole(int seed, out WhackRules.Critter critter)
+        {
+            var rules = new WhackRules(1, 60f, seed);
+            var body = StageBody.Standing();
+            critter = null;
+            while (critter == null)
+            {
+                rules.Step(Sim.Dt, new[] { body });
+                critter = rules.Boards[0].Critters.Find(k => k.Kind != WhackRules.Kind.Hedgehog && k.State == WhackRules.State.Up);
+            }
+            return rules;
+        }
+
+        [Test]
+        public void Whack_ComingDownOverAMole_Bonks_ARestingHand_And_ASweepLow_DoNot()
+        {
+            var rules = WithMole(3, out var critter);
+            float x = rules.HoleX(critter.Hole);
+            // resting low right under the mole: nothing
+            var resting = Hand(rules, Enumerable.Repeat(new Vector2(x, 0.1f), 6));
+            Assert.IsFalse(resting.Exists(e => e.Kind is EventKind.Hit or EventKind.Gold or EventKind.Thunk), "a hand resting low never strikes");
+            // sweeping along the row below the line: nothing
+            var sweep = Hand(rules, Enumerable.Range(0, 12).Select(i => new Vector2(-1.5f + i * 0.27f, WhackRules.TableY - 0.2f)));
+            Assert.IsFalse(sweep.Exists(e => e.Kind is EventKind.Hit or EventKind.Gold or EventKind.Thunk), "sweeping sideways low bonks nothing");
+            // up above the mole, then down past the line: a bonk
+            var strike = Hand(rules, new[] { 0.7f, 0.85f, 1.0f, 1.0f, 1.0f, 0.75f, 0.45f, 0.3f, 0.3f }.Select(y => new Vector2(x, y)));
+            Assert.IsTrue(strike.Exists(e => e.Kind is EventKind.Hit or EventKind.Gold), "coming down over the mole bonks it");
+        }
+
+        [Test]
+        public void Whack_AOneFrameGlitch_IsNotAStrike()
+        {
+            var rules = WithMole(5, out var critter);
+            float x = rules.HoleX(critter.Hole);
+            // the wrist below the line, one frame flung above it, back: the median never sees it up
+            var seen = Hand(rules, new[] { 0.2f, 0.2f, 0.2f, 1.3f, 0.2f, 0.2f, 0.2f, 1.4f, 0.25f, 0.2f }.Select(y => new Vector2(x, y)));
+            Assert.IsFalse(seen.Exists(e => e.Kind is EventKind.Hit or EventKind.Gold or EventKind.Thunk), "a glitch never strikes");
+        }
+
+        [Test]
+        public void Whack_AStrikeOnAnEmptyHole_IsJustTheTable()
+        {
+            var rules = new WhackRules(1, 60f, 4);
+            float x = rules.HoleX(0);
+            var seen = Hand(rules, new[] { 1.0f, 1.0f, 1.0f, 0.4f, 0.3f, 0.3f }.Select(y => new Vector2(x, y)));
+            Assert.IsTrue(seen.Exists(e => e.Kind == EventKind.Thunk), "a strike with no mole there is a thunk");
+            Assert.AreEqual(0, rules.Score[0], "and costs nothing");
+        }
+
+        [Test]
+        public void Whack_TheLastSeconds_AreTheFrenzy_PointsDoubled()
+        {
+            var rules = new WhackRules(1, 30f, 6);
+            var body = StageBody.Standing();
+            var events = new List<ArcadeEvent>();
+            while (!rules.Frenzy)
             {
                 rules.Events.Clear();
                 rules.Step(Sim.Dt, new[] { body });
             }
-            var b = rules.Boards[0];
-            System.Console.WriteLine($"camping: {b.Hits} hits of {b.Hits + b.Escapes}");
-            Assert.AreEqual(0, b.Hits, "a hand held still in a hole never bonks");
-
-            // a hand moving through the hole bonks even if it was there when the mole came up
-            var r2 = new WhackRules(1, 60f, 3);
-            while (r2.Boards[0].Critters.Count == 0) r2.Step(Sim.Dt, new[] { body });
-            var critter = r2.Boards[0].Critters[0];
-            var hole = WhackRules.Holes[critter.Hole];
-            var moving = StageBody.Standing();
-            var seen = new List<ArcadeEvent>();
-            r2.Events.Clear();
-            moving[Part.RightHand] = hole + new Vector2(0.2f, 0f);
-            r2.Step(Sim.Dt, new[] { moving });
-            seen.AddRange(r2.Events);
-            r2.Events.Clear();
-            moving[Part.RightHand] = hole - new Vector2(0.1f, 0f);
-            r2.Step(Sim.Dt, new[] { moving });
-            seen.AddRange(r2.Events);
-            Assert.IsTrue(critter.Kind == WhackRules.Kind.Hedgehog || seen.Exists(e => e.Kind is EventKind.Hit or EventKind.Gold),
-                          "a hand moving through the hole bonks");
-        }
-
-        [Test]
-        public void Whack_AOneFrameGlitchIntoAHole_IsNotABonk()
-        {
-            var rules = new WhackRules(1, 60f, 5);
-            var body = StageBody.Standing();
-            while (rules.Boards[0].Critters.Count == 0) rules.Step(Sim.Dt, new[] { body });
-            var critter = rules.Boards[0].Critters[0];
-            var glitch = StageBody.Standing();
-            glitch[Part.LeftHand] = WhackRules.Holes[critter.Hole];   // the wrist "teleports" more than a torso length
-            rules.Events.Clear();
-            rules.Step(Sim.Dt, new[] { glitch });
-            rules.Step(Sim.Dt, new[] { body });
-            Assert.IsFalse(rules.Events.Exists(e => e.Kind is EventKind.Hit or EventKind.Gold or EventKind.Bad), "a glitch never bonks");
+            events.AddRange(rules.Events);
+            Assert.IsTrue(events.Exists(e => e.Kind == EventKind.Frenzy), "the frenzy is announced");
+            WhackRules.Critter c = null;
+            while (c == null)
+            {
+                rules.Step(Sim.Dt, new[] { body });
+                c = rules.Boards[0].Critters.Find(k => k.Kind != WhackRules.Kind.Hedgehog && k.State == WhackRules.State.Up);
+            }
+            float x = rules.HoleX(c.Hole);
+            int multiplier = rules.Boards[0].Multiplier;
+            var hit = Hand(rules, new[] { 1.0f, 1.0f, 1.0f, 0.4f, 0.3f }.Select(y => new Vector2(x, y))).Find(e => e.Kind is EventKind.Hit or EventKind.Gold);
+            Assert.AreEqual((c.Kind == WhackRules.Kind.Gold ? WhackRules.GoldPoints : WhackRules.MolePoints) * 2 * multiplier, hit.Points,
+                            "frenzy points are doubled");
         }
 
         [Test]
@@ -142,7 +222,7 @@ namespace MoveIt.Games.Arcade.Tests
                 rules.Events.Clear();
                 rules.Step(Sim.Dt, bodies);
                 foreach (var e in rules.Events)
-                    if (e.Kind == EventKind.Spawn) holes[e.Player].Add(Array.IndexOf(WhackRules.Holes, e.At) * 10 + e.Variant);
+                    if (e.Kind == EventKind.Spawn) holes[e.Player].Add(rules.HoleAt(e.At.x) * 10 + e.Variant);
             }
             Assert.Greater(holes[0].Count, 15);
             CollectionAssert.AreEqual(holes[0], holes[1], "both players' moles come out of the same holes, in the same order");

@@ -1,263 +1,341 @@
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace MoveIt.Games.Arcade
 {
     /// <summary>
-    /// Lunapark!'s effects, simulated here and drawn into the sprite batches (no particle systems: everything stays in
-    /// the two draw calls): bursts of stars and sparks, juice, puffs of dust, confetti, and the points popping up as
-    /// numbers ("+30", "x3") in the sheet's rounded digits. World units = HUD pixels, y up.
+    /// Lunapark!'s effects in 3D (the rework of 2026-11-22): stars and sparks where a mole is bonked, juice where fruit is
+    /// cut, confetti for a perfect wall and a record, puffs of dust, the pool's splash, the ball's fire; one particle
+    /// system each. What's drawn fresh each frame goes into one camera-facing mesh (additive): glows round things, the
+    /// blades' trails, dizzy stars round a head. Soft round shadows on the floor under the chibis and falling things (one
+    /// mesh, alpha: 2026-11-23, without them everything floated). Points pop up where they're won ("+30"): the HUD draws
+    /// them (<see cref="Popups"/>, world points it projects).
     /// </summary>
-    public sealed class ArcadeFx
+    public sealed class ArcadeFx : MonoBehaviour
     {
-        struct Particle
-        {
-            public ArcadeSprite Sprite;
-            public Vector2 Pos, Vel;
-            public float Age, Life, Size0, Size1, Angle, Spin, Gravity, Drag;
-            public Color Colour;
-            public bool Glow, Fade;
-        }
+        public static readonly Color Sun = new Color(1f, 0.79f, 0.24f), Coral = new Color(1f, 0.35f, 0.31f), Sky = new Color(0.19f, 0.78f, 0.96f),
+                                     Grape = new Color(0.48f, 0.38f, 1f), Leaf = new Color(0.44f, 0.84f, 0.42f), Pink = new Color(1f, 0.48f, 0.72f),
+                                     Orange = new Color(1f, 0.54f, 0.24f);
+        public static readonly Color[] Confetti = { Sun, Coral, Sky, Grape, Leaf, Pink, Color.white };
 
-        struct Popup
+        public sealed class Popup
         {
+            public Vector3 At;
             public string Text;
-            public Vector2 Pos;
             public Color Colour;
-            public float Age, Height;
+            public float Size, Age, Life = 0.9f;
         }
 
-        readonly ArcadeArt _art;
-        readonly List<Particle> _particles = new List<Particle>(512);
-        readonly List<Popup> _popups = new List<Popup>(32);
-        readonly System.Random _rng = new System.Random(7);
-        public const int MaxParticles = 600;
+        public readonly List<Popup> Popups = new List<Popup>();
+        ParticleSystem _stars, _sparks, _confetti, _juice, _puff, _splash;
+        Mesh _glow, _shadow;
+        Camera _cam;
+        readonly List<Vector3> _v = new List<Vector3>(), _sv = new List<Vector3>();
+        readonly List<Vector2> _uv = new List<Vector2>(), _suv = new List<Vector2>();
+        readonly List<Color> _c = new List<Color>(), _sc = new List<Color>();
+        readonly List<int> _t = new List<int>(), _st = new List<int>();
 
-        public static readonly Color[] Confetti =
+        public static ArcadeFx Create(ArcadeKit kit, Camera cam, Transform parent)
         {
-            new Color(1f, 0.79f, 0.24f), new Color(1f, 0.35f, 0.31f), new Color(0.19f, 0.78f, 0.96f), new Color(0.48f, 0.38f, 1f),
-            new Color(0.44f, 0.84f, 0.42f), Color.white,
-        };
+            var go = new GameObject("Arcade fx");
+            go.transform.SetParent(parent, false);
+            var fx = go.AddComponent<ArcadeFx>();
+            fx._cam = cam;
+            fx._stars = fx.Particles("Stars", kit.spark, 200, 2.5f, 1.5f);
+            fx._sparks = fx.Particles("Sparks", kit.dot, 240, 4f, 2f);
+            fx._confetti = fx.Particles("Confetti", kit.confetti, 360, 1.6f, 1.4f);
+            fx._juice = fx.Particles("Juice", kit.puff, 260, 6f, 0.6f);
+            fx._puff = fx.Particles("Puff", kit.puff, 120, -0.3f, 2.4f);
+            fx._splash = fx.Particles("Splash", kit.puff, 260, 7f, 0.4f);
+            fx._glow = fx.MeshOf("Glows", kit.trail != null ? kit.trail : kit.dot);
+            fx._shadow = fx.MeshOf("Shadows", kit.puff);
+            return fx;
+        }
 
-        public ArcadeFx(ArcadeArt art) => _art = art;
+        Mesh MeshOf(string name, Material material)
+        {
+            var mesh = new Mesh { name = name };
+            mesh.MarkDynamic();
+            var g = new GameObject(name);
+            g.transform.SetParent(transform, false);
+            g.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var r = g.AddComponent<MeshRenderer>();
+            r.sharedMaterial = material;
+            r.shadowCastingMode = ShadowCastingMode.Off;
+            r.receiveShadows = false;
+            return mesh;
+        }
 
-        public int Count => _particles.Count;
+        ParticleSystem Particles(string name, Material material, int max, float gravity, float drag)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(transform, false);
+            var ps = go.AddComponent<ParticleSystem>();
+            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            var main = ps.main;
+            main.playOnAwake = false;
+            main.loop = true;
+            main.maxParticles = max;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.gravityModifier = gravity / 9.81f;
+            main.startLifetime = 0.6f;
+            main.startSpeed = 0f;
+            main.startSize = 0.1f;
+            main.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+            var emission = ps.emission;
+            emission.enabled = false;
+            var shape = ps.shape;
+            shape.enabled = false;
+            if (drag > 0f)
+            {
+                var limit = ps.limitVelocityOverLifetime;
+                limit.enabled = true;
+                limit.drag = drag;
+                limit.limit = 1000f;
+            }
+            var colour = ps.colorOverLifetime;
+            colour.enabled = true;
+            var fade = new Gradient();
+            fade.SetKeys(new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                         new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(1f, 0.6f), new GradientAlphaKey(0f, 1f) });
+            colour.color = fade;
+            var size = ps.sizeOverLifetime;
+            size.enabled = true;
+            size.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 1f, 1f, 0.4f));
+            var rotation = ps.rotationOverLifetime;
+            rotation.enabled = true;
+            rotation.z = new ParticleSystem.MinMaxCurve(-5f, 5f);
+            var r = ps.GetComponent<ParticleSystemRenderer>();
+            r.sharedMaterial = material;
+            r.renderMode = ParticleSystemRenderMode.Billboard;
+            r.shadowCastingMode = ShadowCastingMode.Off;
+            r.receiveShadows = false;
+            ps.Play();
+            return ps;
+        }
+
+        static void Emit(ParticleSystem ps, Vector3 at, Vector3 velocity, float size, float life, Color colour)
+        {
+            if (ps == null) return;
+            ps.Emit(new ParticleSystem.EmitParams
+            {
+                position = at, velocity = velocity, startSize = size, startLifetime = life, startColor = colour,
+                rotation3D = new Vector3(0f, 0f, Random.Range(0f, 360f)), applyShapeToPosition = false,
+            }, 1);
+        }
 
         public void Clear()
         {
-            _particles.Clear();
-            _popups.Clear();
+            foreach (var ps in new[] { _stars, _sparks, _confetti, _juice, _puff, _splash })
+                if (ps != null) ps.Clear();
+            Popups.Clear();
         }
 
-        float R(float a, float b) => a + (float)_rng.NextDouble() * (b - a);
+        // ---------------------------------------------------------------- bursts
 
-        void Add(Particle p)
-        {
-            if (_particles.Count >= MaxParticles) _particles.RemoveAt(0);
-            _particles.Add(p);
-        }
-
-        /// <summary>Sparks and little stars flying out (a hit, a catch).</summary>
-        public void Burst(Vector2 at, float scale, Color colour, int count = 10)
+        /// <summary>Stars flying out (a bonk, a basket), and sparks with them.</summary>
+        public void Burst(Vector3 at, Color colour, int count = 10, float speed = 2.2f, float size = 0.12f)
         {
             for (int i = 0; i < count; i++)
             {
-                float a = R(0f, Mathf.PI * 2f), sp = R(260f, 620f) * scale;
-                Add(new Particle
-                {
-                    Sprite = _art[i % 3 == 0 ? "star_white" : "spark"], Pos = at, Vel = new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * sp,
-                    Life = R(0.35f, 0.6f), Size0 = R(30f, 46f) * scale, Size1 = 4f * scale, Angle = R(0f, 360f), Spin = R(-400f, 400f),
-                    Drag = 3.5f, Colour = Color.Lerp(colour, Color.white, R(0f, 0.5f)), Glow = true,
-                });
+                var d = Random.onUnitSphere;
+                d.z *= 0.4f;
+                Emit(_stars, at, d * speed * Random.Range(0.6f, 1.1f) + Vector3.up * 0.8f, size * Random.Range(0.8f, 1.3f), Random.Range(0.45f, 0.7f), colour);
             }
-            Add(new Particle { Sprite = _art["ring"], Pos = at, Life = 0.3f, Size0 = 40f * scale, Size1 = 150f * scale, Colour = colour, Glow = true, Fade = true });
+            for (int i = 0; i < count; i++)
+                Emit(_sparks, at, Random.onUnitSphere * speed * 1.4f, size * 0.35f, Random.Range(0.25f, 0.45f), Color.Lerp(colour, Color.white, 0.5f));
         }
 
-        /// <summary>Juice: a splat that stays a moment and drops flying out.</summary>
-        public void Juice(Vector2 at, float scale, Color colour)
+        public void Juice(Vector3 at, Color colour, Vector3 cut, int count = 14)
         {
-            Add(new Particle { Sprite = _art["splat"], Pos = at, Life = 1.2f, Size0 = 70f * scale, Size1 = 95f * scale, Angle = R(0f, 360f), Colour = colour, Fade = true });
-            for (int i = 0; i < 9; i++)
+            var side = Vector3.Cross(cut.sqrMagnitude > 1e-6f ? cut.normalized : Vector3.right, Vector3.forward);
+            for (int i = 0; i < count; i++)
             {
-                float a = R(0f, Mathf.PI * 2f), sp = R(200f, 520f) * scale;
-                var vel = new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * sp;
-                Add(new Particle
-                {
-                    Sprite = _art["drop"], Pos = at, Vel = vel, Life = R(0.4f, 0.7f), Size0 = R(16f, 26f) * scale, Size1 = 8f * scale,
-                    Angle = Mathf.Atan2(vel.y, vel.x) * Mathf.Rad2Deg + 90f, Gravity = 1400f * scale, Colour = colour,
-                });
+                var v = (side * Random.Range(-1f, 1f) + Random.insideUnitSphere * 0.6f + Vector3.up * 0.5f) * Random.Range(1.2f, 2.6f);
+                Emit(_juice, at, v, Random.Range(0.04f, 0.09f), Random.Range(0.4f, 0.7f), colour);
             }
         }
 
-        /// <summary>A puff of dust (a step, a landing, a pop).</summary>
-        public void Puff(Vector2 at, float scale, Color? colour = null, int count = 5)
+        public void Puff(Vector3 at, Color colour, int count = 6, float size = 0.25f)
+        {
+            for (int i = 0; i < count; i++)
+                Emit(_puff, at + Random.insideUnitSphere * size * 0.3f, Random.insideUnitSphere * 0.6f + Vector3.up * 0.3f, size * Random.Range(0.7f, 1.3f),
+                     Random.Range(0.5f, 0.8f), colour);
+        }
+
+        public void Splash(Vector3 at, int count = 40, float width = 1f)
+        {
+            var water = new Color(0.72f, 0.92f, 1f, 0.9f);
+            for (int i = 0; i < count; i++)
+            {
+                var v = new Vector3(Random.Range(-1f, 1f) * 1.6f * width, Random.Range(2.5f, 5.5f), Random.Range(-1.4f, 0.6f));
+                Emit(_splash, at + new Vector3(Random.Range(-0.5f, 0.5f) * width, 0f, 0f), v, Random.Range(0.06f, 0.14f), Random.Range(0.6f, 1.0f), water);
+            }
+            Puff(at + Vector3.up * 0.2f, new Color(1f, 1f, 1f, 0.7f), 8, 0.45f * width);
+        }
+
+        public void ConfettiBurst(Vector3 at, int count = 30, float speed = 3f)
         {
             for (int i = 0; i < count; i++)
             {
-                float a = R(0f, Mathf.PI * 2f), sp = R(40f, 160f) * scale;
-                Add(new Particle
-                {
-                    Sprite = _art["puff"], Pos = at + new Vector2(R(-10f, 10f), R(-6f, 6f)) * scale, Vel = new Vector2(Mathf.Cos(a), Mathf.Sin(a) * 0.5f + 0.3f) * sp,
-                    Life = R(0.4f, 0.7f), Size0 = R(30f, 50f) * scale, Size1 = R(70f, 100f) * scale, Angle = R(0f, 360f), Spin = R(-60f, 60f),
-                    Drag = 2f, Colour = colour ?? new Color(1f, 1f, 1f, 0.8f), Fade = true,
-                });
+                var d = Random.onUnitSphere;
+                d.y = Mathf.Abs(d.y) + 0.4f;
+                Emit(_confetti, at, d * speed * Random.Range(0.5f, 1.1f), Random.Range(0.05f, 0.09f), Random.Range(1.0f, 1.6f),
+                     Confetti[Random.Range(0, Confetti.Length)]);
             }
         }
 
-        /// <summary>A comic "pow" behind a bonk.</summary>
-        public void Pow(Vector2 at, float scale, Color colour)
+        /// <summary>Confetti falling across the camera's view (a record, a party won).</summary>
+        public void ConfettiRain(int count = 90)
         {
-            Add(new Particle { Sprite = _art["burst"], Pos = at, Life = 0.28f, Size0 = 70f * scale, Size1 = 150f * scale, Angle = R(0f, 30f), Colour = colour, Fade = true });
-        }
-
-        /// <summary>Confetti raining from the top of the screen (a win, a prize).</summary>
-        public void ConfettiRain(float width, int count = 80)
-        {
+            if (_cam == null) return;
+            var t = _cam.transform;
             for (int i = 0; i < count; i++)
             {
-                Add(new Particle
-                {
-                    Sprite = _art["confetti"], Pos = new Vector2(R(0f, width), R(1100f, 1500f)), Vel = new Vector2(R(-80f, 80f), R(-260f, -120f)),
-                    Life = R(2.5f, 4f), Size0 = R(16f, 26f), Size1 = R(14f, 22f), Angle = R(0f, 360f), Spin = R(-360f, 360f), Gravity = 60f,
-                    Colour = Confetti[i % Confetti.Length],
-                });
+                var at = t.position + t.forward * Random.Range(2.5f, 5f) + t.right * Random.Range(-3f, 3f) + t.up * Random.Range(1.6f, 3.2f);
+                Emit(_confetti, at, new Vector3(Random.Range(-0.4f, 0.4f), Random.Range(-1.2f, 0f), Random.Range(-0.2f, 0.2f)), Random.Range(0.05f, 0.1f),
+                     Random.Range(2.2f, 3.2f), Confetti[Random.Range(0, Confetti.Length)]);
             }
         }
 
-        /// <summary>Confetti bursting up from a point.</summary>
-        public void ConfettiBurst(Vector2 at, float scale, int count = 30)
+        public void Points(Vector3 at, int points, float size = 56f)
         {
-            for (int i = 0; i < count; i++)
+            if (points == 0) return;
+            Popups.Add(new Popup { At = at, Text = points > 0 ? "+" + points : "-" + (-points), Colour = points > 0 ? Sun : Coral, Size = size });
+        }
+
+        public void Word(Vector3 at, string text, Color colour, float size = 64f, float life = 1.1f) =>
+            Popups.Add(new Popup { At = at, Text = text, Colour = colour, Size = size, Life = life });
+
+        // ---------------------------------------------------------------- drawn each frame
+
+        /// <summary>A soft glow round a point this frame (additive).</summary>
+        public void Glow(Vector3 at, float size, Color colour)
+        {
+            if (_cam == null) return;
+            var t = _cam.transform;
+            Quad(at, t.right * size, t.up * size, colour);
+        }
+
+        /// <summary>A trail along <paramref name="points"/> (oldest first) this frame: thin and faint at its tail.</summary>
+        public void Trail(IList<Vector3> points, float width, Color colour)
+        {
+            if (_cam == null || points.Count < 2) return;
+            var view = _cam.transform.forward;
+            int n = points.Count;
+            int start = _v.Count;
+            for (int i = 0; i < n; i++)
             {
-                float a = R(0.3f, Mathf.PI - 0.3f), sp = R(380f, 900f) * scale;
-                Add(new Particle
-                {
-                    Sprite = _art["confetti"], Pos = at, Vel = new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * sp, Life = R(1.2f, 2f),
-                    Size0 = R(14f, 22f) * scale, Size1 = R(12f, 18f) * scale, Angle = R(0f, 360f), Spin = R(-500f, 500f), Gravity = 900f * scale, Drag = 1.2f,
-                    Colour = Confetti[i % Confetti.Length],
-                });
+                float k = (float)i / (n - 1);
+                var d = points[Mathf.Min(n - 1, i + 1)] - points[Mathf.Max(0, i - 1)];
+                var side = Vector3.Cross(d, view);
+                side = side.sqrMagnitude > 1e-8f ? side.normalized * width * (0.2f + 0.8f * k) : Vector3.zero;
+                _v.Add(points[i] - side);
+                _v.Add(points[i] + side);
+                _uv.Add(new Vector2(0f, 0.5f));
+                _uv.Add(new Vector2(1f, 0.5f));
+                var c = colour;
+                c.a *= k;
+                _c.Add(c);
+                _c.Add(c);
+            }
+            for (int i = 0; i < n - 1; i++)
+            {
+                int a = start + i * 2;
+                _t.Add(a); _t.Add(a + 1); _t.Add(a + 3);
+                _t.Add(a); _t.Add(a + 3); _t.Add(a + 2);
             }
         }
 
-        /// <summary>Twinkles around a point for a while (a golden mole, a star).</summary>
-        public void Twinkle(Vector2 at, float radius, Color colour, int count = 4)
+        /// <summary>A soft round shadow lying on the floor at <paramref name="at"/> (its height the floor's) this frame: a
+        /// disc darkest in the middle, fading out to its rim (its own falloff: the soft dot texture's alpha only really
+        /// shows at its very middle, and a chibi's shadow hid under its shoes).</summary>
+        public void Shadow(Vector3 at, float radius, float alpha = 0.38f)
         {
-            for (int i = 0; i < count; i++)
-            {
-                float a = R(0f, Mathf.PI * 2f), d = R(0.3f, 1f) * radius;
-                Add(new Particle
+            if (radius <= 0.01f || alpha <= 0.01f) return;
+            const int n = 14;
+            int b = _sv.Count;
+            at.y += 0.012f;
+            var dark = new Color(0.05f, 0.03f, 0.14f, alpha);
+            var mid = new Color(0.05f, 0.03f, 0.14f, alpha * 0.62f);
+            var rim = new Color(0.05f, 0.03f, 0.14f, 0f);
+            var uv = new Vector2(0.5f, 0.5f);
+            _sv.Add(at);
+            _suv.Add(uv);
+            _sc.Add(dark);
+            for (int ring = 0; ring < 2; ring++)
+                for (int k = 0; k < n; k++)
                 {
-                    Sprite = _art["spark"], Pos = at + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * d, Vel = new Vector2(0f, R(10f, 40f)), Life = R(0.4f, 0.8f),
-                    Size0 = R(8f, 16f), Size1 = R(28f, 40f), Angle = R(0f, 90f), Colour = colour, Glow = true, Fade = true,
-                });
+                    float a = k * Mathf.PI * 2f / n, r = ring == 0 ? radius * 0.5f : radius;
+                    _sv.Add(at + new Vector3(Mathf.Cos(a) * r, 0f, Mathf.Sin(a) * r));
+                    _suv.Add(uv);
+                    _sc.Add(ring == 0 ? mid : rim);
+                }
+            for (int k = 0; k < n; k++)
+            {
+                int k2 = (k + 1) % n;
+                _st.Add(b); _st.Add(b + 1 + k); _st.Add(b + 1 + k2);
+                _st.Add(b + 1 + k); _st.Add(b + 1 + n + k); _st.Add(b + 1 + n + k2);
+                _st.Add(b + 1 + k); _st.Add(b + 1 + n + k2); _st.Add(b + 1 + k2);
             }
         }
 
-        /// <summary>Dizzy stars circling (a hedgehog's bonk, a bird bumping a cloud, a wall): a few sparks orbiting.</summary>
-        public void Dizzy(Vector2 at, float radius)
+        /// <summary>Stars going round a head (dizzy).</summary>
+        public void DizzyStars(Vector3 head, float radius, float time)
         {
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < 4; i++)
             {
-                float a = i * Mathf.PI * 2f / 3f;
-                Add(new Particle
-                {
-                    Sprite = _art["star"], Pos = at, Vel = new Vector2(a, radius), Life = 0.9f, Size0 = 34f, Size1 = 26f, Angle = 0f, Spin = 0f,
-                    Colour = Color.white, Drag = -999f,   // Drag -999: orbits at (Vel.y) around Pos, starting at angle Vel.x
-                });
+                float a = time * 5f + i * Mathf.PI * 0.5f;
+                Glow(head + new Vector3(Mathf.Cos(a) * radius, Mathf.Sin(a * 2f) * 0.03f, Mathf.Sin(a) * radius * 0.5f), 0.07f, Sun);
             }
         }
 
-        /// <summary>A number (or "x3") popping up and floating away.</summary>
-        public void Points(Vector2 at, string text, Color colour, float height = 56f)
+        void Quad(Vector3 at, Vector3 right, Vector3 up, Color colour)
         {
-            if (_popups.Count > 24) _popups.RemoveAt(0);
-            _popups.Add(new Popup { Text = text, Pos = at, Colour = colour, Height = height });
+            int b = _v.Count;
+            _v.Add(at - right - up);
+            _v.Add(at - right + up);
+            _v.Add(at + right + up);
+            _v.Add(at + right - up);
+            _uv.Add(new Vector2(0f, 0f));
+            _uv.Add(new Vector2(0f, 1f));
+            _uv.Add(new Vector2(1f, 1f));
+            _uv.Add(new Vector2(1f, 0f));
+            for (int k = 0; k < 4; k++) _c.Add(colour);
+            _t.Add(b); _t.Add(b + 1); _t.Add(b + 2);
+            _t.Add(b); _t.Add(b + 2); _t.Add(b + 3);
         }
 
-        public void Step(float dt)
+        void LateUpdate()
         {
-            for (int i = _particles.Count - 1; i >= 0; i--)
+            float dt = Time.deltaTime;
+            for (int i = Popups.Count - 1; i >= 0; i--)
             {
-                var p = _particles[i];
+                var p = Popups[i];
                 p.Age += dt;
-                if (p.Age >= p.Life)
-                {
-                    _particles.RemoveAt(i);
-                    continue;
-                }
-                if (p.Drag > -900f)
-                {
-                    p.Vel.y -= p.Gravity * dt;
-                    if (p.Drag > 0f) p.Vel *= Mathf.Exp(-p.Drag * dt);
-                    p.Pos += p.Vel * dt;
-                }
-                p.Angle += p.Spin * dt;
-                _particles[i] = p;
+                p.At += Vector3.up * dt * 0.55f;
+                if (p.Age > p.Life) Popups.RemoveAt(i);
             }
-            for (int i = _popups.Count - 1; i >= 0; i--)
-            {
-                var p = _popups[i];
-                p.Age += dt;
-                p.Pos.y += 90f * dt * Mathf.Max(0f, 1f - p.Age);
-                _popups[i] = p;
-                if (p.Age > 1.1f) _popups.RemoveAt(i);
-            }
+            Fill(_glow, _v, _uv, _c, _t);
+            Fill(_shadow, _sv, _suv, _sc, _st);
         }
 
-        public void Draw(SpriteBatch back, SpriteBatch glow)
+        static void Fill(Mesh mesh, List<Vector3> v, List<Vector2> uv, List<Color> c, List<int> t)
         {
-            foreach (var p in _particles)
+            mesh.Clear();
+            if (v.Count > 0)
             {
-                float k = p.Age / p.Life;
-                float size = Mathf.Lerp(p.Size0, p.Size1, k);
-                var c = p.Colour;
-                c.a *= p.Fade ? 1f - k : k > 0.7f ? (1f - k) / 0.3f : 1f;
-                var pos = p.Pos;
-                float angle = p.Angle;
-                if (p.Drag <= -900f)
-                {
-                    float a = p.Vel.x + p.Age * 7f;
-                    pos += new Vector2(Mathf.Cos(a) * p.Vel.y, Mathf.Sin(a) * p.Vel.y * 0.35f);
-                    angle = a * 40f;
-                }
-                // the sprite's longest side = size
-                float unit = size * p.Sprite.Ppt / Mathf.Max(p.Sprite.Size.x, p.Sprite.Size.y);
-                (p.Glow ? glow : back).Draw(p.Sprite, pos, unit, angle, c);
+                mesh.SetVertices(v);
+                mesh.SetUVs(0, uv);
+                mesh.SetColors(c);
+                mesh.SetTriangles(t, 0);
+                mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 100000f);
             }
-            foreach (var p in _popups)
-            {
-                float pop = p.Age < 0.12f ? Mathf.Lerp(0.4f, 1.25f, p.Age / 0.12f) : p.Age < 0.25f ? Mathf.Lerp(1.25f, 1f, (p.Age - 0.12f) / 0.13f) : 1f;
-                var c = p.Colour;
-                c.a *= p.Age > 0.8f ? 1f - (p.Age - 0.8f) / 0.3f : 1f;
-                Number(back, _art, p.Text, p.Pos, p.Height * pop, c);
-            }
-        }
-
-        /// <summary>
-        /// Text in the sheet's rounded digits ("0".."9", "+", "-", "x"), centred on <paramref name="centre"/> by default
-        /// (<paramref name="align"/> 0 = left edge at it, 1 = right edge), <paramref name="height"/> pixels tall.
-        /// </summary>
-        public static void Number(SpriteBatch batch, ArcadeArt art, string text, Vector2 centre, float height, Color colour, float align = 0.5f)
-        {
-            if (string.IsNullOrEmpty(text)) return;
-            float advance = height * 0.6f, total = advance * text.Length;
-            float x = centre.x - total * align + advance * 0.5f;
-            foreach (char ch in text)
-            {
-                string name = ch switch
-                {
-                    '+' => "n_plus",
-                    '-' => "n_minus",
-                    'x' => "n_x",
-                    _ => ch >= '0' && ch <= '9' ? "n_" + ch : null,
-                };
-                if (name != null)
-                {
-                    var s = art[name];
-                    batch.Draw(s, new Vector2(x, centre.y), height * s.Ppt / s.Size.y * 1.08f, 0f, colour);
-                }
-                x += advance;
-            }
+            v.Clear();
+            uv.Clear();
+            c.Clear();
+            t.Clear();
         }
     }
 }

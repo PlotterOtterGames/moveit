@@ -1,0 +1,342 @@
+{
+ "Lunapark.fbx": {
+  "Booth_Godit": {
+   "tris": 15474,
+   "verts": 8500
+  },
+  "Booth_Fruta": {
+   "tris": 10903,
+   "verts": 6108
+  },
+  "Booth_Muri": {
+   "tris": 9623,
+   "verts": 5398
+  },
+  "Booth_Kap": {
+   "tris": 12606,
+   "verts": 6864
+  },
+  "Booth_Zogu": {
+   "tris": 9382,
+   "verts": 5169
+  },
+  "Booth_Koshi": {
+   "tris": 7886,
+   "verts": 4384
+  },
+  "Booth_Prizes": {
+   "tris": 9770,
+   "verts": 5380
+  },
+  "Muri_Track": {
+   "tris": 3414,
+   "verts": 1901
+  },
+  "Muri_PoolRim": {
+   "tris": 600,
+   "verts": 398
+  },
+  "Muri_Pool": {
+   "tris": 624,
+   "verts": 351
+  },
+  "Fair_Ground": {
+   "tris": 4194,
+   "verts": 3833
+  },
+  "Fair_Props": {
+   "tris": 23826,
+   "verts": 13421
+  },
+  "Fair_Far": {
+   "tris": 3600,
+   "verts": 2589
+  },
+  "Fair_Sky": {
+   "tris": 2208,
+   "verts": 1106
+  },
+  "Wheel_Rim": {
+   "tris": 11450,
+   "verts": 6426
+  },
+  "Wheel_Cabin": {
+   "tris": 630,
+   "verts": 333
+  },
+  "Carousel_Ride": {
+   "tris": 10394,
+   "verts": 6138
+  }
+ },
+ "LunaparkItems.fbx": {
+  "Godit_Cabinet": {
+   "tris": 3260,
+   "verts": 1845
+  },
+  "Godit_CabinetSmall": {
+   "tris": 3152,
+   "verts": 1785
+  },
+  "Godit_Mole": {
+   "tris": 1540,
+   "verts": 802
+  },
+  "Godit_MoleDizzy": {
+   "tris": 1424,
+   "verts": 744
+  },
+  "Godit_MoleGold": {
+   "tris": 1566,
+   "verts": 831
+  },
+  "Godit_MoleGoldDizzy": {
+   "tris": 1450,
+   "verts": 773
+  },
+  "Godit_Hedgehog": {
+   "tris": 1312,
+   "verts": 778
+  },
+  "Godit_Mallet": {
+   "tris": 464,
+   "verts": 264
+  },
+  "Fruta_Apple": {
+   "tris": 594,
+   "verts": 307
+  },
+  "Fruta_Apple_Half": {
+   "tris": 716,
+   "verts": 433
+  },
+  "Fruta_Orange": {
+   "tris": 540,
+   "verts": 276
+  },
+  "Fruta_Orange_Half": {
+   "tris": 474,
+   "verts": 293
+  },
+  "Fruta_Melon": {
+   "tris": 704,
+   "verts": 356
+  },
+  "Fruta_Melon_Half": {
+   "tris": 820,
+   "verts": 488
+  },
+  "Fruta_Banana": {
+   "tris": 278,
+   "verts": 145
+  },
+  "Fruta_Banana_Half": {
+   "tris": 328,
+   "verts": 205
+  },
+  "Fruta_Berry": {
+   "tris": 1112,
+   "verts": 620
+  },
+  "Fruta_Berry_Half": {
+   "tris": 788,
+   "verts": 489
+  },
+  "Fruta_Pear": {
+   "tris": 338,
+   "verts": 175
+  },
+  "Fruta_Pear_Half": {
+   "tris": 566,
+   "verts": 347
+  },
+  "Fruta_Star": {
+   "tris": 70,
+   "verts": 43
+  },
+  "Fruta_Bomb": {
+   "tris": 574,
+   "verts": 297
+  },
+  "Fruta_Splat": {
+   "tris": 246,
+   "verts": 171
+  },
+  "Kap_Candy0": {
+   "tris": 628,
+   "verts": 332
+  },
+  "Kap_Candy1": {
+   "tris": 628,
+   "verts": 332
+  },
+  "Kap_Candy2": {
+   "tris": 628,
+   "verts": 332
+  },
+  "Kap_Candy3": {
+   "tris": 628,
+   "verts": 332
+  },
+  "Kap_Lollipop": {
+   "tris": 988,
+   "verts": 498
+  },
+  "Kap_Floss": {
+   "tris": 356,
+   "verts": 188
+  },
+  "Item_Star": {
+   "tris": 142,
+   "verts": 83
+  },
+  "Item_Bomb": {
+   "tris": 734,
+   "verts": 381
+  },
+  "Kap_Basket": {
+   "tris": 1364,
+   "verts": 819
+  },
+  "Kap_Cloud": {
+   "tris": 2240,
+   "verts": 1134
+  },
+  "Item_Balloon0": {
+   "tris": 576,
+   "verts": 298
+  },
+  "Item_Balloon1": {
+   "tris": 576,
+   "verts": 298
+  },
+  "Item_Balloon2": {
+   "tris": 576,
+   "verts": 298
+  },
+  "Item_Balloon3": {
+   "tris": 576,
+   "verts": 298
+  },
+  "Zogu_Bird0": {
+   "tris": 1526,
+   "verts": 801
+  },
+  "Zogu_Wing0L": {
+   "tris": 360,
+   "verts": 188
+  },
+  "Zogu_Wing0R": {
+   "tris": 360,
+   "verts": 188
+  },
+  "Zogu_Bird1": {
+   "tris": 1526,
+   "verts": 801
+  },
+  "Zogu_Wing1L": {
+   "tris": 360,
+   "verts": 188
+  },
+  "Zogu_Wing1R": {
+   "tris": 360,
+   "verts": 188
+  },
+  "Item_StarCoral": {
+   "tris": 142,
+   "verts": 83
+  },
+  "Item_StarSky": {
+   "tris": 142,
+   "verts": 83
+  },
+  "Zogu_Ring": {
+   "tris": 1376,
+   "verts": 730
+  },
+  "Zogu_Pole": {
+   "tris": 2328,
+   "verts": 1678
+  },
+  "Zogu_HotAir0": {
+   "tris": 2036,
+   "verts": 1316
+  },
+  "Zogu_HotAir1": {
+   "tris": 2036,
+   "verts": 1316
+  },
+  "Zogu_HotAir2": {
+   "tris": 2036,
+   "verts": 1316
+  },
+  "Zogu_Clouds": {
+   "tris": 1920,
+   "verts": 1008
+  },
+  "Zogu_Fair": {
+   "tris": 6798,
+   "verts": 3943
+  },
+  "Zogu_Hills": {
+   "tris": 512,
+   "verts": 370
+  },
+  "Koshi_Machine": {
+   "tris": 3144,
+   "verts": 1768
+  },
+  "Koshi_Hoop": {
+   "tris": 1156,
+   "verts": 676
+  },
+  "Koshi_Ball": {
+   "tris": 1292,
+   "verts": 664
+  },
+  "Muri_Post": {
+   "tris": 748,
+   "verts": 404
+  },
+  "Muri_Beam38": {
+   "tris": 964,
+   "verts": 524
+  },
+  "Muri_Beam42": {
+   "tris": 1036,
+   "verts": 564
+  },
+  "Plush_0": {
+   "tris": 1568,
+   "verts": 821
+  },
+  "Plush_1": {
+   "tris": 1888,
+   "verts": 978
+  },
+  "Plush_2": {
+   "tris": 1520,
+   "verts": 788
+  },
+  "Plush_3": {
+   "tris": 1540,
+   "verts": 811
+  },
+  "Plush_4": {
+   "tris": 1462,
+   "verts": 761
+  },
+  "Plush_5": {
+   "tris": 1232,
+   "verts": 670
+  },
+  "Plush_6": {
+   "tris": 1768,
+   "verts": 916
+  },
+  "Plush_7": {
+   "tris": 1256,
+   "verts": 652
+  }
+ }
+}

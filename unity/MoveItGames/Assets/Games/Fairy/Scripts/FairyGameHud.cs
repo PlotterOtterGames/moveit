@@ -171,7 +171,7 @@ namespace MoveIt.Games.Fairy
                         float a = (i + 1f) / trail.Count;
                         float size = 5f + 9f * a;
                         var at = trail[i] + new Vector2(Mathf.Sin(i * 2.1f + Time.time * 3f), Mathf.Cos(i * 1.7f + Time.time * 2.6f)) * 6f;
-                        Picture(new Rect(at.x - size, at.y - size, size * 2f, size * 2f), i % 3 == 0 ? "star" : "dot", new Color(colour.r, colour.g, colour.b, 0.75f * a));
+                        Picture(new Rect(at.x - size, at.y - size, size * 2f, size * 2f), i % 3 == 0 ? "star_white" : "dot", new Color(colour.r, colour.g, colour.b, 0.75f * a));
                     }
                 float g = WandGlow * (drawing ? 1.4f : 1f);
                 if (!charging) Picture(new Rect(px.x - g, px.y - g, g * 2f, g * 2f), "glow", new Color(colour.r, colour.g, colour.b, drawing ? 0.65f : 0.4f));

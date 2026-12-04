@@ -127,7 +127,8 @@ namespace MoveIt.EditorTools
 
         /// <summary>
         /// Vishu!: an orthographic camera in HUD pixels (1080 high), the game draws the camera picture, the outfit (one
-        /// mesh, Tundu/Outfit), the body mask (Tundu/BodyMask) and the particles itself. Art from tools/dress.
+        /// mesh, Tundu/Outfit), the body mask (Tundu/BodyMask) and the particles itself; the judges are 3D (DressJudges:
+        /// an overlay camera made at runtime, Vrapo!'s Dino). Art from tools/dress (outfits.py, hud_art.py).
         /// </summary>
         [MenuItem("MoveIt/Build Dress Scene")]
         public static void BuildDressScene()
@@ -155,52 +156,96 @@ namespace MoveIt.EditorTools
             Set(game, "atlasJson", AssetDatabase.LoadAssetAtPath<TextAsset>(DressArtDir + "/outfit_atlas.json"));
             Set(game, "uiJson", AssetDatabase.LoadAssetAtPath<TextAsset>(DressArtDir + "/dress_ui.json"));
             foreach (var (field, file) in new[] { ("atlas", "outfit_atlas"), ("atlasMask", "outfit_mask"), ("thumbs", "outfit_thumbs"),
-                                                  ("thumbsMask", "outfit_thumbs_mask"), ("uiSheet", "dress_ui"), ("fxSheet", "dress_fx") })
+                                                  ("thumbsMask", "outfit_thumbs_mask"), ("uiSheet", "dress_ui"), ("fxSheet", "dress_fx"),
+                                                  ("showSheet", "dress_show"), ("boutique", "boutique"), ("stage", "stage") })
             {
                 var tex = AssetDatabase.LoadAssetAtPath<Texture2D>($"{DressArtDir}/{file}.png");
-                if (tex == null) Debug.LogWarning($"[MoveIt] {DressArtDir}/{file}.png is missing: run tools/dress/outfits.py and ui_art.py");
+                if (tex == null) Debug.LogWarning($"[MoveIt] {DressArtDir}/{file}.png is missing: run tools/dress/outfits.py and hud_art.py");
                 Set(game, field, tex);
             }
+            // the judges: Vrapo!'s Dino beside the chibis Mimi and Lumi, lit by their own key light and this soft ambient
+            // (nothing else in Vishu! is lit)
+            Set(game, "dinoModel", AssetDatabase.LoadAssetAtPath<GameObject>(DinoModelPath));
+            Set(game, "dinoController", AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(DinoControllerPath));
+            Set(game, "dinoMaterial", HeroMat());
+            RenderSettings.skybox = null;
+            RenderSettings.ambientMode = AmbientMode.Flat;
+            RenderSettings.ambientLight = new Color(0.62f, 0.56f, 0.72f);
             EditorSceneManager.SaveScene(scene, DressScenePath);
         }
 
         /// <summary>
-        /// Lunapark!: an orthographic camera in HUD pixels (1080 high), like Vishu!; the game draws the camera picture, the
-        /// sprites (three batches from one sheet: alpha, additive, the HUD's) and Muri!'s wall itself. Art from tools/arcade.
+        /// Lunapark! (3D since 2026-11-22): the fair at the blue hour built by the game from art/arcade's kit
+        /// (Lunapark.fbx, LunaparkItems.fbx; ArcadeWorld), lit at the vertices by Tundu/Fair; a warm key light from the front
+        /// (the fair's lights), no real-time shadows, no post-processing (the editor shows what the box shows). The HUD's
+        /// sheet from tools/arcade/hud_art.py, Muri!'s board from tools/arcade/art.py.
         /// </summary>
         [MenuItem("MoveIt/Build Arcade Scene")]
         public static void BuildArcadeScene()
         {
             EnsureFolder(ArcadeMaterialsDir);
+            var background = Hex("#141938");
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-            var cam = CreateCamera(Hex("#141938"));
-            cam.orthographic = true;
-            cam.orthographicSize = 540f;
+            RenderSettings.skybox = null;
+            RenderSettings.fog = false;
+            RenderSettings.ambientMode = AmbientMode.Flat;
+            RenderSettings.ambientLight = new Color(0.42f, 0.4f, 0.62f);
+            CreateLight(Quaternion.Euler(38f, 28f, 0f), 1.05f, shadows: false);
+            var sun = Object.FindAnyObjectByType<Light>();
+            sun.color = Hex("#FFE4C8");
+            var cam = CreateCamera(background);
             cam.nearClipPlane = 0.1f;
-            cam.farClipPlane = 100f;
-            cam.transform.position = new Vector3(960f, 540f, -10f);
+            cam.farClipPlane = 700f;
+            cam.fieldOfView = 50f;
+            cam.transform.position = new Vector3(-15f, 2.7f, -9.4f);
+            cam.transform.LookAt(new Vector3(-15f, 2.35f, 1.5f));
+            cam.GetUniversalAdditionalCameraData().renderPostProcessing = false;
             CreateMotionRig(fullScreenOverlay: false);
+
+            var world = new GameObject("World").AddComponent<ArcadeWorld>();
             var game = new GameObject("Arcade").AddComponent<ArcadeGame>();
             Set(game, "cam", cam);
-            var sprites = ShaderMat(ArcadeMaterialsDir, "Sprites", "Tundu/Fx");
-            sprites.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
-            sprites.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
-            sprites.SetFloat("_ZTest", (float)CompareFunction.Always);
-            var glow = ShaderMat(ArcadeMaterialsDir, "Glow", "Tundu/Fx");
-            glow.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
-            glow.SetFloat("_DstBlend", (float)BlendMode.One);
-            glow.SetFloat("_ZTest", (float)CompareFunction.Always);
-            Set(game, "spriteMaterial", sprites);
-            Set(game, "glowMaterial", glow);
-            Set(game, "pictureMaterial", ShaderMat(ArcadeMaterialsDir, "Picture", "Tundu/Fx"));
-            Set(game, "wallMaterial", ShaderMat(ArcadeMaterialsDir, "Wall", "Tundu/Wall"));
-            Set(game, "sheetJson", AssetDatabase.LoadAssetAtPath<TextAsset>(ArcadeArtDir + "/arcade_sprites.json"));
-            foreach (var (field, file) in new[] { ("sheet", "arcade_sprites"), ("wallBoard", "arcade_wall") })
+            Set(game, "sun", sun);
+            Set(game, "world", world);
+            foreach (var (field, file, hint) in new[] { ("art.fair", "Lunapark.fbx", "--fair"), ("art.items", "LunaparkItems.fbx", "--items") })
             {
-                var tex = AssetDatabase.LoadAssetAtPath<Texture2D>($"{ArcadeArtDir}/{file}.png");
-                if (tex == null) Debug.LogWarning($"[MoveIt] {ArcadeArtDir}/{file}.png is missing: run tools/arcade/art.py");
-                Set(game, field, tex);
+                var meshes = AssetDatabase.LoadAllAssetsAtPath($"{ArcadeArtDir}/{file}").OfType<Mesh>().OrderBy(m => m.name).ToArray();
+                if (meshes.Length == 0) Debug.LogError($"[MoveIt] No meshes in {ArcadeArtDir}/{file}: run art/arcade/build.py -- {hint} --ao --export");
+                SetArray(game, field, meshes);
             }
+            var fair = ShaderMat(ArcadeMaterialsDir, "Fair", "Tundu/Fair");
+            fair.DisableKeyword("_SKY");
+            fair.DisableKeyword("_LITE");
+            fair.SetFloat("_Cull", 0f);
+            EditorUtility.SetDirty(fair);
+            var lite = ShaderMat(ArcadeMaterialsDir, "FairLite", "Tundu/Fair");
+            lite.DisableKeyword("_SKY");
+            lite.EnableKeyword("_LITE");
+            EditorUtility.SetDirty(lite);
+            // the sky after everything opaque: only where nothing else is
+            var sky = ShaderMat(ArcadeMaterialsDir, "FairSky", "Tundu/Fair");
+            sky.EnableKeyword("_SKY");
+            sky.DisableKeyword("_LITE");
+            sky.SetFloat("_Cull", 0f);
+            sky.renderQueue = 2499;
+            EditorUtility.SetDirty(sky);
+            Set(game, "art.fairMat", fair);
+            Set(game, "art.fairLite", lite);
+            Set(game, "art.fairSky", sky);
+            var wall = ShaderMat(ArcadeMaterialsDir, "WallPanel", "Tundu/WallPanel");
+            wall.SetColor("_EdgeColor", Hex("#5A44D6"));
+            EditorUtility.SetDirty(wall);
+            Set(game, "art.wallPanel", wall);
+            Set(game, "art.wallBoard", AssetDatabase.LoadAssetAtPath<Texture2D>($"{ArcadeArtDir}/arcade_wall.png"));
+            Set(game, "art.spark", FxMat("Spark", "fx_star.png", Color.white, additive: true, folder: ArcadeMaterialsDir));
+            Set(game, "art.dot", FxMat("Dot", "fx_dot.png", Color.white, additive: true, folder: ArcadeMaterialsDir));
+            Set(game, "art.trail", FxMat("Trail", "fx_dot.png", Color.white, additive: true, folder: ArcadeMaterialsDir));
+            Set(game, "art.confetti", FxMat("Confetti", "fx_dot.png", Color.white, folder: ArcadeMaterialsDir));
+            Set(game, "art.puff", FxMat("Puff", "fx_dot.png", Color.white, folder: ArcadeMaterialsDir));
+            var ui = AssetDatabase.LoadAssetAtPath<Texture2D>($"{ArcadeArtDir}/arcade_ui.png");
+            if (ui == null) Debug.LogError($"[MoveIt] No {ArcadeArtDir}/arcade_ui.png: run tools/arcade/hud_art.py");
+            Set(game, "art.uiSheet", ui);
+            Set(game, "art.uiJson", AssetDatabase.LoadAssetAtPath<TextAsset>($"{ArcadeArtDir}/arcade_ui.json"));
             EditorSceneManager.SaveScene(scene, ArcadeScenePath);
         }
 
@@ -492,7 +537,32 @@ namespace MoveIt.EditorTools
             Set(game, "canvasMaterial", PaintFxMat("PaintCanvas", BlendMode.One, BlendMode.OneMinusSrcAlpha));
             Set(game, "lineArtMaterial", PaintFxMat("PaintLineArt", BlendMode.SrcAlpha, BlendMode.OneMinusSrcAlpha, Hex("#1E1E24")));
             Set(game, "brushMaterial", PaintBrushMat());
+            Set(game, "strokeMaterial", PaintStrokeMat());
+            // the studio (tools/paint/art.py)
+            const string art = "Assets/Games/Paint/Art/";
+            Set(game, "uiSheet", AssetDatabase.LoadAssetAtPath<Texture2D>(art + "paint_ui.png"));
+            Set(game, "uiJson", AssetDatabase.LoadAssetAtPath<TextAsset>(art + "paint_ui.json"));
+            Set(game, "studioTexture", AssetDatabase.LoadAssetAtPath<Texture2D>(art + "studio.png"));
+            Set(game, "boardTexture", AssetDatabase.LoadAssetAtPath<Texture2D>(art + "board.png"));
+            Set(game, "paperTexture", AssetDatabase.LoadAssetAtPath<Texture2D>(art + "paper.png"));
             EditorSceneManager.SaveScene(scene, PaintScenePath);
+        }
+
+        /// <summary>Tundu/PaintStroke with tools/paint/art.py's paint_strokes.png: the brush strokes' ribbons.</summary>
+        static Material PaintStrokeMat()
+        {
+            string path = $"{PaintMaterialsDir}/PaintStroke.mat";
+            var shader = Shader.Find("Tundu/PaintStroke");
+            var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (mat == null)
+            {
+                mat = new Material(shader);
+                AssetDatabase.CreateAsset(mat, path);
+            }
+            mat.shader = shader;
+            mat.SetTexture("_BaseMap", AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Games/Paint/Art/paint_strokes.png"));
+            EditorUtility.SetDirty(mat);
+            return mat;
         }
 
         static Material PaintFxMat(string name, BlendMode src, BlendMode dst, Color? tint = null)
@@ -529,115 +599,123 @@ namespace MoveIt.EditorTools
         }
 
         /// <summary>
-        /// Shpata!: a sunny castle courtyard (sand arena, stone walls with battlements, towers, a gate the knights come
-        /// through, palette banners), the camera centred just behind and above the player's see-through figure.
+        /// Shpata! (the overhaul of 2026-11-24): the four duelling places (art/sword/places.py's Places.fbx, lit at the
+        /// vertices by Tundu/Place: its plain, _LITE, _SKY, _WATER and _PLANKS copies; <see cref="SwordWorld"/> shows one at
+        /// a time), the swords and shields (SwordKit.fbx, coloured by region with Tundu/Athlete), the HUD's sheet
+        /// (tools/sword/art.py), the see-through hero's materials, the camera behind the hero (<see cref="SwordGame"/> moves
+        /// it). No shadows and no post-processing: the box draws neither, so the editor shows what the box shows.
         /// </summary>
         [MenuItem("MoveIt/Build Sword Scene")]
         public static void BuildSwordScene()
         {
             EnsureFolder(SwordMaterialsDir);
-            var horizon = Hex("#D2EEF6");
+            var background = Hex("#8CCBFF");
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-            RenderSettings.skybox = SkyMat(horizon, SwordMaterialsDir);
+            RenderSettings.skybox = null;
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.Linear;
-            RenderSettings.fogColor = horizon;
-            RenderSettings.fogStartDistance = 30f;
-            RenderSettings.fogEndDistance = 90f;
+            RenderSettings.fogColor = Hex("#CDEBFF");
+            RenderSettings.fogStartDistance = 35f;
+            RenderSettings.fogEndDistance = 350f;
             RenderSettings.ambientMode = AmbientMode.Flat;
-            RenderSettings.ambientLight = new Color(0.62f, 0.66f, 0.74f);
-            CreateLight(Quaternion.Euler(48f, -35f, 0f), 1.25f, shadows: true);
-            Object.FindAnyObjectByType<Light>().color = new Color(1f, 0.96f, 0.88f);
+            RenderSettings.ambientLight = Hex("#9FB4D8");
+            CreateLight(Quaternion.Euler(40f, -38f, 0f), 1.15f, shadows: false);
+            var sun = Object.FindAnyObjectByType<Light>();
+            sun.color = Hex("#FFF4DE");
 
-            var cam = CreateCamera(horizon);
-            cam.clearFlags = CameraClearFlags.Skybox;
-            cam.nearClipPlane = 0.05f;
-            cam.farClipPlane = 120f;
-            cam.fieldOfView = 58f;
-            // centred, above and behind the figure: its head covers only the knight's legs, the knight shows above it
-            cam.transform.position = new Vector3(0f, 2.55f, -1.35f);
-            cam.transform.LookAt(new Vector3(0f, 1.1f, 2.6f));
-            cam.GetUniversalAdditionalCameraData().renderPostProcessing = true;
-            var post = new GameObject("Post Processing").AddComponent<Volume>();
-            post.isGlobal = true;
-            post.sharedProfile = PostProfile("Assets/Games/Sword/SwordPost.asset");
+            var cam = CreateCamera(background);
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = background;
+            cam.nearClipPlane = 0.08f;
+            cam.farClipPlane = 420f;
+            cam.fieldOfView = SwordGame.DuelFov;
+            var start = new Vector3(0f, SwordWorld.PlatformY, -0.9f);
+            cam.transform.position = SwordGame.DuelCamera + start;
+            cam.transform.LookAt(SwordGame.DuelLook + start);
+            cam.GetUniversalAdditionalCameraData().renderPostProcessing = false;
 
             CreateMotionRig(fullScreenOverlay: false);
 
-            // the courtyard
-            var world = new GameObject("Courtyard").transform;
-            void Block(PrimitiveType type, string name, Vector3 pos, Vector3 scale, Material mat, Vector3 euler = default, bool shadows = true)
-            {
-                var go = GameObject.CreatePrimitive(type);
-                go.name = name;
-                Object.DestroyImmediate(go.GetComponent<Collider>());
-                go.transform.SetParent(world, false);
-                go.transform.SetPositionAndRotation(pos, Quaternion.Euler(euler));
-                go.transform.localScale = scale;
-                var r = go.GetComponent<Renderer>();
-                r.sharedMaterial = mat;
-                r.shadowCastingMode = shadows ? ShadowCastingMode.On : ShadowCastingMode.Off;
-                go.isStatic = true;
-            }
-            var sand = SwordToon("Sand", Hex("#EBD3A6"));
-            var arena = SwordToon("Arena", Hex("#DEBB86"));
-            var path = SwordToon("Path", Hex("#D9B47F"));
-            var stone = SwordToon("Stone", Hex("#D2C6B2"));
-            var stoneDark = SwordToon("StoneDark", Hex("#B4A68F"));
-            var gate = SwordToon("Gate", Hex("#5A4A6E"));
-            var wood = SwordToon("Wood", Hex("#B98250"));
-            var hay = SwordToon("Hay", Hex("#F2D27A"));
-            Block(PrimitiveType.Plane, "Ground", new Vector3(0f, 0f, 10f), new Vector3(8f, 1f, 8f), sand, shadows: false);
-            Block(PrimitiveType.Cylinder, "Arena", new Vector3(0f, 0.005f, 1.6f), new Vector3(6f, 0.005f, 6f), arena, shadows: false);
-            Block(PrimitiveType.Cube, "Path", new Vector3(0f, 0.004f, 8.5f), new Vector3(2.4f, 0.01f, 10f), path, shadows: false);
-            // walls with battlements
-            Block(PrimitiveType.Cube, "Back wall", new Vector3(0f, 2.2f, 14f), new Vector3(28f, 4.4f, 1f), stone);
-            for (float x = -13.2f; x <= 13.3f; x += 1.6f)
-                Block(PrimitiveType.Cube, "Merlon", new Vector3(x, 4.7f, 14f), new Vector3(0.8f, 0.6f, 1f), stone);
-            foreach (float side in new[] { -1f, 1f })
-            {
-                Block(PrimitiveType.Cube, "Side wall", new Vector3(13.5f * side, 2.2f, 6f), new Vector3(1f, 4.4f, 17f), stone);
-                for (float z = -2.4f; z <= 14.1f; z += 1.6f)
-                    Block(PrimitiveType.Cube, "Merlon", new Vector3(13.5f * side, 4.7f, z), new Vector3(1f, 0.6f, 0.8f), stone);
-                Block(PrimitiveType.Cylinder, "Tower", new Vector3(10.5f * side, 3.4f, 13.6f), new Vector3(3.2f, 3.4f, 3.2f), stoneDark);
-                Block(PrimitiveType.Cylinder, "Tower top", new Vector3(10.5f * side, 6.95f, 13.6f), new Vector3(3.7f, 0.18f, 3.7f), stone);
-                Block(PrimitiveType.Sphere, "Tower roof", new Vector3(10.5f * side, 7.2f, 13.6f), new Vector3(3.4f, 2.6f, 3.4f),
-                      SwordToon(side < 0 ? "RoofCoral" : "RoofGrape", side < 0 ? Hex("#FF5A4E") : Hex("#7B61FF")));
-                Block(PrimitiveType.Cylinder, "Flag pole", new Vector3(10.5f * side, 9.3f, 13.6f), new Vector3(0.08f, 1.0f, 0.08f), wood);
-                Block(PrimitiveType.Cube, "Flag", new Vector3(10.5f * side + 0.55f, 9.9f, 13.6f), new Vector3(1.0f, 0.6f, 0.04f),
-                      SwordToon("FlagSun", Hex("#FFC93C")), shadows: false);
-                // hay bales and a straw training dummy at the sides of the arena
-                Block(PrimitiveType.Cylinder, "Hay", new Vector3(6.2f * side, 0.45f, 4.5f), new Vector3(1.1f, 0.45f, 1.1f), hay, new Vector3(0f, 0f, 90f));
-                Block(PrimitiveType.Cylinder, "Hay", new Vector3(6.9f * side, 0.45f, 6.2f), new Vector3(1.1f, 0.45f, 1.1f), hay, new Vector3(0f, 30f, 90f));
-                Block(PrimitiveType.Cylinder, "Dummy post", new Vector3(5.4f * side, 0.9f, 8.5f), new Vector3(0.12f, 0.9f, 0.12f), wood);
-                Block(PrimitiveType.Capsule, "Dummy", new Vector3(5.4f * side, 1.5f, 8.5f), new Vector3(0.55f, 0.5f, 0.55f), hay);
-            }
-            Block(PrimitiveType.Cube, "Gate", new Vector3(0f, 1.5f, 13.45f), new Vector3(3f, 3f, 0.2f), gate);
-            Block(PrimitiveType.Cylinder, "Gate arch", new Vector3(0f, 3f, 13.45f), new Vector3(3f, 0.1f, 3f), gate, new Vector3(90f, 0f, 0f));
-            string[] banners = { "#FF5A4E", "#FFC93C", "#31C6F4", "#6FD66A" };
-            float[] bannerX = { -7.5f, -4f, 4f, 7.5f };
-            for (int i = 0; i < banners.Length; i++)
-                Block(PrimitiveType.Cube, "Banner", new Vector3(bannerX[i], 2.6f, 13.45f), new Vector3(1.1f, 2.4f, 0.05f),
-                      SwordToon("Banner" + i, Hex(banners[i])), shadows: false);
-
-            // the player's see-through figure and its sword, and the game
-            var avatar = new GameObject("Player").AddComponent<GhostAvatar>();
-            Set(avatar, "ghostMaterial", GhostMat("Ghost", depth: false));
-            Set(avatar, "depthMaterial", GhostMat("GhostDepth", depth: true));
-            Set(avatar, "bladeMaterial", SwordToon("Blade", Hex("#F4F7FF"), rim: 0.6f));
-            Set(avatar, "guardMaterial", SwordToon("Guard", Hex("#FFC93C"), rim: 0.3f));
-            Set(avatar, "gripMaterial", SwordToon("Grip", Hex("#7B61FF")));
-            Set(avatar, "trailMaterial", FxMat("SwordTrail", null, Color.white, additive: true, folder: SwordMaterialsDir));
-            // the player's shield: silver with a coral rim and a sun emblem, unlike any knight's (theirs are coloured)
-            Set(avatar, "shieldMaterial", SwordToon("Shield", Hex("#E8ECF8"), rim: 0.25f));
-            Set(avatar, "shieldRimMaterial", SwordToon("ShieldRim", Hex("#FF5A4E"), rim: 0.2f));
-
+            var world = new GameObject("World").AddComponent<SwordWorld>();
             var game = new GameObject("Sword").AddComponent<SwordGame>();
             Set(game, "cam", cam);
-            Set(game, "avatar", avatar);
-            Set(game, "toonMaterial", SwordToon("Knight", Color.white, rim: 0.15f));
-            Set(game, "starMaterial", FxMat("Star", "fx_star.png", Color.white, folder: SwordMaterialsDir));
-            Set(game, "markerMaterial", FxMat("Marker", null, Color.white, folder: SwordMaterialsDir, onTop: true));
+            Set(game, "sun", sun);
+            Set(game, "world", world);
+            // the places (art/sword/build.py --arena): every place's pieces, the crowd's seats
+            const string placesFbx = "Assets/Games/Sword/Art/Places.fbx";
+            var places = AssetDatabase.LoadAllAssetsAtPath(placesFbx).OfType<Mesh>().OrderBy(m => m.name).ToArray();
+            if (places.Length == 0) Debug.LogError($"[MoveIt] No meshes in {placesFbx}: run art/sword/build.py -- --arena --ao --export");
+            SetArray(game, "art.places", places);
+            var seats = AssetDatabase.FindAssets("place_seats_ t:TextAsset", new[] { "Assets/Games/Sword/Art" })
+                .Select(g => AssetDatabase.LoadAssetAtPath<TextAsset>(AssetDatabase.GUIDToAssetPath(g))).Where(t => t != null).ToArray();
+            SetArray(game, "art.seats", seats);
+            // the kit (art/sword/build.py --kit): the swords, the staff, the shields
+            const string kitFbx = "Assets/Games/Sword/Art/SwordKit.fbx";
+            var kit = AssetDatabase.LoadAllAssetsAtPath(kitFbx).OfType<Mesh>().OrderBy(m => m.name).ToArray();
+            if (kit.Length == 0) Debug.LogError($"[MoveIt] No meshes in {kitFbx}: run art/sword/build.py -- --kit --ao --export");
+            SetArray(game, "art.kit", kit);
+            var athlete = AthleteMat(SwordMaterialsDir);
+            Set(game, "art.athlete", athlete);
+            Set(game, "art.cape", athlete);
+            Material Place(string name, string keyword, bool lite)
+            {
+                var mat = ShaderMat(SwordMaterialsDir, name, "Tundu/Place");
+                foreach (var k in new[] { "_SKY", "_WATER", "_PLANKS" })
+                    if (k == keyword) mat.EnableKeyword(k);
+                    else mat.DisableKeyword(k);
+                if (lite) mat.EnableKeyword("_LITE");
+                else mat.DisableKeyword("_LITE");
+                EditorUtility.SetDirty(mat);
+                return mat;
+            }
+            Set(game, "art.place", Place("Place", null, false));
+            Set(game, "art.placeLite", Place("PlaceLite", null, true));
+            // the sky after everything opaque: only where nothing else is
+            var sky = Place("PlaceSky", "_SKY", false);
+            sky.SetFloat("_Cull", 0f);
+            sky.renderQueue = 2499;
+            Set(game, "art.placeSky", sky);
+            Set(game, "art.placeWater", Place("PlaceWater", "_WATER", false));
+            Set(game, "art.placePlanks", Place("PlacePlanks", "_PLANKS", false));
+            // the lamps' glows: a tighter core and a longer fade than Superboks!'s (on the box the castle's torches read as
+            // fog round each lamp at its 0.6 / 1.6)
+            var halo = ShaderMat(SwordMaterialsDir, "Halo", "Tundu/ArenaGlow");
+            halo.SetFloat("_Strength", 0.5f);
+            halo.SetFloat("_EdgePower", 2.4f);
+            EditorUtility.SetDirty(halo);
+            Set(game, "art.halo", halo);
+            Set(game, "art.glow", FxMat("Glow", "fx_dot.png", Color.white, additive: true, folder: SwordMaterialsDir));
+            var crowd = ShaderMat(SwordMaterialsDir, "Crowd", "Tundu/Crowd");
+            crowd.SetTexture("_BaseMap", AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Games/Sports/Art/crowd_atlas.png"));
+            Set(game, "art.crowd", crowd);
+            // the see-through hero: the depth first (queue 2999), then its colour once (3000), like Superboks!
+            var ghostDepth = ShaderMat(SwordMaterialsDir, "GhostDepth", "Tundu/AthleteGhost");
+            ghostDepth.SetFloat("_ColorMask", 0f);
+            ghostDepth.SetFloat("_ZWrite", 1f);
+            ghostDepth.renderQueue = 2999;
+            EditorUtility.SetDirty(ghostDepth);
+            var ghostColour = ShaderMat(SwordMaterialsDir, "GhostColour", "Tundu/AthleteGhost");
+            ghostColour.SetFloat("_ColorMask", 15f);
+            ghostColour.SetFloat("_ZWrite", 0f);
+            ghostColour.renderQueue = 3000;
+            EditorUtility.SetDirty(ghostColour);
+            Set(game, "art.ghostDepth", ghostDepth);
+            Set(game, "art.ghostColour", ghostColour);
+            // the HUD sheet, and the comic bursts drawn from it in the world (alpha, over the fighters)
+            var sheet = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Games/Sword/Art/sword_ui.png");
+            if (sheet == null) Debug.LogError("[MoveIt] No sword_ui.png: run tools/sword/art.py");
+            Set(game, "art.sheet", sheet);
+            Set(game, "art.sheetJson", AssetDatabase.LoadAssetAtPath<TextAsset>("Assets/Games/Sword/Art/sword_ui.json"));
+            var burst = ShaderMat(SwordMaterialsDir, "Burst", "Tundu/Fx");
+            burst.SetTexture("_BaseMap", sheet);
+            burst.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+            burst.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+            burst.renderQueue = 3100;
+            EditorUtility.SetDirty(burst);
+            Set(game, "art.burst", burst);
+            Set(game, "portraitMaterial", ShaderMat(SwordMaterialsDir, "Portrait", "Tundu/Portrait"));
+            Set(game, "sparkMaterial", FxMat("Spark", "fx_star.png", Color.white, folder: SwordMaterialsDir));
+            Set(game, "dotMaterial", FxMat("Dot", "fx_dot.png", Color.white, folder: SwordMaterialsDir));
 
             EditorSceneManager.SaveScene(scene, SwordScenePath);
         }
@@ -1073,6 +1151,8 @@ namespace MoveIt.EditorTools
                 // the athletes: the model of art/sports/athlete.py, its clips, Tundu/Athlete
                 const string fbx = "Assets/Games/Sports/Art/Athlete.fbx";
                 Set(game, "athletePrefab", AssetDatabase.LoadAssetAtPath<GameObject>(fbx));
+                // far athletes on the TV box (art/sports/build.py --low)
+                Set(game, "athleteLowPrefab", AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Games/Sports/Art/Athlete_Low.fbx"));
                 Set(game, "athleteMaterial", AthleteMat(SportsMaterialsDir));
                 SetArray(game, "athleteClips", AssetDatabase.LoadAllAssetsAtPath(fbx).OfType<AnimationClip>()
                     .Where(c => !c.name.StartsWith("__preview__")).Cast<Object>().ToArray());
@@ -1208,28 +1288,6 @@ namespace MoveIt.EditorTools
             if (simple) mat.EnableKeyword("_TOON_SIMPLE");
             else mat.DisableKeyword("_TOON_SIMPLE");
             mat.enableInstancing = false;
-            EditorUtility.SetDirty(mat);
-            return mat;
-        }
-
-        /// <summary>Tundu/Toon in a plain colour for Shpata! (flat: the courtyard doesn't bend like the runner's world).</summary>
-        static Material SwordToon(string name, Color color, float rim = 0f)
-        {
-            string path = $"{SwordMaterialsDir}/{name}.mat";
-            var shader = Shader.Find("Tundu/Toon");
-            var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
-            if (mat == null)
-            {
-                mat = new Material(shader);
-                AssetDatabase.CreateAsset(mat, path);
-            }
-            mat.shader = shader;
-            mat.SetColor("_BaseColor", color);
-            mat.SetTexture("_BaseMap", null);
-            mat.SetFloat("_Curve", 0f);
-            mat.SetFloat("_ShadowStrength", 0.5f);
-            mat.SetColor("_RimColor", new Color(1f, 1f, 1f, rim));
-            mat.enableInstancing = true;
             EditorUtility.SetDirty(mat);
             return mat;
         }

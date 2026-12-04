@@ -7,6 +7,13 @@
 // Drawn in two materials of this shader, like Tundu/Ghost: "depth" (ColorMask 0, ZWrite On, queue 2999) lays down the
 // nearest surface of the whole figure first, then "colour" (ZWrite Off, ZTest LEqual, queue 3000) tints only that surface,
 // once: one even, glassy figure without darker patches where its parts overlap. _FlashColor adds a colour for a moment.
+//
+// Shpata!'s see-through knight (2026-11-25): its hair is many strands, and each strand's own edges caught the glow (a
+// jellyfish of streaks on the box): with _GhostHead (xyz the head's middle, w 1) the hair's normals point out from the
+// head's middle instead, so the hair reads as one glassy volume. And its sword and shield stay solid: they mark the
+// stencil where they show (Tundu/Athlete's _StencilPass Replace), and the ghost's two passes leave those pixels alone
+// (_StencilComp NotEqual); before, the ghost's body in front of its own shield washed it out. Superboks! keeps the
+// defaults (w 0, Always).
 Shader "Tundu/AthleteGhost"
 {
     Properties
@@ -18,6 +25,9 @@ Shader "Tundu/AthleteGhost"
         _FlashColor ("Flash (alpha = amount)", Color) = (1, 1, 1, 0)
         [Enum(UnityEngine.Rendering.ColorWriteMask)] _ColorMask ("Colour Mask (0 = depth material)", Float) = 15
         [Enum(Off, 0, On, 1)] _ZWrite ("Z Write (On = depth material)", Float) = 0
+        _GhostHead ("Head's middle (world xyz; w 1 = the hair as one volume)", Vector) = (0, 0, 0, 0)
+        [IntRange] _StencilRef ("Stencil Ref", Range(0, 255)) = 0
+        [Enum(UnityEngine.Rendering.CompareFunction)] _StencilComp ("Stencil Comp (NotEqual: leave the kit alone)", Float) = 8
     }
 
     SubShader
@@ -32,6 +42,7 @@ Shader "Tundu/AthleteGhost"
             ZTest LEqual
             ColorMask [_ColorMask]
             Cull Back
+            Stencil { Ref [_StencilRef] Comp [_StencilComp] }
 
             HLSLPROGRAM
             #pragma vertex vert
@@ -46,6 +57,9 @@ Shader "Tundu/AthleteGhost"
                 half4 _FlashColor;
                 half _ColorMask;
                 half _ZWrite;
+                float4 _GhostHead;
+                half _StencilRef;
+                half _StencilComp;
             CBUFFER_END
 
             // the character's colours (Chibi's property block); 24 regions
@@ -60,9 +74,12 @@ Shader "Tundu/AthleteGhost"
                 float3 ws = TransformObjectToWorld(v.positionOS.xyz);
                 o.positionCS = TransformWorldToHClip(ws);
                 float3 n = normalize(TransformObjectToWorldNormal(v.normalOS));
+                int region = clamp((int)round(v.region.x), 0, 23);
+                // the hair (regions 6, 7) as one volume: its normals out from the head's middle
+                if (_GhostHead.w > 0.5 && (region == 6 || region == 7)) n = normalize(ws - _GhostHead.xyz + 1e-4);
                 float3 view = normalize(GetWorldSpaceViewDir(ws));
                 Light light = GetMainLight();
-                half3 albedo = _Regions[clamp((int)round(v.region.x), 0, 23)].rgb;
+                half3 albedo = _Regions[region].rgb;
                 half lit = smoothstep(-0.25h, 0.4h, dot(n, light.direction));
                 half3 colour = albedo * lerp(0.75h, 1.2h, lit) * lerp(0.78h, 1.0h, (half)v.region.y);
                 // washed toward the glow's colour: a light figure (dark hair or a dark suit would hide what's behind it)

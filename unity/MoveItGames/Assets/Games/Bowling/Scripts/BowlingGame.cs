@@ -97,6 +97,8 @@ namespace MoveIt.Games.Bowling
 
         void Start()
         {
+            // OnGUI uses no GUILayout: no layout event before every repaint (it ran all the HUD's code twice a frame)
+            useGUILayout = false;
             _input = BodyInput.Instance != null ? BodyInput.Instance : FindAnyObjectByType<BodyInput>();
             PlayerGate.Use(_input, Area);
             BuildLane();

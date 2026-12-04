@@ -48,6 +48,19 @@ namespace MoveIt.Games.Arcade.Tests
         }
 
         [Test]
+        public void AnOldSave_KeepsItsTicketsAndBests_ButTopisBestIsntKoshis()
+        {
+            // before 2026-11-22 the sixth booth was Topi!'s keep-ups: Koshi! (basketball) took its place
+            var q = ArcadeProgress.Load("v1;best=420,300,-1,800,250,1900;party=2100;tickets=64");
+            Assert.AreEqual(64, q.Tickets);
+            Assert.AreEqual(2100, q.PartyBest);
+            Assert.AreEqual(420, q.Best[(int)Machine.Whack]);
+            Assert.AreEqual(800, q.Best[(int)Machine.Catch]);
+            Assert.AreEqual(-1, q.Best[(int)Machine.Hoops], "Koshi! starts without a best");
+            StringAssert.StartsWith("v2;", q.Save());
+        }
+
+        [Test]
         public void AParty_IsFiveDifferentBooths_TheWinnerHasMoreRounds_ThenMorePoints()
         {
             var party = new ArcadeParty(2, 42);

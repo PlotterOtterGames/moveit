@@ -17,43 +17,43 @@ namespace MoveIt.Games.Arcade
             Machine.Wall => T("Muri!", "The Wall!"),
             Machine.Catch => T("Kap!", "Catch!"),
             Machine.Flap => T("Zogu!", "Birdie!"),
-            _ => T("Topi!", "Keep It Up!"),
+            _ => T("Koshi!", "Hoops!"),
         };
 
         public static string HowTo(Machine m) => m switch
         {
-            Machine.Whack => T("Urithët dalin nga vrimat rreth teje: godit me dorë! Mos prek iriqët.",
-                               "Moles pop out of the holes around you: bonk them with a hand! Don't touch the hedgehogs."),
+            Machine.Whack => T("Urithët dalin nga vrimat. Çoje dorën mbi urithin dhe godit poshtë me çekan! Mos godit iriqët.",
+                               "Moles pop out of the holes. Move your hand over the mole and bring the mallet down! Don't hit the hedgehogs."),
             Machine.Slice => T("Prit frutat me një lëvizje të shpejtë dore. Mos prit bombat!",
                                "Slice the fruit with a quick move of your hand. Don't slice the bombs!"),
             Machine.Wall => T("Një mur vjen drejt teje: bëj formën e vrimës që të kalosh!",
                               "A wall is coming at you: make the hole's shape to pass through!"),
             Machine.Catch => T("Hap anash që shporta të kapë ëmbëlsirat. Mos kap bombat! Prek balonat me dorë.",
                                "Step side to side to catch the sweets in your basket. Don't catch the bombs! Touch the balloons."),
-            Machine.Flap => T("Përplas krahët që zogu të fluturojë. Mblidh yjet, shmang retë!",
-                              "Flap your arms to fly the bird. Collect the stars, dodge the clouds!"),
-            _ => T("Mbaje topin në ajër me kokë, duar, gjunjë e këmbë!",
-                   "Keep the ball in the air with your head, hands, knees and feet!"),
+            Machine.Flap => T("Përplas krahët që zogu të fluturojë. Mblidh yjet, shmang shtyllat dhe balonat e mëdha!",
+                              "Flap your arms to fly the bird. Collect the stars, dodge the poles and the big balloons!"),
+            _ => T("Hidhe topin lart me duar si basketbollist! Më vonë koshi lëviz: hidhe nga ana ku është.",
+                   "Throw the ball up with your hands like a basketball player! Later the hoop moves: throw toward it."),
         };
 
         public static string Hint(Machine m) => m switch
         {
-            Machine.Whack => T("Godit urithët!", "Bonk the moles!"),
+            Machine.Whack => T("Lart dora, poshtë çekani: godit urithët!", "Hand up, mallet down: bonk the moles!"),
             Machine.Slice => T("Prit frutat!", "Slice the fruit!"),
             Machine.Wall => T("Bëj formën e vrimës!", "Make the hole's shape!"),
             Machine.Catch => T("Hap anash!", "Step aside!"),
             Machine.Flap => T("Përplas krahët!", "Flap your arms!"),
-            _ => T("Mos e lër të bjerë!", "Don't let it drop!"),
+            _ => T("Ngri duart shpejt: gjuaj në kosh!", "Raise your hands quickly: shoot!"),
         };
 
         public static string KeyHelp(Machine m) => m switch
         {
-            Machine.Whack => T("Tastet Q W E · A D · Z C godasin vrimat", "Keys Q W E · A D · Z C bonk the holes"),
+            Machine.Whack => T("Tastet A S D F G godasin vrimat", "Keys A S D F G bonk the holes"),
             Machine.Slice => T("Hapësira pret frutën më të afërt", "Space slices the nearest fruit"),
             Machine.Wall => T("Hapësira bën formën", "Space makes the shape"),
             Machine.Catch => T("← → lëviz shportën", "← → move the basket"),
             Machine.Flap => T("Hapësira përplas krahët", "Space flaps"),
-            _ => T("← → lëviz nën top", "← → move under the ball"),
+            _ => T("← → shenjo · Hapësira gjuan", "← → aim · Space shoots"),
         };
 
         public static string PlayersRow => T("Lojtarë", "Players");
@@ -96,6 +96,19 @@ namespace MoveIt.Games.Arcade
         public static string Bonk => T("Bum!", "Bonk!");
         public static string Header => T("Kokë!", "Header!");
         public static string Combo(int n) => T($"{n} me një goditje!", $"{n} in one swipe!");
+
+        public static string Prizes => T("Shpërblimet", "Prizes");
+        public static string PrizesWon(int n, int of) => T($"Ke fituar {n} nga {of} lodrat", $"You've won {n} of the {of} toys");
+        public static string PrizesHint => T("← kthehu te lojërat · biletat fitojnë lodrat", "← back to the games · tickets win the toys");
+        public static string ToNext(int n) => T($"edhe {n} për lodrën", $"{n} more for a toy");
+        public static string Frenzy => T("FRENZI!", "FRENZY!");
+        public static string FrenzySub => T("Pikë dyfish: shpejt!", "Double points: quick!");
+        public static string OnFire => T("NË ZJARR!", "ON FIRE!");
+        public static string OnFireSub => T("Pikë dyfish deri sa të gabosh", "Double points until you miss");
+        public static string HoopMoves => T("Koshi lëviz!", "The hoop moves!");
+        public static string BonusTime => T("BONUS!", "BONUS!");
+        public static string BonusSub => T("Çdo kosh 30 pikë", "Every basket 30 points");
+        public static string Swish => T("Pastër!", "Swish!");
 
         public static string PlushName(int i) => i switch
         {

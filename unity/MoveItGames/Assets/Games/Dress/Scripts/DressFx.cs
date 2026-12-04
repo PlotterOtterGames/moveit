@@ -158,6 +158,72 @@ namespace MoveIt.Games.Dress
             }
         }
 
+        /// <summary>A button pressed (screen point: HUD pixels, y up): a flash of light, sparkles and stars thrown out.</summary>
+        public void ScreenBurst(Vector2 at, Color color)
+        {
+            Emit(Shape.Glow, at, Vector2.zero, 170f, 0.3f, new Color(1f, 1f, 1f, 0.7f), 0f, true);
+            for (int i = 0; i < 12; i++)
+            {
+                Vector2 dir = Random.insideUnitCircle.normalized;
+                Emit(i % 3 == 0 ? Shape.Star : Shape.Sparkle, at + dir * 22f, dir * Random.Range(170f, 380f), Random.Range(18f, 36f), Random.Range(0.35f, 0.6f),
+                     i % 2 == 0 ? Color.white : Color.Lerp(color, Color.white, 0.3f), Random.Range(-240f, 240f), true);
+            }
+        }
+
+        readonly Vector2[] _handLast = new Vector2[2];
+        readonly float[] _handTrail = new float[2];
+
+        /// <summary>Sparkles trailing a hand's pointer (0 = the left hand; a screen point, HUD pixels, y up): more the
+        /// faster it moves, a few while it rests.</summary>
+        public void Trail(int hand, Vector2 at, Color tint, float dt)
+        {
+            float speed = dt > 0f ? (at - _handLast[hand]).magnitude / dt : 0f;
+            if (speed > 5000f) speed = 0f;   // it just appeared
+            _handTrail[hand] += dt * Mathf.Clamp(speed / 60f, 1.2f, 26f);
+            while (_handTrail[hand] >= 1f)
+            {
+                _handTrail[hand] -= 1f;
+                Vector2 p = Vector2.Lerp(_handLast[hand], at, Random.value) + Random.insideUnitCircle * 6f;
+                Emit(Random.value < 0.3f ? Shape.Star : Shape.Sparkle, p, Random.insideUnitCircle * 30f + Vector2.down * 30f, Random.Range(12f, 26f),
+                     Random.Range(0.35f, 0.65f), Color.Lerp(tint, Color.white, 0.45f), Random.Range(-160f, 160f), true);
+            }
+            _handLast[hand] = at;
+        }
+
+        float _transform = -1f, _spiral;
+
+        /// <summary>A whole new look: a magical-girl transformation, a band of light rising from the feet to the head over a
+        /// second with sparkles spiralling round it, a burst of stars and hearts at the top.</summary>
+        public void Transformation(OutfitPose pose) => _transform = 0f;
+
+        void TickTransformation(OutfitPose pose, float dt)
+        {
+            if (_transform < 0f || !pose.Valid) return;
+            _transform += dt;
+            float p = _transform / 1.1f;
+            float t = pose.T;
+            Vector2 feet = (pose.J[(int)Joint.LeftAnkle] + pose.J[(int)Joint.RightAnkle]) * 0.5f;
+            Vector2 head = pose.HeadCenter + (pose.HeadCenter - pose.ShoulderC).normalized * (0.3f * t);
+            if (p >= 1f)
+            {
+                _transform = -1f;
+                Burst(head, Mathf.Clamp(t * ToWorld.m00 / 300f, 0.7f, 1.4f) * 1.2f);
+                return;
+            }
+            Vector2 at = Vector2.Lerp(feet, head, p * p * (3f - 2f * p));
+            float px = t * ToWorld.m00;   // a torso on the screen
+            Emit(Shape.Glow, at, Vector2.zero, 1.1f * px, 0.18f, new Color(1f, 0.94f, 0.86f, 0.22f));
+            _spiral += dt * 80f;
+            while (_spiral >= 1f)
+            {
+                _spiral -= 1f;
+                float a = _transform * 10f + Random.value * 0.6f + (Random.value < 0.5f ? 0f : Mathf.PI);
+                Vector2 q = at + new Vector2(Mathf.Cos(a) * 0.62f * t, Random.Range(-0.08f, 0.08f) * t);
+                Emit(Random.value < 0.4f ? Shape.Star : Shape.Sparkle, q, new Vector2(-Mathf.Sin(a) * 140f, 150f), Random.Range(22f, 44f),
+                     Random.Range(0.5f, 0.9f), Rainbow[Random.Range(0, Rainbow.Length)], Random.Range(-200f, 200f));
+            }
+        }
+
         /// <summary>Confetti raining from the top (the show's results).</summary>
         public void Confetti(float width, int count)
         {
@@ -170,6 +236,7 @@ namespace MoveIt.Games.Dress
         /// <summary>Glints on the worn gems and sequins, the wand's trail, the magic effect (positions in body space).</summary>
         public void Tick(OutfitRenderer outfit, OutfitPose pose, Effect effect, float dt, float width)
         {
+            TickTransformation(pose, dt);
             // glints: a few twinkles a second on random sparkle points of what is worn
             _glint += dt * 7f;
             while (_glint >= 1f)

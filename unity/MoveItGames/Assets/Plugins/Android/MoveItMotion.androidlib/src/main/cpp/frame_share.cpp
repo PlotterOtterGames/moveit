@@ -10,16 +10,24 @@
 //   Since 2026-11-12: before, the game copied each 3 MB frame twice there (into its own history, then into the
 //   texture's memory), ~18 % of Vishu!'s main thread on the box.
 // - tundu_frame_copy: the newest frame copied into the game's memory (the fallback; OpenGL ES only for the first).
+//
+// Since 2026-12-03 the camera thread hands over the camera's YUV planes (nativeOfferYuv): the picture is converted here,
+// at the size handed over, only while a game shows it (yuv_rgb.h; before, CameraX converted every frame to RGBA for the
+// pose AI anyway). nativeToBitmap: the same conversion into a Bitmap (the camera snapshot, MediaPipe where the NPU isn't).
 #include <GLES3/gl3.h>
+#include <android/bitmap.h>
 #include <jni.h>
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <vector>
 
 #include "frame_scale.h"
+#include "yuv_jni.h"
 
 namespace {
 
@@ -129,16 +137,9 @@ void OnRenderEvent(int id) {
     g_slots[r.slot].pins--;
 }
 
-}  // namespace
-
-extern "C" {
-
-// Java (the camera thread): a frame, RGBA in a direct buffer.
-JNIEXPORT void JNICALL Java_al_moveit_motion_FrameShare_nativeOffer(JNIEnv* env, jclass, jobject buffer, jint width,
-                                                                     jint height, jint rowStride, jint targetWidth,
-                                                                     jlong captureWallMs, jlong number) {
-    const uint8_t* src = (const uint8_t*)env->GetDirectBufferAddress(buffer);
-    if (!src || width < 2 || height < 2 || rowStride < width * 4) return;
+// A camera frame (width x height) into a free slot at the size the game gets: fill(dst, w, h) writes it there.
+template <typename Fill>
+void Offer(int width, int height, int targetWidth, int64_t captureWallMs, int64_t number, const Fill& fill) {
     // the camera's own size, or half of it when the game wants less (frame_scale.h: the two sizes that cost ~2 ms)
     int w, h;
     tundu::SharedSize(width, height, targetWidth, &w, &h);
@@ -152,7 +153,7 @@ JNIEXPORT void JNICALL Java_al_moveit_motion_FrameShare_nativeOffer(JNIEnv* env,
     }
     Slot& s = g_slots[slot];
     s.data.resize((size_t)w * h * 4);
-    bool ok = g_scaler.Run(src, width, height, rowStride, s.data.data(), w, h);
+    bool ok = fill(s.data.data(), w, h);
     std::lock_guard<std::mutex> lock(g_mutex);
     s.writing = false;
     if (!ok) return;
@@ -161,6 +162,105 @@ JNIEXPORT void JNICALL Java_al_moveit_motion_FrameShare_nativeOffer(JNIEnv* env,
     s.time = captureWallMs;
     s.number = number;
     if (g_newest < 0 || g_slots[g_newest].number < number) g_newest = slot;
+}
+
+tundu::YuvRows g_bitmapRows;            // nativeToBitmap's (the camera thread's)
+
+}  // namespace
+
+extern "C" {
+
+// Java (the camera thread): a frame, RGBA in a direct buffer.
+JNIEXPORT void JNICALL Java_al_moveit_motion_FrameShare_nativeOffer(JNIEnv* env, jclass, jobject buffer, jint width,
+                                                                     jint height, jint rowStride, jint targetWidth,
+                                                                     jlong captureWallMs, jlong number) {
+    const uint8_t* src = (const uint8_t*)env->GetDirectBufferAddress(buffer);
+    if (!src || width < 2 || height < 2 || rowStride < width * 4) return;
+    Offer(width, height, targetWidth, captureWallMs, number, [&](uint8_t* dst, int w, int h) {
+        return g_scaler.Run(src, width, height, rowStride, dst, w, h);
+    });
+}
+
+// Java (the camera thread): a frame as the camera's YUV_420_888 planes (direct buffers), converted at the size the game
+// gets.
+JNIEXPORT void JNICALL Java_al_moveit_motion_FrameShare_nativeOfferYuv(JNIEnv* env, jclass, jobject y, jobject u,
+                                                                        jobject v, jint width, jint height, jint yStride,
+                                                                        jint uvStride, jint uvPixelStride,
+                                                                        jint targetWidth, jlong captureWallMs,
+                                                                        jlong number) {
+    tundu::Yuv image;
+    if (!tundu::YuvFromJava(env, y, u, v, width, height, yStride, uvStride, uvPixelStride, &image)) return;
+    Offer(width, height, targetWidth, captureWallMs, number,
+          [&](uint8_t* dst, int w, int h) { return g_scaler.Run(image, dst, w, h); });
+}
+
+// Java (the camera thread): the YUV frame into an RGBA_8888 Bitmap of its size, as CameraX converted frames. False if it
+// doesn't fit.
+JNIEXPORT jboolean JNICALL Java_al_moveit_motion_FrameShare_nativeToBitmap(JNIEnv* env, jclass, jobject y, jobject u,
+                                                                            jobject v, jint width, jint height,
+                                                                            jint yStride, jint uvStride,
+                                                                            jint uvPixelStride, jobject bitmap) {
+    tundu::Yuv image;
+    AndroidBitmapInfo info;
+    if (!tundu::YuvFromJava(env, y, u, v, width, height, yStride, uvStride, uvPixelStride, &image) ||
+        AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS ||
+        info.format != ANDROID_BITMAP_FORMAT_RGBA_8888 || (int)info.width != width || (int)info.height != height)
+        return JNI_FALSE;
+    void* pixels = nullptr;
+    if (AndroidBitmap_lockPixels(env, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS) return JNI_FALSE;
+    for (int row = 0; row < height; row++)
+        g_bitmapRows.Row(image, row, 0, width, (uint8_t*)pixels + (size_t)row * info.stride);
+    AndroidBitmap_unlockPixels(env, bitmap);
+    return JNI_TRUE;
+}
+
+// Java (the camera thread, once a camera layout starts): the YUV frame converted here against CameraX's own conversion
+// of it (an RGBA_8888 Bitmap of its size: ImageProxy.toBitmap, libyuv, what its RGBA frames get), byte for byte. -1 =
+// can't compare, else the bytes that differ * 256 + the largest difference.
+JNIEXPORT jlong JNICALL Java_al_moveit_motion_FrameShare_nativeCheck(JNIEnv* env, jclass, jobject y, jobject u,
+                                                                      jobject v, jint width, jint height, jint yStride,
+                                                                      jint uvStride, jint uvPixelStride,
+                                                                      jobject cameraX) {
+    tundu::Yuv image;
+    AndroidBitmapInfo info;
+    if (!tundu::YuvFromJava(env, y, u, v, width, height, yStride, uvStride, uvPixelStride, &image) ||
+        AndroidBitmap_getInfo(env, cameraX, &info) != ANDROID_BITMAP_RESULT_SUCCESS ||
+        info.format != ANDROID_BITMAP_FORMAT_RGBA_8888 || (int)info.width != width || (int)info.height != height)
+        return -1;
+    void* pixels = nullptr;
+    if (AndroidBitmap_lockPixels(env, cameraX, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS) return -1;
+    std::vector<uint8_t> ours((size_t)width * 4);
+    int64_t differ = 0;
+    int worst = 0;
+    for (int row = 0; row < height; row++) {
+        g_bitmapRows.Row(image, row, 0, width, ours.data());
+        const uint8_t* theirs = (const uint8_t*)pixels + (size_t)row * info.stride;
+        for (int i = 0; i < width * 4; i++) {
+            const int d = std::abs(int(ours[i]) - int(theirs[i]));
+            differ += d != 0;
+            worst = std::max(worst, d);
+        }
+    }
+    AndroidBitmap_unlockPixels(env, cameraX);
+    return differ * 256 + worst;
+}
+
+// Java: the YUV planes' layout for the log, and whether the ARM rows read it (else the plain C does, slower).
+JNIEXPORT jstring JNICALL Java_al_moveit_motion_FrameShare_nativeLayout(JNIEnv* env, jclass, jobject y, jobject u,
+                                                                         jobject v, jint width, jint height,
+                                                                         jint yStride, jint uvStride,
+                                                                         jint uvPixelStride) {
+    tundu::Yuv image;
+    if (!tundu::YuvFromJava(env, y, u, v, width, height, yStride, uvStride, uvPixelStride, &image))
+        return env->NewStringUTF("planes that don't fit their buffers");
+    const char* layout = image.uvPixelStride == 1 ? (image.u < image.v ? "I420 (planar U, V)" : "YV12 (planar V, U)")
+                         : image.v - image.u == 1 ? "NV12 (U, V interleaved)"
+                         : image.u - image.v == 1 ? "NV21 (V, U interleaved)"
+                                                  : "U and V apart, every other byte (plain C rows)";
+    char text[160];
+    std::snprintf(text, sizeof text, "%s, %d x %d, rows %d / %d bytes", layout, image.width, image.height, image.yStride,
+                  image.uvStride);
+    return env->NewStringUTF(text);
 }
 
 // The game: the newest frame's number (0 = none yet), size and capture time (Unix ms).

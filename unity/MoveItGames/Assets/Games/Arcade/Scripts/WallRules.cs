@@ -55,8 +55,10 @@ namespace MoveIt.Games.Arcade
     /// camera reads best (2026-11-01: a held arm shakes ~0.4 % of a torso), so the check is forgiving in time: the best
     /// match from half a second before the wall arrives to a moment after counts, which also covers the camera's lag.
     /// A limb counts within <see cref="Tolerance"/> degrees of its bone; three quarters of the checks pass, all of them
-    /// are perfect. One wall at a time, quicker and with harder shapes as the minute goes on. Two players: one wall with a
-    /// hole for each, the same shape.
+    /// are perfect. One wall at a time, quicker and with harder shapes as the minute goes on. Two players (made harder on
+    /// 2026-11-23, the user: "more challenging for multiplayer"): one wall with a hole for each, and each their own shape
+    /// (a different one, or now and then the other's mirror image; a hole off to the side only ever outward, away from
+    /// the other player), the walls a little quicker.
     /// </summary>
     public sealed class WallRules : MachineRules
     {
@@ -76,11 +78,22 @@ namespace MoveIt.Games.Arcade
             new WallPose("squat_t", 90f, 90f, 90f, 90f, 1, squat: true),
             new WallPose("step_left", 150f, 155f, 150f, 155f, 1, step: -1.2f),
             new WallPose("step_right", 90f, 90f, 90f, 90f, 1, step: 1.2f),
-            new WallPose("heart", 150f, 222f, 150f, 222f, 2),
+            // one hand on the hip, the other arm flexed up (it replaced "heart", hands joined over the head: the
+            // chibi's arms can't reach over its head, so that hole was just the head, 2026-11-22)
+            new WallPose("teapot", 45f, -55f, 90f, 180f, 2),
+            new WallPose("teapot_b", 90f, 180f, 45f, -55f, 2),
             new WallPose("up_out", 180f, 180f, 90f, 90f, 2),
             new WallPose("out_up", 90f, 90f, 180f, 180f, 2),
             new WallPose("zigzag", 90f, 180f, 90f, 0f, 2),
+            new WallPose("zagzig", 90f, 0f, 90f, 180f, 2),
             new WallPose("squat_y", 150f, 155f, 150f, 155f, 2, squat: true),
+        };
+
+        /// <summary>Shapes that are each other's mirror image (two players side by side get them now and then).</summary>
+        static readonly (string a, string b)[] Mirrors =
+        {
+            ("left_up", "right_up"), ("plane_a", "plane_b"), ("up_out", "out_up"), ("teapot", "teapot_b"), ("zigzag", "zagzig"),
+            ("step_left", "step_right"),
         };
 
         /// <summary>Seconds before the arrival from which a match counts, and after it.</summary>
@@ -94,7 +107,10 @@ namespace MoveIt.Games.Arcade
         public sealed class Wall
         {
             public int Id;
-            public WallPose Pose;
+            /// <summary>Each player's shape (two players: different ones).</summary>
+            public WallPose[] Poses;
+            /// <summary>The first player's shape (the only one for one player).</summary>
+            public WallPose Pose => Poses[0];
             public float Spawn, Arrive;
             /// <summary>Per player: the best match so far (0..1), and the outcome once checked.</summary>
             public float[] Best;
@@ -131,8 +147,8 @@ namespace MoveIt.Games.Arcade
         }
 
         public float Tolerance => Mathf.Lerp(40f, 30f, Progress);
-        static float Interval(float k) => Mathf.Lerp(5.2f, 3.4f, k);
-        static float ApproachTime(float k) => Mathf.Lerp(4.4f, 2.8f, k);
+        float Interval(float k) => Mathf.Lerp(5.2f, 3.4f, k) * (Players == 2 ? 0.88f : 1f);
+        float ApproachTime(float k) => Mathf.Lerp(4.4f, 2.8f, k) * (Players == 2 ? 0.9f : 1f);
 
         /// <summary>The wall coming at the players (not yet checked), or null.</summary>
         public Wall Coming
@@ -158,31 +174,78 @@ namespace MoveIt.Games.Arcade
             {
                 var board = Boards[p];
                 var body = BodyOf(bodies, p);
-                board.MatchNow = coming != null && body != null ? Match(body, coming.Pose, Tolerance, board.Matching) : 0f;
+                board.MatchNow = coming != null && body != null ? Match(body, coming.Poses[p], Tolerance, board.Matching) : 0f;
                 if (coming != null && Time >= coming.Arrive - Early) coming.Best[p] = Mathf.Max(coming.Best[p], board.MatchNow);
             }
             if (coming != null && (Time >= coming.Arrive + Late || Time >= coming.Arrive && AllPerfect(coming))) Check(coming);
             Walls.RemoveAll(w => w.Checked && Time > w.Arrive + 1.1f);
         }
 
-        /// <summary>Tests: picks every wall's shape (null = at random, harder as the minute goes on).</summary>
+        /// <summary>Tests: picks every wall's shape (null = at random, harder as the minute goes on), the same for both
+        /// players.</summary>
         public System.Func<WallPose> Choose;
+
+        /// <summary>The shapes for this far into the minute (a hole off to a side only when steps are allowed: for two
+        /// players only outward, away from the other: <paramref name="player"/> 0 stands on the left).</summary>
+        List<WallPose> Pool(int level, int player, WallPose not)
+        {
+            var pool = new List<WallPose>();
+            foreach (var pose in Poses)
+            {
+                bool side = Mathf.Abs(pose.Step) > 0.01f;
+                if (side && (!Steps || Players == 2 && (player == 0 ? pose.Step > 0f : pose.Step < 0f))) continue;
+                if (pose.Level <= level && pose != _last && pose != not && (level == 0 || pose.Level > 0 || _rng.NextDouble() < 0.35)) pool.Add(pose);
+            }
+            return pool;
+        }
+
+        static WallPose Find(string id) => System.Array.Find(Poses, p => p.Id == id);
+
+        /// <summary>A shape's mirror image (left and right swapped), or null when it is its own.</summary>
+        public static WallPose MirrorOf(WallPose pose)
+        {
+            foreach (var (a, b) in Mirrors)
+            {
+                if (pose.Id == a) return Find(b);
+                if (pose.Id == b) return Find(a);
+            }
+            return null;
+        }
 
         void SpawnWall(float k)
         {
             int level = k < 0.3f ? 0 : k < 0.65f ? 1 : 2;
-            var pool = new List<WallPose>();
-            foreach (var pose in Poses)
-                if (pose.Level <= level && pose != _last && (Steps || Mathf.Abs(pose.Step) < 0.01f) && (level == 0 || pose.Level > 0 || _rng.NextDouble() < 0.35)) pool.Add(pose);
-            var chosen = Choose?.Invoke() ?? pool[_rng.Next(pool.Count)];
-            _last = chosen;
+            var shapes = new WallPose[Players];
+            var chosen = Choose?.Invoke();
+            if (chosen != null)
+                for (int p = 0; p < Players; p++) shapes[p] = chosen;
+            else if (Players == 1)
+            {
+                var pool = Pool(level, 0, null);
+                shapes[0] = pool[_rng.Next(pool.Count)];
+            }
+            else
+            {
+                // two players: each their own shape, now and then the other's mirror image (player 1 stands on the left)
+                var pool = Pool(level, 0, null);
+                shapes[0] = pool[_rng.Next(pool.Count)];
+                var mirror = MirrorOf(shapes[0]);
+                bool fits = mirror != null && (Mathf.Abs(mirror.Step) < 0.01f || Steps && mirror.Step > 0f);
+                if (fits && _rng.NextDouble() < 0.4) shapes[1] = mirror;
+                else
+                {
+                    var other = Pool(level, 1, shapes[0]);
+                    shapes[1] = other.Count > 0 ? other[_rng.Next(other.Count)] : shapes[0];
+                }
+            }
+            _last = shapes[0];
             var w = new Wall
             {
-                Id = ++_ids, Pose = chosen, Spawn = Time, Arrive = Time + ApproachTime(k),
+                Id = ++_ids, Poses = shapes, Spawn = Time, Arrive = Time + ApproachTime(k),
                 Best = new float[Players], Passed = new bool[Players], Perfect = new bool[Players],
             };
             Walls.Add(w);
-            Emit(EventKind.Spawn, 0, new Vector2(chosen.Step, 1f), item: w.Id);
+            Emit(EventKind.Spawn, 0, new Vector2(shapes[0].Step, 1f), item: w.Id);
         }
 
         bool AllPerfect(Wall w)
@@ -198,7 +261,7 @@ namespace MoveIt.Games.Arcade
             for (int p = 0; p < Players; p++)
             {
                 var b = Boards[p];
-                var at = new Vector2(w.Pose.Step, 1f);
+                var at = new Vector2(w.Poses[p].Step, 1f);
                 if (w.Best[p] >= PassAt)
                 {
                     w.Passed[p] = true;

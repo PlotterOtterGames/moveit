@@ -95,9 +95,15 @@ final class NpuPose implements AutoCloseable {
         return unpack(nativeProcess(handle, frame, timestampNs, out));
     }
 
-    /** The same, straight from the camera's RGBA buffer (direct): no copy into a Bitmap first. */
-    boolean process(ByteBuffer rgba, int width, int height, int rowStride, long timestampNs) {
-        return unpack(nativeProcessBuffer(handle, rgba, width, height, rowStride, timestampNs, out));
+    /**
+     * The same, straight from the camera's buffers (no copy into a Bitmap first): its YUV planes, of which only the
+     * pixels the engine reads are converted (since 2026-12-03), or CameraX's RGBA.
+     */
+    boolean process(CameraFrame f, long timestampNs) {
+        return unpack(f.yuv
+                ? nativeProcessYuv(handle, f.y, f.u, f.v, f.width, f.height, f.yStride, f.uvStride, f.uvPixelStride,
+                        timestampNs, out)
+                : nativeProcessBuffer(handle, f.y, f.width, f.height, f.yStride, timestampNs, out));
     }
 
     /**
@@ -105,17 +111,25 @@ final class NpuPose implements AutoCloseable {
      * nobody is followed (in a dark room the detector finds people in the average of a few frames, not in one grainy
      * one). Cheap, no NPU. On the thread that calls process().
      */
-    void watch(ByteBuffer rgba, int width, int height, int rowStride, long timestampNs) {
-        if (handle != 0) nativeWatchBuffer(handle, rgba, width, height, rowStride, timestampNs);
+    void watch(CameraFrame f, long timestampNs) {
+        if (handle == 0) return;
+        if (f.yuv)
+            nativeWatchYuv(handle, f.y, f.u, f.v, f.width, f.height, f.yStride, f.uvStride, f.uvPixelStride, timestampNs);
+        else
+            nativeWatchBuffer(handle, f.y, f.width, f.height, f.yStride, timestampNs);
     }
 
     /**
      * Pipelined tracking (pose_npu.h), the camera thread's half: this frame's crops for the landmark model, made with the
      * newest crop boxes, while the NPU may still be running the frame before. Returns the slot to {@link #run(int)}, or
-     * -1 while nobody is followed (then {@link #process} the frame: the person detector). Doesn't touch the NPU.
+     * -1 while nobody is followed (then {@link #process} the frame: the person detector), -2 for buffers that don't fit
+     * their sizes. Doesn't touch the NPU.
      */
-    int prepare(ByteBuffer rgba, int width, int height, int rowStride, long timestampNs) {
-        return nativePrepareBuffer(handle, rgba, width, height, rowStride, timestampNs);
+    int prepare(CameraFrame f, long timestampNs) {
+        return f.yuv
+                ? nativePrepareYuv(handle, f.y, f.u, f.v, f.width, f.height, f.yStride, f.uvStride, f.uvPixelStride,
+                        timestampNs)
+                : nativePrepareBuffer(handle, f.y, f.width, f.height, f.yStride, timestampNs);
     }
 
     /** The other half, on the NPU's own thread: those crops through the landmark model, smoothed. True when someone is
@@ -130,6 +144,7 @@ final class NpuPose implements AutoCloseable {
     }
 
     private boolean unpack(int people) {
+        if (people == -2) throw new IllegalStateException("camera buffers that don't fit their sizes");
         if (people < 0) throw new IllegalStateException(nativeError(handle));
         count = Math.min(MAX_PEOPLE, (int) out[0]);
         detected = out[1] > 0;
@@ -182,6 +197,15 @@ final class NpuPose implements AutoCloseable {
                                                  long timestampNs);
     private static native int nativePrepareBuffer(long handle, ByteBuffer rgba, int width, int height, int rowStride,
                                                   long timestampNs);
+    private static native int nativeProcessYuv(long handle, ByteBuffer y, ByteBuffer u, ByteBuffer v, int width,
+                                               int height, int yStride, int uvStride, int uvPixelStride,
+                                               long timestampNs, float[] out);
+    private static native void nativeWatchYuv(long handle, ByteBuffer y, ByteBuffer u, ByteBuffer v, int width,
+                                              int height, int yStride, int uvStride, int uvPixelStride,
+                                              long timestampNs);
+    private static native int nativePrepareYuv(long handle, ByteBuffer y, ByteBuffer u, ByteBuffer v, int width,
+                                               int height, int yStride, int uvStride, int uvPixelStride,
+                                               long timestampNs);
     private static native int nativeRunJob(long handle, int slot, float[] out);
     private static native boolean nativeTracking(long handle);
     private static native void nativeReset(long handle);

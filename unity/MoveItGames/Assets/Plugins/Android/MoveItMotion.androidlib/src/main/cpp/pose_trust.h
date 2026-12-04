@@ -32,6 +32,7 @@
 #endif
 
 #include "filters.h"
+#include "yuv_rgb.h"
 
 namespace tundu {
 
@@ -402,7 +403,8 @@ private:
 // The person detector's input from the camera's pictures: each shrunk into the detector's square by averaging whole
 // blocks of camera pixels, the last few kept; a look takes the newest alone or the average of those of the last 0.15 s
 // (the looks take turns: someone walking in is sharpest in one frame, a dark room's grain goes in the average), and
-// brightens it toward a middle grey when it's darker.
+// brightens it toward a middle grey when it's darker. From the camera's YUV frames (since 2026-12-03) each camera row the
+// blocks need is converted into a line first, the way CameraX converted whole frames before: the same input to the bit.
 class DetectorEye {
 public:
     static constexpr int kFrames = 4;
@@ -415,12 +417,46 @@ public:
     }
 
     // A frame for the average (the frames just before a look, while nobody is followed).
-    void Watch(const Rgba& image, int64_t timestampNs) { Shrink(image, timestampNs); }
+    void Watch(const Rgba& image, int64_t timestampNs) { Shrink(RgbaRows{image}, image.width, image.height, timestampNs); }
+    void Watch(const Yuv& image, int64_t timestampNs) {
+        Shrink(YuvLines{image, this}, image.width, image.height, timestampNs);
+    }
 
     // This frame's look: the detector's input as RGB (size x size x 3, black bars), and the letterbox (scale, pad x,
     // pad y: a picture position p is at p * scale + pad in the input).
     const uint8_t* Look(const Rgba& image, int64_t timestampNs, float letterbox[3]) {
-        const int newest = Shrink(image, timestampNs);
+        return LookAt(Shrink(RgbaRows{image}, image.width, image.height, timestampNs), timestampNs, letterbox);
+    }
+    const uint8_t* Look(const Yuv& image, int64_t timestampNs, float letterbox[3]) {
+        return LookAt(Shrink(YuvLines{image, this}, image.width, image.height, timestampNs), timestampNs, letterbox);
+    }
+
+    int Averaged() const { return averaged_; }     // frames in the last look
+    double Gamma() const { return gamma_; }         // its brightening (1 = none)
+    const int* Rect() const { return rect_; }       // the picture's area in the input: x0, y0, x1, y1
+    // false = the plain C sums and conversion (what the ARM ones are checked against)
+    void Simd(bool on) {
+        simd_ = on;
+        yuv_.Simd(on);
+    }
+
+private:
+    // Camera rows as RGBA: an RGBA picture's own rows, or a YUV frame's rows converted into a line, one at a time.
+    struct RgbaRows {
+        const Rgba& image;
+        const uint8_t* operator()(int y) const { return image.pixels + (size_t)y * image.stride; }
+    };
+    struct YuvLines {
+        const Yuv& image;
+        DetectorEye* eye;
+        const uint8_t* operator()(int y) const {
+            eye->line_.resize((size_t)image.width * 4);
+            eye->yuv_.Row(image, y, 0, image.width, eye->line_.data());
+            return eye->line_.data();
+        }
+    };
+
+    const uint8_t* LookAt(int newest, int64_t timestampNs, float letterbox[3]) {
         letterbox[0] = float(scale_);
         letterbox[1] = float(padX_);
         letterbox[2] = float(padY_);
@@ -460,15 +496,10 @@ public:
         return mean_.data();
     }
 
-    int Averaged() const { return averaged_; }     // frames in the last look
-    double Gamma() const { return gamma_; }         // its brightening (1 = none)
-    const int* Rect() const { return rect_; }       // the picture's area in the input: x0, y0, x1, y1
-    void Simd(bool on) { simd_ = on; }              // false = the plain C sums (what the ARM ones are checked against)
-
-private:
-    // The picture into a slot of the ring (the one with this timestamp, else the oldest); returns the slot.
-    int Shrink(const Rgba& image, int64_t timestampNs) {
-        const int w = image.width, h = image.height;
+    // The picture into a slot of the ring (the one with this timestamp, else the oldest); returns the slot. rows(y):
+    // camera row y as RGBA (RgbaRows, YuvLines), asked for once per row needed, in order.
+    template <typename Rows>
+    int Shrink(const Rows& rows, int w, int h, int64_t timestampNs) {
         if (w != width_ || h != height_) {   // another camera size: the kept frames no longer fit
             width_ = w;
             height_ = h;
@@ -520,7 +551,7 @@ private:
             if (b == 4 && simd_) {
                 uint16_t* sums = sums_.data();      // R, G, B, A per input pixel: at most 16 x 255
                 for (int y = 0; y < 4; y++) {
-                    const uint8_t* row = image.pixels + (size_t)(cy + y) * image.stride;
+                    const uint8_t* row = rows(cy + y);
                     uint16_t* q = sums;
                     if (y == 0) {
                         for (int i = 0; i < n; i++, q += 4) {
@@ -548,7 +579,7 @@ private:
             wide_.assign((size_t)n * 3, 0);
             uint32_t* sums = wide_.data();
             for (int y = 0; y < b; y++) {
-                const uint8_t* row = image.pixels + (size_t)(cy + y) * image.stride;
+                const uint8_t* row = rows(cy + y);
                 uint32_t* q = sums;
                 for (int i = 0; i < n; i++, q += 3) {
                     const uint8_t* p = row + cx[i];
@@ -572,6 +603,8 @@ private:
     std::vector<int> cx_;                   // Shrink's and Look's working lines, kept between frames
     std::vector<uint16_t> sums_, total_;
     std::vector<uint32_t> wide_;
+    YuvRows yuv_;                           // a YUV frame's rows into line_ (YuvLines)
+    std::vector<uint8_t> line_;
     int64_t ns_[kFrames] = {0, 0, 0, 0};
     bool used_[kFrames] = {false, false, false, false};
     int looks_ = 0, averaged_ = 0;

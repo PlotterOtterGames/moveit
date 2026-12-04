@@ -39,17 +39,20 @@ namespace MoveIt.Games.Dress
 
         [Serializable] sealed class UiJson
         {
-            public float[] size, thumbSize;
-            public RectJson[] rects, thumbs;
+            public float[] size, thumbSize, showSize;
+            public RectJson[] rects, thumbs, show;
         }
 
-        public Texture2D Atlas, Mask, Thumbs, ThumbsMask, Ui, Fx;
+        /// <summary>The interface sheet (the mirror: tools/dress/hud_art.py), the show's sheet (the runway, the judges, the
+        /// cover: drawn by the HUD batch as its second texture), the particles.</summary>
+        public Texture2D Atlas, Mask, Thumbs, ThumbsMask, Ui, Show, Fx;
         public float AtlasWidth, AtlasHeight;
         /// <summary>UV of a block of opaque white texels (lines).</summary>
         public Vector2 WhiteUv;
 
         readonly Dictionary<string, List<PieceDef>> _pieces = new Dictionary<string, List<PieceDef>>();
-        readonly Dictionary<string, Rect> _ui = new Dictionary<string, Rect>(), _thumbs = new Dictionary<string, Rect>();
+        readonly Dictionary<string, Rect> _ui = new Dictionary<string, Rect>(), _thumbs = new Dictionary<string, Rect>(),
+                                          _show = new Dictionary<string, Rect>();
         static readonly List<PieceDef> None = new List<PieceDef>();
 
         public int PieceCount { get; private set; }
@@ -64,13 +67,18 @@ namespace MoveIt.Games.Dress
 
         public bool HasUi(string name) => _ui.ContainsKey(name);
 
+        /// <summary>A named image of the show's sheet as texture coordinates.</summary>
+        public Rect ShowRect(string name) => _show.TryGetValue(name, out var r) ? r : new Rect(0, 0, 0, 0);
+
+        public bool HasShow(string name) => _show.ContainsKey(name);
+
         /// <summary>An item's thumbnail as texture coordinates in <see cref="Thumbs"/>.</summary>
         public Rect ThumbRect(string item) => _thumbs.TryGetValue(item, out var r) ? r : new Rect(0, 0, 0, 0);
 
         public static OutfitArt Load(TextAsset atlasJson, TextAsset uiJson, Texture2D atlas, Texture2D mask, Texture2D thumbs,
-                                     Texture2D thumbsMask, Texture2D ui, Texture2D fx)
+                                     Texture2D thumbsMask, Texture2D ui, Texture2D fx, Texture2D show = null)
         {
-            var art = new OutfitArt { Atlas = atlas, Mask = mask, Thumbs = thumbs, ThumbsMask = thumbsMask, Ui = ui, Fx = fx };
+            var art = new OutfitArt { Atlas = atlas, Mask = mask, Thumbs = thumbs, ThumbsMask = thumbsMask, Ui = ui, Fx = fx, Show = show };
             if (atlasJson != null) art.ReadAtlas(JsonUtility.FromJson<AtlasJson>(atlasJson.text));
             if (uiJson != null) art.ReadUi(JsonUtility.FromJson<UiJson>(uiJson.text));
             return art;
@@ -109,6 +117,8 @@ namespace MoveIt.Games.Dress
             foreach (var r in json.rects) _ui[r.name] = Uv(r.rect, w, h);
             float tw = json.thumbSize[0], th = json.thumbSize[1];
             foreach (var r in json.thumbs) _thumbs[r.name] = Uv(r.rect, tw, th);
+            if (json.show != null && json.showSize != null && json.showSize.Length == 2)
+                foreach (var r in json.show) _show[r.name] = Uv(r.rect, json.showSize[0], json.showSize[1]);
         }
 
         /// <summary>Pixel rect (y down) -> texture coordinates (y up).</summary>

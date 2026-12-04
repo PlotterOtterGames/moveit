@@ -248,6 +248,15 @@
    ]
   },
   {
+   "name": "star_white",
+   "rect": [
+    752,
+    680,
+    96,
+    96
+   ]
+  },
+  {
    "name": "tree_badge",
    "rect": [
     350,

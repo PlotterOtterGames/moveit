@@ -139,9 +139,21 @@ namespace MoveIt.Games
                 // scale on top of it
                 BoxGraphics.ScreenOverride = _settings.ContainsKey("res") ? Number("res", 1f)
                     : _settings.ContainsKey("boxres") ? (Flag("boxres", true) ? -1f : 1f) : 0f;
+                // dynamic resolution: dynres=0 off, dynmin= its floor (turns it on where the scene has none)
+                BoxGraphics.DynamicResolution.Off = !Flag("dynres", true);
+                BoxGraphics.DynamicResolution.MinOverride = Number("dynmin", 0f);
                 BoxGraphics.ApplyScreen();
                 BoxGraphics.LiteOverride = _settings.ContainsKey("lite") ? (Flag("lite", true) ? 1 : 0) : -1;
                 BoxGraphics.ApplyLite();
+                // the box's power policy: cpumax= the CPU's top clock in kHz (0 = the box's), wcpu= / wgpu= the power
+                // allocator's weights (1024 = the box's); power=box the box as it comes, power=off leaves its settings
+                // alone (a script on the box sets them)
+                BoxGraphics.PowerUntouched = Text("power") == "off";
+                BoxGraphics.PowerOverride = Text("power") == "box" ? BoxGraphics.Power.BoxDefault
+                    : _settings.ContainsKey("cpumax") || _settings.ContainsKey("wcpu") || _settings.ContainsKey("wgpu")
+                        ? new BoxGraphics.Power((int)Number("cpumax", 0f), (int)Number("wcpu", 1024f), (int)Number("wgpu", 1024f))
+                        : (BoxGraphics.Power?)null;
+                BoxGraphics.ApplyPower();
                 if (_urp != null)
                 {
                     _urp.supportsHDR = Flag("hdr", _hdr);
@@ -149,13 +161,16 @@ namespace MoveIt.Games
                     _urp.mainLightShadowmapResolution = (int)Number("shadowres", _shadowRes);
                     _urp.shadowDistance = Number("shadowdist", _shadowDistance);
                 }
-                if (_settings.ContainsKey("fps")) Application.targetFrameRate = (int)Number("fps", BoxGraphics.Current.Fps);
+                BoxGraphics.FpsSetElsewhere = _settings.ContainsKey("fps");
+                if (BoxGraphics.FpsSetElsewhere) Application.targetFrameRate = (int)Number("fps", BoxGraphics.Current.Fps);
                 else BoxGraphics.RestoreFps();  // the scene's own rate, idle or not
                 string model = Text("model");
                 MoveIt.Motion.AndroidMotionService.SetModel(model == "" ? BoxGraphics.Current.Model : model);
                 MoveIt.Motion.AndroidMotionService.SetCameraSize(Text("camera"));   // e.g. camera=1280x1024
+                MoveIt.Motion.AndroidMotionService.SetCameraFrames(Text("yuv"));    // yuv=1 the camera's YUV, yuv=0 RGBA
                 MoveIt.Motion.CameraFeed.WidthOverride = (int)Number("video", 0f);  // the camera picture's width for the game
                 MoveIt.Motion.CameraFeed.CopyFrames = Text("feed") == "copy";        // the picture copied through the game
+                MoveIt.Motion.MotionDebugOverlay.Batched = Text("mirrorbatch") != "0"; // the skeleton mirror's quads by IMGUI
                 // two players: people=2 follows up to two whatever the game asks, npurate= the NPU's landmark runs per
                 // second shared by them (0 = both every frame), twin=1 runs one person's landmarks twice (their cost)
                 if (_settings.ContainsKey("people") || _settings.ContainsKey("npurate") || _settings.ContainsKey("twin") ||
@@ -248,7 +263,8 @@ namespace MoveIt.Games
                           $"shadows {Text("shadows", "as built")}, post {Text("post", "as built")}, sky {Flag("sky", true)}, " +
                           $"fps {Application.targetFrameRate}, hide '{Text("hide")}', bloom {Flag("bloom", true)}, " +
                           $"vignette {Flag("vignette", true)}, grade {Flag("grade", true)}, disabled {_disabled.Count} '{Text("disable")}', " +
-                          $"people {Text("people", "as the game asks")} npurate {Text("npurate", "-")} twin {Text("twin", "0")}");
+                          $"people {Text("people", "as the game asks")} npurate {Text("npurate", "-")} twin {Text("twin", "0")}, " +
+                          $"power {(BoxGraphics.PowerUntouched ? "untouched" : (BoxGraphics.PowerOverride ?? BoxGraphics.PowerFor(SceneManager.GetActiveScene().name, false)).ToString())}");
                 PerfLog.Restart(tag);
             }
 

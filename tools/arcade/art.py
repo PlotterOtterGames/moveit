@@ -1,13 +1,14 @@
-"""Lunapark!'s art as code (2026-11-09): every sprite of the six booths, the fun fair at night and the prize shelf, in
-Vishu!'s style (tools/dress/draw.py: smooth shapes drawn 4x supersampled, soft "pillow" shading, plum outlines) and the
+"""Lunapark!'s 2D art as code (2026-11-09; since the 3D rework of 2026-11-22 the booths are art/arcade's models and this
+is the drawing library tools/arcade/hud_art.py builds the HUD's sheet from, and Muri!'s wall board): every sprite of the
+six booths, the fun fair at night and the prize shelf, in Vishu!'s style (tools/dress/draw.py: smooth shapes drawn 4x supersampled, soft "pillow" shading, plum outlines) and the
 brand's palette, packed into one sheet (one texture, one material, one draw call for everything in the game).
 
     motion-service-py/.venv/Scripts/python tools/arcade/art.py [--preview]
 
 Outputs in unity/MoveItGames/Assets/Games/Arcade/Art:
-    arcade_sprites.png + arcade_sprites.json   the sheet and its named rectangles (pixels, y down) with pivots (0..1)
-    arcade_wall.png                            Muri!'s wall board (512 px); the game cuts the hole with Tundu/Wall
---preview also writes tools/arcade/out/sheet.png: every sprite on the night sky with its name (for looking at).
+    arcade_wall.png                            Muri!'s wall board (512 px); the game cuts the hole with Tundu/WallPanel
+--preview writes tools/arcade/out/sheet.png: every sprite on the night sky with its name (for looking at; the game no
+longer uses the sheet itself).
 """
 import argparse
 import json
@@ -877,41 +878,33 @@ def shelf():
 # ---------------------------------------------------------------------------------------------------- Muri!'s wall
 
 def wall_board():
-    """The funhouse wall (512 px, opaque): diagonal stripes in the brand's colours inside a wooden frame studded with
-    light bulbs, stars painted on. The game cuts the hole in the player's shape out of it (Tundu/Wall)."""
+    """Muri!'s wall (512 px, opaque; 2026-11-23: pale, so the holes read): a light foam panel, lilac-white at the top
+    deepening a little toward the bottom, broad soft diagonal stripes, faint sparkles, a grape band with gold stars along
+    its foot and a thin trim along its top. The game cuts the players' holes out of it and draws their lips
+    (Tundu/WallPanel); the posts and the beam with the bulbs are the frame (items.py)."""
     s, ss = 512, 2
     W = s * ss
-    yy, xx = np.mgrid[0:W, 0:W].astype(np.float32) / W   # 0..1
-    img = np.zeros((W, W, 3), np.float32)
-    stripes = (np.floor((xx + yy) * 9) % 2 == 0)
-    img[:] = np.where(stripes[..., None], np.array(GRAPE), np.array(darker(GRAPE, 0.18)))
-    # a big swirl of light in the middle, painted stars
-    r = np.hypot(xx - 0.5, yy - 0.5)
-    img += (np.clip(0.4 - r, 0, 1) * 0.35)[..., None] * np.array([1.0, 0.9, 0.6])
+    yy, xx = np.mgrid[0:W, 0:W].astype(np.float32) / W   # 0..1, y down
+    top, bottom = np.array(hexc("#F4F0FF")), np.array(hexc("#D9CFFC"))
+    img = top[None, None, :] * (1 - yy[..., None]) + bottom[None, None, :] * yy[..., None]
+    stripes = 0.5 + 0.5 * np.sin((xx * 1.0 + yy * 0.62) * 2 * np.pi * 4.0)
+    img *= (1.0 - 0.045 * stripes)[..., None]
     canvas = Image.fromarray((np.clip(img, 0, 1) * 255).astype(np.uint8))
     d = ImageDraw.Draw(canvas)
-    rng = np.random.default_rng(7)
-    for _ in range(14):
-        cx, cy = rng.uniform(0.12, 0.88, 2) * W
-        rr = rng.uniform(0.025, 0.05) * W
-        pts = star_pts(cx, cy, rr, 0.45, 5)
-        d.polygon(pts, fill=tuple(int(v * 255) for v in (SUN if rng.random() < 0.6 else WHITE)))
-    # the wooden frame
-    frame = 0.07 * W
-    wood = tuple(int(v * 255) for v in hexc("#C98B5B"))
-    dark = tuple(int(v * 255) for v in hexc("#7A4E2E"))
-    for rect in ((0, 0, W, frame), (0, W - frame, W, W), (0, 0, frame, W), (W - frame, 0, W, W)):
-        d.rectangle(rect, fill=wood)
-    d.rectangle((frame, frame, W - frame, W - frame), outline=dark, width=int(0.012 * W))
-    d.rectangle((2, 2, W - 3, W - 3), outline=dark, width=int(0.01 * W))
-    # bulbs along the frame
-    n = 9
-    for k in range(n):
-        t = (k + 0.5) / n * W
-        for (x, y) in ((t, frame / 2), (t, W - frame / 2), (frame / 2, t), (W - frame / 2, t)):
-            rr = frame * 0.32
-            d.ellipse((x - rr * 1.6, y - rr * 1.6, x + rr * 1.6, y + rr * 1.6), fill=tuple(int(v * 255) for v in lighter(SUN, 0.1)) + (0,))
-            d.ellipse((x - rr, y - rr, x + rr, y + rr), fill=tuple(int(v * 255) for v in lighter(SUN, 0.6)), outline=dark, width=3)
+    rng = np.random.default_rng(11)
+    sparkle = tuple(int(v * 255) for v in hexc("#FFFFFF"))
+    for _ in range(40):
+        cx, cy = rng.uniform(0.04, 0.96) * W, rng.uniform(0.08, 0.8) * W
+        rr = rng.uniform(0.006, 0.013) * W
+        d.polygon(star_pts(cx, cy, rr, 0.3, 4), fill=sparkle)
+    # the foot: a grape band with gold stars, a gold line on it; the top: a thin grape trim
+    band = int(0.1 * W)
+    d.rectangle((0, W - band, W, W), fill=tuple(int(v * 255) for v in GRAPE))
+    d.rectangle((0, W - band - int(0.012 * W), W, W - band), fill=tuple(int(v * 255) for v in SUN))
+    for k in range(8):
+        cx = (k + 0.5) / 8 * W
+        d.polygon(star_pts(cx, W - band / 2, band * 0.3, 0.45, 5), fill=tuple(int(v * 255) for v in lighter(SUN, 0.2)))
+    d.rectangle((0, 0, W, int(0.03 * W)), fill=tuple(int(v * 255) for v in darker(GRAPE, 0.1)))
     out = canvas.resize((s, s), Image.LANCZOS)
     return np.asarray(out.convert("RGBA"))
 
@@ -992,12 +985,8 @@ def main():
     sheet = np.zeros((height, 2048, 4), np.uint8)
     for name, (x, y, w, h) in rects.items():
         sheet[y:y + h, x:x + w] = images[name]
-    Image.fromarray(sheet, "RGBA").save(os.path.join(ART, "arcade_sprites.png"), optimize=True)
-    with open(os.path.join(ART, "arcade_sprites.json"), "w", encoding="utf-8") as f:
-        json.dump({"size": [2048, height], "sprites": [{"name": n, "rect": list(r), "pivot": [round(v, 4) for v in pivots[n]], "ppt": round(ppts[n], 3)}
-                                                      for n, r in sorted(rects.items())]}, f, indent=1)
     Image.fromarray(wall_board(), "RGBA").save(os.path.join(ART, "arcade_wall.png"), optimize=True)
-    print(f"  {len(rects)} sprites -> {os.path.relpath(os.path.join(ART, 'arcade_sprites.png'), REPO)} (2048 x {height})")
+    print(f"  the wall board -> {os.path.relpath(os.path.join(ART, 'arcade_wall.png'), REPO)} ({len(rects)} sprites drawn)")
     if args.preview:
         os.makedirs(OUT, exist_ok=True)
         bg = np.zeros((height, 2048, 4), np.uint8)

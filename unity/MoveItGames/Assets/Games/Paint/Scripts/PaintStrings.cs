@@ -23,10 +23,25 @@ namespace MoveIt.Games.Paint
         public static string HandButton(bool right) => T(right ? "Dora: D" : "Dora: M", right ? "Hand: R" : "Hand: L");
         public static string HandSwapped(bool right) => T($"Tani pikturon dora e {Side(right)}", $"Now your {SideEn(right)} hand paints");
 
-        public static string WayName(PaintWay way) => way == PaintWay.Easy ? T("Lehtë", "Easy") : T("Me dy duar", "Two hands");
-        public static string WayChanged(PaintWay way) => way == PaintWay.Easy
-            ? T("Mënyra e lehtë: ngri dorën dhe pikturo", "The easy way: raise a hand and paint")
-            : T("Me dy duar: njëra pikturon, tjetra e ngritur e ul penelin", "Two hands: one paints while the other is raised");
+        // brush strokes (the default since 2026-11-20): each movement a stroke that comes out clean
+        public static string StrokesHowTo => T("Ngri dorën dhe vizato!", "Raise a hand and draw!");
+        public static string StrokesRest => T("Ndalo një çast: vija del e pastër", "Stop for a moment: the line comes out clean");
+        public static string StrokesLift => T("Ule dorën: peneli ngrihet", "Lower it: the brush lifts");
+
+        public static string WayName(PaintWay way) => way switch
+        {
+            PaintWay.Strokes => T("Penel", "Brush strokes"),
+            PaintWay.Easy => T("E lirë", "Free"),
+            PaintWay.StrokesTwoHands => T("Penel me dy duar", "Brush, two hands"),
+            _ => T("Me dy duar", "Two hands"),
+        };
+        public static string WayChanged(PaintWay way) => way switch
+        {
+            PaintWay.Strokes => T("Penel: vijat dalin të pastra", "Brush strokes: the lines come out clean"),
+            PaintWay.Easy => T("E lirë: peneli shkon saktë ku shkon dora", "Free: the brush goes exactly where your hand goes"),
+            PaintWay.StrokesTwoHands => T("Penel me dy duar: njëra vizaton, tjetra e ngritur e ul penelin", "Brush, two hands: one draws while the other is raised"),
+            _ => T("Me dy duar: njëra pikturon, tjetra e ngritur e ul penelin", "Two hands: one paints while the other is raised"),
+        };
         public static string WayHint => T("Mbaj OK: ndrysho", "Hold OK: change");
 
         public static string HowToButtons => T("Ngjyrat djathtas, penelat majtas: mbaje dorën mbi to", "Colours on the right, brushes on the left: hold your hand on one");

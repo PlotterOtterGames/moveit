@@ -42,19 +42,30 @@ namespace MoveIt.Games.Dress.Tests
             Assert.IsTrue(art.Pieces("hair_long").Any(p => p.Layer == Layer.Back) && art.Pieces("hair_long").Any(p => p.Layer == Layer.HairFront));
         }
 
+        /// <summary>Every picture DressGameHud draws is on the mirror's sheet or the show's (tools/dress/hud_art.py).</summary>
         [Test]
-        public void EveryImageTheGameDraws_IsInTheSheet()
+        public void EveryImageTheGameDraws_IsInTheSheets()
         {
             var art = Load();
-            var names = new[]
+            var mirror = new[]
             {
-                "cat_top", "cat_bottom", "cat_hair", "cat_head", "cat_face", "cat_back", "cat_hand", "act_magic", "act_dice",
-                "act_show", "act_photo", "act_remove", "act_ready", "none", "glow", "bulb", "bubble_button", "panel", "curtain",
-                "star_full", "star_empty", "judge_cat", "judge_bunny", "judge_dino",
+                "frame_tl", "frame_tr", "frame_bl", "frame_br", "frame_t", "frame_b", "frame_l", "frame_r", "bulb", "bulb_glow", "logo",
+                "strip", "gem_bezel", "gem_dome", "gem_shine", "gem_halo", "cameo", "cameo_worn", "star_sticker", "swatch", "ribbon_l",
+                "ribbon_mid", "ribbon_r", "tag", "charm_magic", "charm_gift", "charm_show", "charm_photo", "charm_clear", "charm_undo",
+                "charm_ready", "charm_mirror", "chain", "cursor_star", "dwell_dot", "white", "cat_top", "cat_bottom", "cat_hair",
+                "cat_head", "cat_face", "cat_back", "cat_hand", "none", "hand", "glow", "star_full", "star_empty", "judge_cat",
+                "judge_bunny", "judge_dino",
             };
-            foreach (var n in names) Assert.IsTrue(art.HasUi(n), n);
-            foreach (Theme t in System.Enum.GetValues(typeof(Theme))) Assert.IsTrue(art.HasUi("theme_" + t.ToString().ToLowerInvariant()), t.ToString());
-            foreach (var p in new[] { "star", "hips", "heart", "wave", "super", "plane" }) Assert.IsTrue(art.HasUi("pose_" + p), p);
+            foreach (var n in mirror) Assert.IsTrue(art.HasUi(n), n);
+            var show = new[]
+            {
+                "stopwatch", "curtain", "valance", "spot", "audience", "flash", "burst", "pose_card", "desk", "paddle", "speech",
+                "speech_tail", "paper", "logo_white", "barcode", "gift_box", "gift_lid", "album", "polaroid",
+                "fabric_rainbow", "fabric_glitter", "fabric_gold", "fabric_galaxy",
+            };
+            foreach (var n in show) Assert.IsTrue(art.HasShow(n), n);
+            foreach (Theme t in System.Enum.GetValues(typeof(Theme))) Assert.IsTrue(art.HasShow("card_" + t.ToString().ToLowerInvariant()), t.ToString());
+            foreach (var p in new[] { "star", "hips", "heart", "wave", "super", "plane" }) Assert.IsTrue(art.HasShow("pose2_" + p), p);
         }
 
         [Test]

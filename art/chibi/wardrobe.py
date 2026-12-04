@@ -1,13 +1,14 @@
 """The chibi's wardrobe: every piece that fits the body (art/chibi/kit.py). Slots (one piece each per character):
 
     hair    Spiky, Fluffy, Shaggy, Buns, Short (for under hats), Long, Pony
-    hat     Cap, CapBack (worn backwards), CapStar, Bucket, Crown, FrogHat, CatHood, Tiara, Headgear, Headband, RobotHead
-    ears    CatEars, BunnyEars, BearEars, DevilHorns, UnicornHorn, Antennae
+    hat     Cap, CapBack (worn backwards), CapStar, Bucket, Crown, FrogHat, CatHood, Tiara, Headgear, Headband, RobotHead,
+            KnightHelm, PirateHat, Bandana, WizardHat
+    ears    CatEars, BunnyEars, BearEars, DevilHorns, UnicornHorn, Antennae, Beard
     top     Hoodie, HoodieStar, BearHoodie, ZipHoodie, Jacket, TrackJacket, Checkered, Tee, TeeStar, SpaceSuit, FairyTop,
-            HeroSuit
+            HeroSuit, Armor, Robe
     bottom  Shorts, Pants, Skirt, SpacePants, PetalSkirt, Trunks
     shoes   Sneakers, HighTops, SpaceBoots, FairyBoots
-    acc     Glasses, RoundGlasses, HeartGlasses, Headphones, StarClip, Mask, HeroMask
+    acc     Glasses, RoundGlasses, HeartGlasses, Headphones, StarClip, Mask, HeroMask, EyePatch
     back    AngelWings, DevilWings, CatTail, DevilTail, RaccoonTail, BunnyTail, Jetpack
 
 The astronaut (Yjet!, 2026-11-14): SpaceSuit (padded, a belt, a chest panel, gloves, a thick collar ring the game's glass
@@ -24,6 +25,12 @@ chest, a belt with a buckle), Trunks (roomy boxing trunks with a broad waistband
 eye mask tied at the back), Headgear (sparring headgear, open face, ear pads), Headband (a sweatband that sits on the hair,
 like the Crown), RobotHead (a robot's helmet with ear bolts and an antenna, worn without hair), Antennae (an alien's). The
 boxing gloves and the hero's cape are the game's (art/boxing, code).
+
+The sword fighters (Shpata!, 2026-11-24): KnightHelm (an open-faced steel helmet down to the jaw, a rim, a ridge, rivets,
+a curling plume; worn without hair), PirateHat (a tricorn with a friendly skull badge), Bandana (dots, a knot and tails),
+WizardHat (tall, its tip bending back, a floppy brim, stars), Armor (a tunic under a breastplate with a sun, pauldrons, a
+belt), Robe (a wizard's long robe flaring to the shins, bell sleeves, stars), EyePatch (over the left eye), Beard (a big
+fluffy beard and a moustache, in the ears slot so a captain can wear an eye patch too). The swords and shields are the game's (art/sword).
 
 Colours come from the character (regions: hair / hair_accent, hat / hat_accent, ears / ears_inner, top / top_accent /
 top_trim, bottom / bottom_accent, shoes / shoes_accent / soles, acc / acc_accent, back / back_accent).
@@ -364,7 +371,7 @@ def cat_hood():
 
 def hats():
     return [cap(), cap("CapBack", backwards=True), cap("CapStar", star=True), bucket(), crown(), frog_hat(), cat_hood(),
-            tiara(), headgear(), headband(), robot_head()]
+            tiara(), headgear(), headband(), robot_head(), knight_helm(), pirate_hat(), bandana(), wizard_hat()]
 
 
 # ---------------------------------------------------------------------------------------------------- animal ears and horns
@@ -430,6 +437,7 @@ def ears_parts():
            segs=16, cap_scale=0.4)
     out.append(p)
     out.append(antennae())
+    out.append(beard())
     return out
 
 
@@ -616,7 +624,7 @@ def ref_shirt():
 def tops():
     return [hoodie(), hoodie("HoodieStar", star=True), hoodie("BearHoodie", bear=True), hoodie("ZipHoodie", zip_=True),
             jacket(), jacket("TrackJacket", stripes=True), jacket("Checkered", checker=True), tee(),
-            tee("TeeStar", star=True), tee("Polo", collar=True), space_suit(), fairy_top(), hero_suit(), ref_shirt()]
+            tee("TeeStar", star=True), tee("Polo", collar=True), space_suit(), fairy_top(), hero_suit(), ref_shirt(), armor(), robe()]
 
 
 # ---------------------------------------------------------------------------------------------------- bottoms
@@ -817,7 +825,7 @@ def mask():
 
 def accessories():
     return [glasses("Glasses", "square"), glasses("RoundGlasses", "round"), glasses("HeartGlasses", "heart"),
-            headphones(), star_clip(), mask(), hero_mask()]
+            headphones(), star_clip(), mask(), hero_mask(), eye_patch()]
 
 
 # ---------------------------------------------------------------------------------------------------- wings and tails
@@ -1374,6 +1382,263 @@ def antennae():
     return p
 
 
+# ---------------------------------------------------------------------------------------------------- the sword fighters (Shpata!)
+
+def knight_helm():
+    """A knight's open-faced helmet (Shpata!, 2026-11-24): a rounded steel cap down over the back and the sides of the head
+    to the jaw (hat), open in front from the brow, a brow guard across the forehead (hat), a rim round its edge, a ridge
+    from the brow over the top and round rivets beside the face (hat_accent: gold), and a tall curling plume from its
+    crown, falling back (hair: knights wear no hair under it, so the hair's colour is the plume's)."""
+    p = Part("KnightHelm")
+    line = lambda az: hairline(az, D(36), D(-62), D(-66))   # noqa: E731
+    shell(p, line, 0.056, 0.022, "hat", rows=12, lip_region="hat_accent")
+    # the rim along its edge
+    n = kit.lod(60, 20)
+    rim = [head_point(D(lerp(-178, 178, k / (n - 1))), line(D(lerp(-178, 178, k / (n - 1)))) + D(2), 0.06) for k in range(n)]
+    p.tube(rim, (0.016, 0.012), "hat_accent", segs=8, caps=(True, True))
+    # the ridge from the brow over the top to the back: tall and thin (its depth across the head)
+    ridge = []
+    for k in range(17):
+        t = k / 16
+        if t <= 0.5:
+            az, el = 0.0, lerp(line(0.0) + D(4), D(88), t * 2)
+        else:
+            az, el = math.pi, lerp(D(88), D(-40), (t - 0.5) * 2)
+        ridge.append(head_point(az, el, 0.07))
+    p.tube(ridge, (0.03, 0.011), "hat_accent", segs=8, caps=(True, True), front=Vector((1, 0, 0)))
+    # the brow guard: a thick band across the forehead jutting out a little (a helmet, not a hood)
+    n2 = kit.lod(22, 9)
+    brow = [head_point(D(lerp(-70, 70, k / (n2 - 1))), line(D(lerp(-70, 70, k / (n2 - 1)))) + D(7), 0.064) for k in range(n2)]
+    p.tube(brow, (0.03, 0.026), "hat_accent", segs=10, caps=(True, True), front=Vector((0, 0, 1)))
+    # rivets beside the face
+    for side in (1, -1):
+        for el in (D(-10), D(-32)):
+            az = side * D(62)
+            c = head_point(az, el, 0.062)
+            sx, up, nn = surface_frame(head_normal(az, el))
+            p.ellipsoid(c, (0.018, 0.018, 0.01), axes=(sx, up, nn), region="hat_accent", segs=10, rings=6)
+    # the plume: a tuft rising from the crown and curling back, three feathers wide
+    base = head_point(0, D(84), 0.07)
+    for dx in (-0.032, 0.0, 0.032):
+        path = bezier([base + Vector((dx, -0.01, 0.0)), base + Vector((dx * 1.4, 0.02, 0.17)),
+                       base + Vector((dx * 2.0, 0.16, 0.22)), base + Vector((dx * 2.4, 0.28, 0.12))], 10)
+        p.tube(path, taper(len(path), (0.04, 0.022), (0.012, 0.008)), "hair", segs=8, caps=(True, True),
+               front=Vector((0, -1, 0.3)))
+    return p
+
+
+def pirate_hat():
+    """A pirate's tricorn: a round crown over the top of the head (hat), its wide brim turned up into three points (one
+    over the face's front... turned to the back, two at the sides: hat), a band round the crown and a white emblem on the
+    front of the brim (hat_accent)."""
+    p = Part("PirateHat")
+    line = lambda az: hairline(az, D(30), D(14), D(6))   # noqa: E731
+    shell(p, line, 0.062, 0.03, "hat", rows=10)
+    band = [head_point(2 * math.pi * k / 48, line(2 * math.pi * k / 48) + D(6), 0.066) for k in range(48)]
+    p.ring(band, (0.022, 0.008), "hat_accent", segs=8)
+    # the brim: out from the crown's edge, folded up: highest at three points (the back, the two sides forward)
+    n = kit.lod(60, 24)
+    rows = [[], [], [], []]
+    for k in range(n):
+        az = 2 * math.pi * k / n
+        base = head_point(az, line(az), 0.06)
+        nrm = head_normal(az, line(az))
+        flat = Vector((nrm.x, nrm.y, 0)).normalized()
+        # three points: at the back and forward of each side (60 and 300 degrees); lowest over the face
+        up = (0.5 + 0.5 * math.cos(3.0 * (az - math.pi))) ** 1.6
+        reach = 0.1 + 0.05 * up
+        rise = 0.11 * up + 0.02
+        tip = base + flat * reach + Vector((0, 0, rise))
+        # the brim's thickness along its own normal (folded up, the normal leans in)
+        nrm2 = (Vector((0, 0, 1)) * reach - flat * rise).normalized()
+        rows[0].append(base + nrm2 * 0.005)
+        rows[1].append(tip + nrm2 * 0.006)
+        rows[2].append(tip - nrm2 * 0.006)
+        rows[3].append(base - nrm2 * 0.006)
+    p.grid(rows, "hat", closed=False, loop=True)
+    # the emblem on the front of the crown: a round white badge with two dark dots (a friendly skull)
+    pt = head_point(0, D(52), 0.07)
+    sx, up_, nn = surface_frame(head_normal(0, D(52)))
+    disc = [(math.cos(2 * math.pi * k / 20) * 0.04, math.sin(2 * math.pi * k / 20) * 0.036) for k in range(20)]
+    p.slab(disc, pt, sx, up_, nn, 0.008, "hat_accent")
+    for side in (1, -1):
+        p.ellipsoid(pt + nn * 0.009 + sx * side * 0.014 + up_ * 0.005, (0.008, 0.009, 0.004), axes=(sx, up_, nn),
+                    region="eyes", segs=8, rings=5)
+    return p
+
+
+def bandana():
+    """A pirate's bandana: a cloth tied over the top and back of the head (hat), white dots on it (hat_accent), a knot at
+    the back of the head with two tails hanging down."""
+    p = Part("Bandana")
+    line = lambda az: hairline(az, D(26), D(-4), D(-24))   # noqa: E731
+    shell(p, line, 0.05, 0.022, "hat", rows=10)
+    for k in range(14):
+        az = D(k * 360 / 14 + 10)
+        el = D(40 + 22 * ((k * 7) % 3) / 2)
+        c = head_point(az, el, 0.053)
+        sx, up, nn = surface_frame(head_normal(az, el))
+        p.ellipsoid(c, (0.016, 0.016, 0.006), axes=(sx, up, nn), region="hat_accent", segs=8, rings=5)
+    knot = head_point(D(180), D(-14), 0.07)
+    p.ellipsoid(knot, (0.034, 0.026, 0.03), region="hat", segs=12, rings=8)
+    for side in (1, -1):
+        tail = bezier([knot, knot + Vector((side * 0.03, 0.04, -0.05)), knot + Vector((side * 0.06, 0.06, -0.14))], 7)
+        p.tube(tail, taper(len(tail), (0.03, 0.007), (0.02, 0.005)), "hat", segs=6, caps=(False, True))
+    return p
+
+
+def wizard_hat():
+    """A wizard's tall pointed hat (hat) with a wide floppy brim, its tip bending back, a band and three stars
+    (hat_accent)."""
+    p = Part("WizardHat")
+    line = lambda az: hairline(az, D(34), D(10), D(-2))   # noqa: E731
+    shell(p, line, 0.06, 0.03, "hat", rows=9)
+    # the brim: a wide ring out from the crown's edge, drooping a little at its rim
+    n = kit.lod(56, 20)
+    rows = [[], [], [], []]
+    for k in range(n):
+        az = 2 * math.pi * k / n
+        base = head_point(az, line(az), 0.058)
+        nrm = head_normal(az, line(az))
+        flat = Vector((nrm.x, nrm.y, 0)).normalized()
+        tip = base + flat * 0.17 + Vector((0, 0, -0.035 + 0.012 * math.cos(3 * az)))
+        rows[0].append(base + Vector((0, 0, 0.005)))
+        rows[1].append(tip + Vector((0, 0, 0.004)))
+        rows[2].append(tip - Vector((0, 0, 0.008)))
+        rows[3].append(base - Vector((0, 0, 0.008)))
+    p.grid(rows, "hat", closed=False, loop=True)
+    # the cone: from the crown up, bending back near its tip
+    top = head_point(0, math.pi / 2, 0.04)
+    path = bezier([top - Vector((0, 0, 0.02)), top + Vector((0, 0.01, 0.2)), top + Vector((0, 0.06, 0.34)),
+                   top + Vector((0, 0.2, 0.4))], kit.lod(12, 5))
+    p.tube(path, [(lerp(0.17, 0.01, (k / (len(path) - 1)) ** 0.9),) * 2 for k in range(len(path))], "hat", segs=18,
+           caps=(False, True))
+    band = [top + Vector((math.cos(a) * 0.168, math.sin(a) * 0.168, 0.02)) for a in [2 * math.pi * k / 32 for k in range(32)]]
+    p.ring(band, (0.02, 0.008), "hat_accent", segs=8, front=Vector((0, 0, 1)))
+    for (dz, ang, r) in ((0.1, -0.5, 0.04), (0.19, 0.6, 0.03), (0.06, 1.4, 0.032)):
+        c = top + Vector((math.sin(ang) * 0.13, -math.cos(ang) * 0.13 + 0.01, dz))
+        nn = Vector((math.sin(ang), -math.cos(ang), 0.15)).normalized()
+        sx, up, nn2 = surface_frame(nn)
+        p.slab(star_outline(r, r * 0.45), c, sx, up, nn2, 0.008, "hat_accent")
+    return p
+
+
+def armor():
+    """A knight's armour over a tunic (Shpata!): the tunic (top) with its sleeves and their cuffs (top_trim), a steel
+    breastplate front and back (top_accent) with a sun emblem on the chest (top_trim), round pauldrons over the shoulders
+    (top_accent) and a belt with a buckle (top_trim). The skirt of the tunic flares a little over the hips."""
+    p = Part("Armor", kit.torso_weights)
+    p.grid(torso_rows(0.022, 0.43, 0.874), "top", weights=kit.torso_weights)
+    p.ring(loop_at(0.03, 0.435), (0.016, 0.012), "top_trim", segs=8)
+    p.ring(loop_at(0.016, 0.872), (0.014, 0.012), "top_trim", segs=8)
+    # the breastplate: a shell over the chest and the back, a little proud of the tunic
+    p.grid(torso_rows(0.046, 0.55, 0.84, steps=10), "top_accent", weights=kit.torso_weights)
+    p.ring(loop_at(0.05, 0.548), (0.012, 0.012), "top_accent", segs=8)
+    p.ring(loop_at(0.044, 0.842), (0.012, 0.012), "top_accent", segs=8)
+    # the belt and its buckle
+    p.ring(loop_at(0.05, 0.52), (0.026, 0.014), "top_trim", segs=8)
+    pt, sx, up, nn = on_front(0.0, 0.52)
+    p.slab(rounded_rect(0.04, 0.03), pt + nn * 0.066, sx, up, nn, 0.012, "top_accent", side_region="top_trim")
+    # the sun on the chest
+    pt, sx, up, nn = on_front(0.0, 0.70)
+    p.slab(star_outline(0.07, 0.04, n=8, rot=90.0), pt + nn * 0.05, sx, up, nn, 0.008, "top_trim")
+    disc = [(math.cos(2 * math.pi * k / 20) * 0.036, math.sin(2 * math.pi * k / 20) * 0.036) for k in range(20)]
+    p.slab(disc, pt + nn * 0.058, sx, up, nn, 0.006, "top_accent")
+    for side in (1, -1):
+        sleeve(p, side, UPPER_ARM + FOREARM - 0.03, ARM_R + 0.028, ARM_R + 0.03, cuff="top_trim")
+        # the pauldron: a rounded plate over the shoulder and the top of the arm
+        d = mirror(ARM_DIR, side)
+        sh = mirror(SHOULDER, side)
+        c = sh + d * 0.03 + Vector((0, 0, 0.03))
+        p.ellipsoid(c, (0.105, 0.098, 0.072), axes=(Vector((side, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))),
+                    region="top_accent", segs=16, rings=8, weights=kit.arm_weights(side))
+        p.ring(superellipse(c - Vector((0, 0, 0.03)) + d * 0.025, Vector((side, 0, 0)), Vector((0, 1, 0)), 0.1, 0.092, 2.0, 18),
+               0.01, "top_trim", segs=6, front=Vector((0, 0, 1)), weights=kit.arm_weights(side))
+    return p
+
+
+def robe():
+    """A wizard's robe (Shpata!): a long robe flaring from the chest to the shins (top), wide bell sleeves, a trim at the
+    hem, the cuffs and the neck (top_trim) and stars scattered on it (top_accent)."""
+    p = Part("Robe", kit.torso_weights)
+    rows = torso_rows(0.022, 0.49, 0.874)
+    p.grid(rows, "top", weights=kit.torso_weights)
+    p.ring(loop_at(0.016, 0.872), (0.016, 0.012), "top_trim", segs=8)
+    # the skirt of the robe: from the waist flaring down over the legs to the shins
+    steps = kit.lod(9, 4)
+    skirt = []
+    for k in range(steps):
+        t = k / (steps - 1)
+        z = lerp(0.58, 0.2, t)
+        cy, hw, hd, pw = kit.torso_section(max(0.47, z))
+        flare = 0.03 + 0.14 * t ** 1.3
+        skirt.append(superellipse(Vector((0, cy, z)), Vector((1, 0, 0)), Vector((0, 1, 0)), hw + flare, hd + flare * 0.9,
+                                  2.2, 32))
+    p.grid(skirt, "top", weights=kit.lower_weights)
+    last = skirt[-1]
+    p.ring(last, (0.016, 0.012), "top_trim", segs=8, front=Vector((0, 0, -1)), weights=kit.lower_weights)
+    for side in (1, -1):
+        sleeve(p, side, UPPER_ARM + FOREARM - 0.03, ARM_R + 0.03, ARM_R + 0.07, cuff="top_trim")
+    for (x, z, r) in ((0.06, 0.74, 0.03), (-0.08, 0.62, 0.026), (0.1, 0.4, 0.03), (-0.06, 0.3, 0.028), (0.0, 0.52, 0.022)):
+        if z >= 0.47:
+            pt, sx, up, nn = on_front(x, z)
+            p.slab(star_outline(r, r * 0.45), pt + nn * 0.026, sx, up, nn, 0.006, "top_accent")
+        else:
+            t = (0.5 - z) / 0.3
+            cy, hw, hd, pw = kit.torso_section(0.47)
+            flare = 0.03 + 0.14 * t ** 1.3
+            pt = Vector((x, cy - (hd + flare * 0.9) * 0.98 - 0.004, z))
+            nn = Vector((x * 0.3, -1, 0)).normalized()
+            sx, up, nn2 = surface_frame(nn)
+            p.slab(star_outline(r, r * 0.45), pt, sx, up, nn2, 0.006, "top_accent", weights=kit.lower_weights)
+    return p
+
+
+def eye_patch():
+    """A pirate's eye patch (acc) over the left eye on a thin strap round the head (acc_accent)."""
+    bvh = body.head_bvh()
+    p = Part("EyePatch")
+    cx = body.EYE_X
+    n = kit.lod(24, 12)
+    rows = [[], [], []]
+    for k in range(n):
+        a = 2 * math.pi * k / n
+        x, z = math.cos(a) * 0.07, math.sin(a) * 0.062 - (0.012 if math.sin(a) < 0 else 0.0)
+        rows[0].append(body.on_face(bvh, cx + x, body.EYE_Z + z, 0.018)[0])
+        rows[1].append(body.on_face(bvh, cx + x * 0.98, body.EYE_Z + z * 0.98, 0.03)[0])
+        rows[2].append(body.on_face(bvh, cx + x * 0.5, body.EYE_Z + z * 0.5, 0.036)[0])
+    p.grid(rows, "acc", loop=True, caps=(False, body.on_face(bvh, cx, body.EYE_Z, 0.037)[0]))
+    # the strap: from the patch's top up across the forehead and round the head, and from its side round the back
+    a = body.on_face(bvh, cx - 0.05, body.EYE_Z + 0.05, 0.026)[0]
+    strap = bezier([a, head_point(D(-20), D(36), 0.02), head_point(D(-90), D(30), 0.02), head_point(D(-150), D(14), 0.02),
+                    head_point(D(150), D(4), 0.02), head_point(D(90), D(-2), 0.02), body.on_face(bvh, cx + 0.07, body.EYE_Z, 0.024)[0]], 24)
+    p.tube(strap, (0.005, 0.012), "acc_accent", segs=6, caps=(False, False))
+    return p
+
+
+def beard():
+    """A big fluffy beard from the cheeks down over the chin and the chest, with a moustache over the mouth left clear:
+    the wizard's (white) and the pirate captain's (red). In the ears slot (ears = the beard: the accessory slot keeps the
+    eye patch free for the captain)."""
+    bvh = body.head_bvh()
+    p = Part("Beard")
+    # the beard: puffs along the jaw and the chin, longer in the middle
+    for k in range(9):
+        t = k / 8
+        x = lerp(-0.2, 0.2, t)
+        drop = 0.06 + 0.11 * (1 - abs(x) / 0.2) ** 1.5
+        c, n = body.on_face(bvh, x, 0.985 - 0.02 * (1 - abs(x) / 0.2), 0.03)
+        p.ellipsoid(c + Vector((0, -0.01, -drop * 0.5)), (0.06, 0.05, 0.05 + drop * 0.5), region="ears", segs=12, rings=8)
+    tip = body.on_face(bvh, 0.0, 0.94, 0.03)[0] + Vector((0, -0.02, -0.17))
+    p.ellipsoid(tip, (0.05, 0.04, 0.06), region="ears", segs=12, rings=8)
+    # the moustache: two curls under the nose, over the mouth
+    for side in (1, -1):
+        c = body.on_face(bvh, side * 0.045, 1.035, 0.03)[0]
+        path = bezier([c - Vector((side * 0.035, 0, 0)), c + Vector((side * 0.02, -0.01, -0.008)), c + Vector((side * 0.06, -0.004, 0.018))], 7)
+        p.tube(path, taper(len(path), (0.022, 0.018), (0.008, 0.007)), "ears", segs=8, caps=(True, True))
+    return p
+
+
 # ---------------------------------------------------------------------------------------------------- everything
 
 def all_pieces(bvh):
@@ -1450,6 +1715,21 @@ LOOKS = [
      {"hair": "#5A3420", "hair_accent": "#7DF2FF", "top": "#39C6E6", "top_accent": "#C8F2FF", "top_trim": "#FFFFFF",
       "bottom": "#58D4F0", "bottom_accent": "#D9F7FF", "shoes": "#2E9BD8", "shoes_accent": "#C8F2FF",
       "soles": "#FFFFFF", "hat": "#FFE15A", "hat_accent": "#FF8FC4"}),
+    # Shpata!'s fighters: a knight, a pirate captain, a wizard, the Dragon Knight
+    (FACE + ["KnightHelm", "Armor", "Pants", "SpaceBoots"],
+     {"hat": "#C9D3E2", "hat_accent": "#FFC93C", "hair": "#E8403A", "top": "#2E6FE8", "top_accent": "#D6DEEA", "top_trim": "#FFC93C",
+      "bottom": "#3A3E5C", "bottom_accent": "#3A3E5C", "shoes": "#8C98AE", "shoes_accent": "#D6DEEA", "soles": "#3A3E5C"}),
+    (FACE + ["Hair_Shaggy_Hat", "PirateHat", "EyePatch", "Beard", "Jacket", "Pants", "HighTops"],
+     {"hair": "#C0392B", "hat": "#1E1A2C", "hat_accent": "#F4F2F8", "acc": "#1E1A2C", "acc_accent": "#3A3048", "ears": "#C0392B",
+      "top": "#B8262C", "top_accent": "#B8262C", "top_trim": "#FFC93C", "bottom": "#F4E8D0", "shoes": "#3A2418",
+      "shoes_accent": "#FFC93C"}),
+    (FACE + ["WizardHat", "Beard", "Robe", "Pants", "HighTops"],
+     {"hat": "#4E2E9A", "hat_accent": "#FFE15A", "ears": "#F4F2F8", "top": "#5B3CC4", "top_accent": "#FFE15A",
+      "top_trim": "#7DF2FF", "bottom": "#2E1A5C", "shoes": "#2E1A5C", "shoes_accent": "#FFE15A"}),
+    (FACE + ["KnightHelm", "DevilHorns", "Armor", "Pants", "SpaceBoots", "DevilWings", "DevilTail"],
+     {"skin": "#F1D2C2", "hat": "#2A2238", "hat_accent": "#FF8A2E", "hair": "#FF3A2E", "ears": "#F4E8D0", "ears_inner": "#C9B8A0",
+      "top": "#5A1E2E", "top_accent": "#3A3048", "top_trim": "#FF8A2E", "bottom": "#2A2238", "shoes": "#2A2238",
+      "shoes_accent": "#FF5A2E", "back": "#5A1E2E", "back_accent": "#2A2238"}),
     # Superboks!'s referee
     (FACE + ["Hair_Short", "RefShirt", "Pants", "Sneakers"],
      {"hair": "#4A3020", "top": "#F4F2F8", "top_accent": "#22202E", "top_trim": "#22202E", "bottom": "#22202E",

@@ -29,8 +29,11 @@ import java.util.concurrent.Executor;
 
 /**
  * CameraX frames for the pose engine. Prefers the box's USB camera (external), then a back camera, then a front one
- * (phones, emulators). 640×480 RGBA (or the nearest larger size the camera offers: 1024×768 on the X98K Pro; another
- * size on request, {@link #request}), keep-only-latest: frames are never queued, so there's no hidden latency.
+ * (phones, emulators). 640×480 (or the nearest larger size the camera offers: 1024×768 on the X98K Pro; another size on
+ * request, {@link #request}), keep-only-latest: frames are never queued, so there's no hidden latency. The camera's own
+ * YUV_420_888 frames since 2026-12-03 (the native code reads them in place and converts only the pixels it needs:
+ * {@link CameraFrame}); before, CameraX converted every frame to RGBA on its own thread, ~13-17 % of a core on the box
+ * ({@link #frames}: still there, PerfLab's yuv=0).
  *
  * Frame rate: cameras slow down to ~15 fps in a dim room to expose longer, which adds ~33 ms of delay and blurs
  * fast moves. We ask auto-exposure for a range that never goes below ~30 fps (a slightly darker, noisier image
@@ -51,6 +54,7 @@ final class CameraSource {
     private ProcessCameraProvider provider;
     private volatile String cameraId = "";
     private Size target = DEFAULT_SIZE;
+    private boolean yuv;   // the frames as the camera's YUV (else CameraX converts them to RGBA)
     // what start() bound, for binding again at another size (main thread)
     private LifecycleOwner owner;
     private CameraInfo info;
@@ -90,13 +94,31 @@ final class CameraSource {
                 this.fps = fps;
                 this.analysisExecutor = analysisExecutor;
                 this.analyzer = analyzer;
-                Log.i(TAG, "Camera " + describe(info) + " " + cameraId + ", fps range " + (fps != null ? fps : "default"));
+                Log.i(TAG, "Camera " + describe(info) + " " + cameraId + ", fps range " + (fps != null ? fps : "default")
+                        + ", " + (yuv ? "YUV" : "RGBA") + " frames");
                 callback.onStarted(describe(info));
             } catch (Throwable e) {
                 Log.e(TAG, "Camera start failed", e);
                 callback.onError("camera: " + e.getMessage());
             }
         }, ContextCompat.getMainExecutor(activity));
+    }
+
+    /**
+     * The camera's own YUV frames (true) or RGBA frames converted by CameraX (false: as before 2026-12-03), binding the
+     * camera again if it runs. YUV only where the native code reads them ({@link FrameShare#available}). Must be called
+     * on the main thread.
+     */
+    void frames(boolean yuv) {
+        if (yuv == this.yuv) return;
+        this.yuv = yuv;
+        if (provider == null || info == null) return;   // start() binds with it
+        try {
+            bind(owner, info, fps, analysisExecutor, analyzer);
+            Log.i(TAG, "Camera frames: " + (yuv ? "YUV" : "RGBA"));
+        } catch (Throwable e) {
+            Log.w(TAG, "Camera frames " + (yuv ? "YUV" : "RGBA") + " refused: " + e);
+        }
     }
 
     /** Must be called on the main thread. */
@@ -131,7 +153,8 @@ final class CameraSource {
                         .setResolutionFilter((sizes, rotation) -> exactFirst(sizes, target))
                         .build())
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888);
+                .setOutputImageFormat(yuv ? ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888
+                        : ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888);
         if (fps != null)
             new Camera2Interop.Extender<>(builder).setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fps);
         ImageAnalysis analysis = builder.build();

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Globalization;
 using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Animations;
@@ -16,9 +17,40 @@ namespace MoveIt.Games.Sports
     /// </summary>
     public sealed class Athlete : MonoBehaviour
     {
-        static GameObject _prefab;
+        static GameObject _prefab, _lowPrefab;
+        static Dictionary<string, SkinnedMeshRenderer> _lowPieces;
+        static bool _lowMissing;
         static Material _material, _blobMaterial;
-        static Material[] _solid, _fading;
+        static Material[] _solid, _fading, _farLit;
+
+        /// <summary>
+        /// On the TV box, athletes at least this far from the camera are lit per vertex (Tundu/Athlete's _VERTEX_LIT), the
+        /// rest per pixel as before: at 11 m an athlete is ~130 px tall on the TV, where a light worked out at the vertices
+        /// of a 15-22 thousand triangle body can't be told from one worked out per pixel, and the football's eleven
+        /// athletes were a third of its GPU frame at the hot box's 200 MHz (2026-11-26: 13.5 fps uncapped, 20.4 without
+        /// them). Back to per pixel within <see cref="NearAgain"/> (no flicker at the border). 0 = always per pixel.
+        /// </summary>
+        public static float VertexLitBeyond = 11f;
+        const float NearAgain = 1.5f;
+
+        /// <summary>
+        /// On the TV box, athletes at least this far from the camera are drawn with the low-detail model (Athlete_Low.fbx,
+        /// art/sports/build.py --low: the same pieces, bones and colour regions with about a fifth of the triangles, 4.3-5.1
+        /// thousand for a dressed athlete instead of 19-24), back to the full one within <see cref="NearAgain"/>, like the
+        /// light. Where Sporte!'s cameras switch (11 m at 44 degrees, 15 m in the sprint's telephoto at 30) an athlete is
+        /// 220-270 px tall on a 1080 px screen, where the two can't be told apart (2026-11-28). 0 = always the full model.
+        /// PerfLab on the box: athletelod=0 never, athletelod=&lt;metres&gt; from there.
+        /// </summary>
+        public static float LowBeyond = 11f;
+
+        /// <summary>The distance switches (<see cref="VertexLitBeyond"/>, <see cref="LowBeyond"/>) in the editor too, not
+        /// only on the TV box (tests).</summary>
+        public static bool EveryPlatform;
+
+        bool _isFar, _isLow, _lowFailed;
+        static int _switchFrame = -1;
+        static string _litSwitch = "";
+        static float _lowSwitch = -1f;
         static Mesh _blobMesh;
         static readonly Dictionary<string, AnimationClip> ClipsByName = new Dictionary<string, AnimationClip>();
         static readonly Dictionary<string, Mesh> Merged = new Dictionary<string, Mesh>();
@@ -29,12 +61,15 @@ namespace MoveIt.Games.Sports
         /// </summary>
         static readonly HashSet<string> ClosedPieces = new HashSet<string> { "Body", "Face", "Hands", "Shoes", "BareFeet", "Headband" };
 
-        /// <summary>The model, its material and clips (the scene's game passes them once).</summary>
-        public static void Register(GameObject prefab, Material material, AnimationClip[] clips)
+        /// <summary>The model, its material and clips, and the low-detail model (the scene's game passes them once).</summary>
+        public static void Register(GameObject prefab, Material material, AnimationClip[] clips, GameObject lowPrefab = null)
         {
             _prefab = prefab;
             _material = material;
-            _solid = _fading = null;
+            _lowPrefab = lowPrefab;
+            _lowPieces = null;
+            _lowMissing = false;
+            _solid = _fading = _farLit = null;
             ClipsByName.Clear();
             if (clips != null)
                 foreach (var c in clips)
@@ -56,7 +91,11 @@ namespace MoveIt.Games.Sports
         }
 
         AthleteLook _look;
-        SkinnedMeshRenderer _renderer;
+        SkinnedMeshRenderer _renderer, _lowRenderer;
+        Material[] _appliedFull, _appliedLow;
+        string[] _pieces;   // the look's pieces, outermost first (the low-detail copy is made of the same)
+        string _key;
+        readonly Dictionary<string, Transform> _boneMap = new Dictionary<string, Transform>();
         MaterialPropertyBlock _block;
         readonly Vector4[] _regions = new Vector4[24];
         Animator _animator;
@@ -94,7 +133,10 @@ namespace MoveIt.Games.Sports
         public Transform Hips => _hips;
         public Transform HeadBone => _head;
         public Transform ChestBone => _chest;
-        public Renderer Renderer => _renderer;
+        /// <summary>The renderer drawing it now (the low-detail one while <see cref="IsLow"/>).</summary>
+        public Renderer Renderer => _isLow && _lowRenderer != null ? _lowRenderer : _renderer;
+        /// <summary>Drawn with the low-detail model now (<see cref="LowBeyond"/>).</summary>
+        public bool IsLow => _isLow;
 
         // ---------------------------------------------------------------- making one
 
@@ -126,6 +168,7 @@ namespace MoveIt.Games.Sports
             // parts of the body they cover instead of shading them and painting over them
             var pieces = look.Pieces();
             System.Array.Reverse(pieces);
+            _pieces = pieces;
             foreach (string piece in pieces)
             {
                 var smr = System.Array.Find(all, r => r.name == piece);
@@ -133,23 +176,14 @@ namespace MoveIt.Games.Sports
                 else Debug.LogWarning($"[Athlete] No piece {piece}");
             }
             string key = string.Join("+", look.Pieces());
+            _key = key;
             if (!Merged.TryGetValue(key, out var mesh) || mesh == null)
             {
                 mesh = Merge(parts, key);
                 Merged[key] = mesh;
             }
-            var bones = BonesOf(parts);
-            var holder = new GameObject("Mesh");
-            holder.transform.SetParent(transform, false);
-            _renderer = holder.AddComponent<SkinnedMeshRenderer>();
-            _renderer.sharedMesh = mesh;
-            _renderer.bones = bones;
-            _renderer.rootBone = _hips;
+            _renderer = NewRenderer("Mesh", mesh, BonesOf(parts));
             UseMaterial();
-            _renderer.localBounds = new Bounds(Vector3.zero, new Vector3(3.4f, 3.4f, 3.4f));
-            _renderer.shadowCastingMode = ShadowCastingMode.On;
-            _renderer.receiveShadows = true;
-            _renderer.updateWhenOffscreen = false;
             foreach (var smr in all) Destroy(smr.gameObject);
             _block = new MaterialPropertyBlock();
             Recolour(look);
@@ -171,7 +205,9 @@ namespace MoveIt.Games.Sports
 
         void FindBones()
         {
-            var map = new Dictionary<string, Transform>();
+            // (the pieces are in it too until they go: no piece has a bone's name)
+            var map = _boneMap;
+            map.Clear();
             foreach (var t in GetComponentsInChildren<Transform>(true)) map[t.name] = t;
             Transform B(string n) => map.TryGetValue(n, out var t) ? t : map.TryGetValue(n.Replace('.', '_'), out t) ? t : null;
             _hips = B("Hips");
@@ -203,6 +239,87 @@ namespace MoveIt.Games.Sports
                 foreach (var b in smr.bones)
                     if (!list.Contains(b)) list.Add(b);
             return list.ToArray();
+        }
+
+        SkinnedMeshRenderer NewRenderer(string name, Mesh mesh, Transform[] bones)
+        {
+            var holder = new GameObject(name);
+            holder.transform.SetParent(transform, false);
+            var r = holder.AddComponent<SkinnedMeshRenderer>();
+            r.sharedMesh = mesh;
+            r.bones = bones;
+            r.rootBone = _hips;
+            r.localBounds = new Bounds(Vector3.zero, new Vector3(3.4f, 3.4f, 3.4f));
+            r.shadowCastingMode = ShadowCastingMode.On;
+            r.receiveShadows = true;
+            r.updateWhenOffscreen = false;
+            return r;
+        }
+
+        /// <summary>
+        /// The low-detail copy (<see cref="LowBeyond"/>): the look's pieces from Athlete_Low.fbx merged like the full ones
+        /// (once per set of pieces), skinned to this athlete's bones (found by name: the same armature), so clips, the
+        /// head's turn, reaching hands, faces and colours carry on. Made the first time it's asked for; false (the full
+        /// model stays) without the low model or when a piece or bone is missing from it.
+        /// </summary>
+        bool BuildLow()
+        {
+            if (_lowPrefab == null)
+            {
+                if (!_lowMissing) Debug.LogWarning("[Athlete] No low-detail model (Athlete_Low.fbx, art/sports/build.py --low): full detail only");
+                _lowMissing = true;
+                return false;
+            }
+            if (_renderer == null || _pieces == null) return false;
+            if (_lowPieces == null)
+            {
+                _lowPieces = new Dictionary<string, SkinnedMeshRenderer>();
+                foreach (var r in _lowPrefab.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                    if (r.sharedMesh != null && !_lowPieces.ContainsKey(r.name)) _lowPieces[r.name] = r;
+            }
+            var parts = new List<SkinnedMeshRenderer>(_pieces.Length);
+            foreach (string piece in _pieces)
+            {
+                if (!_lowPieces.TryGetValue(piece, out var smr))
+                {
+                    Debug.LogWarning($"[Athlete] Athlete_Low has no piece {piece}: {name} stays in full detail");
+                    return false;
+                }
+                parts.Add(smr);
+            }
+            var theirs = BonesOf(parts);
+            var bones = new Transform[theirs.Length];
+            for (int i = 0; i < theirs.Length; i++)
+                if (!_boneMap.TryGetValue(theirs[i].name, out bones[i]) || bones[i] == null)
+                {
+                    Debug.LogWarning($"[Athlete] Athlete_Low's bone {theirs[i].name} isn't {name}'s: full detail only");
+                    return false;
+                }
+            string key = "low:" + _key;
+            if (!Merged.TryGetValue(key, out var mesh) || mesh == null)
+            {
+                mesh = Merge(parts, key);
+                Merged[key] = mesh;
+            }
+            _lowRenderer = NewRenderer("Mesh (low)", mesh, bones);
+            _lowRenderer.enabled = false;
+            UseMaterial();
+            ApplyBlock();
+            return true;
+        }
+
+        /// <summary>Draws the low-detail copy (true) or the full model.</summary>
+        void SetLow(bool low)
+        {
+            if (low == _isLow) return;
+            if (low && _lowRenderer == null && !BuildLow())
+            {
+                _lowFailed = true;
+                return;
+            }
+            _isLow = low;
+            if (_lowRenderer != null) _lowRenderer.enabled = low;
+            _renderer.enabled = !low;
         }
 
         /// <summary>The pieces as one mesh: vertices, normals, both UV channels (the second = region, occlusion),
@@ -292,6 +409,7 @@ namespace MoveIt.Games.Sports
             _block.SetColor("_FlashColor", flash);
             _block.SetFloat("_Fade", _fade);
             _renderer.SetPropertyBlock(_block);
+            if (_lowRenderer != null) _lowRenderer.SetPropertyBlock(_block);
         }
 
         void OnDestroy()
@@ -478,17 +596,66 @@ namespace MoveIt.Games.Sports
             {
                 _solid = new[] { _material, Variant(true, false) };
                 _fading = new[] { Variant(false, true), Variant(true, true) };
+                _farLit = new[] { Variant(false, false, true), Variant(true, false, true) };
             }
-            var wanted = fading ? _fading : _solid;
-            if (_renderer.sharedMaterials.Length != 2 || _renderer.sharedMaterials[0] != wanted[0]) _renderer.sharedMaterials = wanted;
+            var wanted = fading ? _fading : _isFar ? _farLit : _solid;
+            // both models have the same two submeshes
+            if (wanted != _appliedFull)
+            {
+                _appliedFull = wanted;
+                _renderer.sharedMaterials = wanted;
+            }
+            if (_lowRenderer != null && wanted != _appliedLow)
+            {
+                _appliedLow = wanted;
+                _lowRenderer.sharedMaterials = wanted;
+            }
         }
 
-        static Material Variant(bool closed, bool fade)
+        static Material Variant(bool closed, bool fade, bool vertexLit = false)
         {
-            var m = new Material(_material) { name = _material.name + (closed ? " (closed)" : "") + (fade ? " (fade)" : "") };
+            var m = new Material(_material)
+            {
+                name = _material.name + (closed ? " (closed)" : "") + (fade ? " (fade)" : "") + (vertexLit ? " (vertex lit)" : "")
+            };
             if (closed) m.SetFloat("_Cull", (float)CullMode.Back);
             if (fade) m.EnableKeyword("_FADE");
+            if (vertexLit) m.EnableKeyword("_VERTEX_LIT");
             return m;
+        }
+
+        /// <summary>Far from the camera on the TV box: lit per vertex (<see cref="VertexLitBeyond"/>), the low-detail model
+        /// (<see cref="LowBeyond"/>).</summary>
+        void UpdateDistance()
+        {
+            if (Application.platform != RuntimePlatform.Android && !EveryPlatform || _renderer == null) return;
+            var cam = Camera.main;
+            if (cam == null) return;
+            float d = (cam.transform.position - (_hips != null ? _hips.position : transform.position)).magnitude;
+            ReadSwitches();
+            // PerfLab athletelit=pixel: every athlete per pixel, as before (to compare)
+            bool far = VertexLitBeyond > 0f && _litSwitch != "pixel" && Beyond(d, VertexLitBeyond, _isFar);
+            if (far != _isFar)
+            {
+                _isFar = far;
+                UseMaterial();
+            }
+            // PerfLab athletelod=0: the full model at every distance (to compare); athletelod=<metres>: from there
+            float lowBeyond = _lowSwitch >= 0f ? _lowSwitch : LowBeyond;
+            bool low = lowBeyond > 0f && !_lowFailed && Beyond(d, lowBeyond, _isLow);
+            if (low != _isLow) SetLow(low);
+        }
+
+        static bool Beyond(float distance, float beyond, bool now) => now ? distance > beyond - NearAgain : distance > beyond;
+
+        /// <summary>PerfLab's switches, read once a frame for all the athletes.</summary>
+        static void ReadSwitches()
+        {
+            if (_switchFrame == Time.frameCount) return;
+            _switchFrame = Time.frameCount;
+            _litSwitch = PerfSwitches.Get("athletelit");
+            string lod = PerfSwitches.Get("athletelod");
+            _lowSwitch = lod.Length > 0 && float.TryParse(lod, NumberStyles.Float, CultureInfo.InvariantCulture, out float metres) ? metres : -1f;
         }
 
         /// <summary>
@@ -550,6 +717,7 @@ namespace MoveIt.Games.Sports
         void LateUpdate()
         {
             if (_head == null) return;
+            UpdateDistance();
             // the head turns toward what it watches (within 70 degrees)
             if (_lookWeight > 0.001f && _lookAt.HasValue)
             {

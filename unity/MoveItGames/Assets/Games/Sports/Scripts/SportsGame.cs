@@ -20,12 +20,14 @@ namespace MoveIt.Games.Sports
         [SerializeField, Tooltip("Assets/Games/Sports/Art/Athlete.fbx (art/sports/athlete.py).")] GameObject athletePrefab;
         [SerializeField, Tooltip("Tundu/Athlete.")] Material athleteMaterial;
         [SerializeField, Tooltip("The clips in Athlete.fbx.")] AnimationClip[] athleteClips;
+        [SerializeField, Tooltip("Assets/Games/Sports/Art/Athlete_Low.fbx (art/sports/build.py --low): far athletes on the TV box.")]
+        GameObject athleteLowPrefab;
         [Header("Venues")]
         [SerializeField] SportsArt art = new SportsArt();
 
         protected override void Start()
         {
-            Athlete.Register(athletePrefab, athleteMaterial, athleteClips);
+            Athlete.Register(athletePrefab, athleteMaterial, athleteClips, athleteLowPrefab);
             SportsArt.Register(art);
             base.Start();
         }

@@ -41,6 +41,9 @@ namespace MoveIt.Games.Sports.Tests
         [UnityTearDown]
         public IEnumerator TearDown()
         {
+            Athlete.EveryPlatform = false;
+            Athlete.LowBeyond = 11f;
+            Time.timeScale = 1f;
             if (_sender != null && !_sender.HasExited) _sender.Kill();
             _sender?.Dispose();
             _sender = null;
@@ -124,6 +127,63 @@ namespace MoveIt.Games.Sports.Tests
             Log($"football: {football.KicksSeen} kicks seen, {kicked} met the ball, goals {football.Match.Goals}, round {football.Match.Round}");
             Assert.GreaterOrEqual(football.KicksSeen, 10, "the scripted kicks were seen");
             Assert.GreaterOrEqual(kicked, 2, "kicks met the passes");
+        }
+
+        /// <summary>
+        /// The TV box's distance switch run in the editor: in the football's opening shot the athletes beyond
+        /// <see cref="Athlete.LowBeyond"/> draw the low-detail model (Athlete_Low.fbx) skinned to their own bones, the near
+        /// ones the full model. The same frame, held still, with and without (sports_football_lod_low.png /
+        /// sports_football_lod_full.png) to compare.
+        /// </summary>
+        [UnityTest, Timeout(150000)]
+        public IEnumerator FarAthletes_DrawTheLowModel_NearOnesTheFull()
+        {
+            Athlete.EveryPlatform = true;
+            _game.StartActivity(IndexOf("football"));
+            var a = _game.Playing;
+            float until = Time.realtimeSinceStartup + 20f;
+            while ((_game.Current != ActivityGame.Phase.Playing || a.Time < 2.5f) && Time.realtimeSinceStartup < until) yield return null;
+            Assert.AreEqual(ActivityGame.Phase.Playing, _game.Current, "the football is playing");
+            yield return null;
+            var cam = Camera.main;
+            int low = 0, full = 0;
+            foreach (var athlete in Object.FindObjectsByType<Athlete>(FindObjectsSortMode.None))
+            {
+                if (!athlete.isActiveAndEnabled || athlete.Hips == null) continue;
+                float d = Vector3.Distance(cam.transform.position, athlete.Hips.position);
+                var fullMesh = athlete.transform.Find("Mesh").GetComponent<SkinnedMeshRenderer>();
+                if (d > Athlete.LowBeyond + 0.5f)
+                {
+                    Assert.IsTrue(athlete.IsLow, $"{athlete.name} {d:0.0} m away draws the low model");
+                    var lowMesh = (SkinnedMeshRenderer)athlete.Renderer;
+                    Assert.AreNotSame(fullMesh, lowMesh);
+                    Assert.IsTrue(lowMesh.enabled && !fullMesh.enabled, $"{athlete.name}: only the low model is drawn");
+                    Assert.Less(lowMesh.sharedMesh.vertexCount, fullMesh.sharedMesh.vertexCount * 0.35f, $"{athlete.name}'s low model is light");
+                    foreach (var b in lowMesh.bones)
+                        Assert.IsTrue(b != null && b.IsChildOf(athlete.transform), $"{athlete.name}'s low model is skinned to its own bones");
+                    Log($"{athlete.name} at {d:0.0} m: low, {lowMesh.sharedMesh.vertexCount} vertices instead of {fullMesh.sharedMesh.vertexCount}");
+                    low++;
+                }
+                else if (d < Athlete.LowBeyond - 2f)
+                {
+                    Assert.IsFalse(athlete.IsLow, $"{athlete.name} {d:0.0} m away draws the full model");
+                    Assert.IsTrue(fullMesh.enabled, $"{athlete.name}'s full model is drawn");
+                    full++;
+                }
+            }
+            Log($"football: {low} athletes low, {full} full");
+            Assert.Greater(low, 3, "the far athletes draw the low model");
+            Assert.Greater(full, 0, "the near athletes draw the full model");
+
+            // the same moment with and without
+            Time.timeScale = 0f;
+            yield return null;
+            yield return Screenshot("sports_football_lod_low.png");
+            Athlete.LowBeyond = 0f;
+            yield return null;
+            yield return null;
+            yield return Screenshot("sports_football_lod_full.png");
+            Time.timeScale = 1f;
         }
 
         static void Log(string text) => UnityEngine.Debug.Log($"[Test] {text}");

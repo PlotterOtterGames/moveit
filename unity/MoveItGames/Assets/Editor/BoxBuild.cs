@@ -20,6 +20,9 @@ namespace MoveIt.EditorTools
         const string IconPath = "Assets/Branding/icon.png";
         const string BannerPath = "Assets/Branding/tv_banner.png";
 
+        /// <summary>IL2CPP's extra arguments for the box (<see cref="ConfigureAndroid"/>).</summary>
+        const string Il2CppSpeedArgs = "--compiler-flags=-O2";
+
         static Brand LoadBrand() =>
             File.Exists(BrandPath) ? JsonUtility.FromJson<Brand>(File.ReadAllText(BrandPath)) ?? new Brand() : new Brand();
 
@@ -120,6 +123,12 @@ namespace MoveIt.EditorTools
             // screen's main thread and 9 % of Vishu!'s on the X98K Pro's Cortex-A55 (simpleperf, 2026-10-31). Builds take a
             // little longer and the APK grows a little.
             PlayerSettings.SetIl2CppCodeGeneration(NamedBuildTarget.Android, Il2CppCodeGeneration.OptimizeSpeed);
+            // The generated C++ compiled for speed (-O2) instead of IL2CPP's Release default for Android, size (-Os; seen in
+            // the build graph, 2026-11-26): the games' C# and URP's, which records and runs the render loop every frame,
+            // are ~two thirds of a game's main thread on the box (simpleperf: URP ~40 %, the games' Update and OnGUI ~25 %).
+            // The flag comes after Unity's own on the compiler's command line, so it wins. "Master" would add link-time
+            // optimisation over ~650 MB of C++: too much memory and time for this laptop.
+            PlayerSettings.SetAdditionalIl2CppArgs(Il2CppSpeedArgs);
             PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
             PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel28;  // Android 9: USB cameras supported
             PlayerSettings.Android.applicationEntry = AndroidApplicationEntry.Activity;     // matches Plugins/Android/AndroidManifest.xml
@@ -128,6 +137,9 @@ namespace MoveIt.EditorTools
             PlayerSettings.Android.startInFullscreen = true;        // no Android status/navigation bars
             PlayerSettings.Android.renderOutsideSafeArea = true;
             PlayerSettings.enableFrameTimingStats = true;           // CPU and GPU time per frame in the [Perf] log (PerfLog)
+            // A plain Debug.Log without the script stack trace IL2CPP walks and writes out for every line (the games log an
+            // event at a time: a swing, a stroke, a punch); warnings, errors and exceptions keep theirs
+            PlayerSettings.SetStackTraceLogType(LogType.Log, StackTraceLogType.None);
             // OpenGL ES first: on the X98K Pro (RK3566, Mali-G52) every scene ran as fast as or faster than with Vulkan
             // (home screen 58 fps against 49, 3D games +1-3 fps; docs/hardware.md). Vulkan stays as the fallback.
             PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.Android, false);

@@ -15,7 +15,11 @@ shakers, congas and brushes; major-7th chords; short seamless loops. Original tu
 | `runway.ogg` | Vishu!'s fashion show ("Runway Glow", the catwalk) |
 | `bowling.ogg` | Bowling |
 | `paint.ogg` | Pikturo! (painting) |
-| `sword.ogg` | Shpata! ("Little Knights", a toy-soldier march) |
+| `sword.ogg` | Shpata!'s duel ("Dueli mbi Ujë", 2026-11-24: a galloping, swung swashbuckler, 61 s in sections: a snare roll in, the whistle's tune, the tune with the xylophone and the flute answering, the ocarina's song, a breather of marimba and claves, the tune once more; `tools/music/sword_songs.py`) |
+| `sword_map.ogg` | Shpata!'s climb map ("Rruga e Kalorësit", an easy quest stroll: ocarina, harp, a walking bass) |
+| `sword_ship.ogg` | Shpata!'s duel in the cove ("Dueli në Gji", 2026-11-25: the duel's tune as a pirates' hornpipe: tin whistle, a nylon guitar's boom-chick, steel drum, bongos and claves; same sections as `sword.ogg`) |
+| `sword_castle.ogg` | Shpata!'s duel at the castle ("Dueli në Kala": a noble minor march at night: the flute low over a dulcimer, pizzicato, bells, a strings pad, a snare) |
+| `sword_clouds.ogg` | Shpata!'s last duel above the clouds ("Dueli mbi Re": the tune a step higher, whistle and xylophone in octaves, a choir pad, glockenspiel, harp sweeps, driving drums) |
 | `fly.ogg` | Fluturo! ("Sky Patrol") |
 | `tennis.ogg` | Tenis! ("Center Court", a sunny, bouncy court tune) |
 | `space.ogg` | Yjet!'s menu ("Star Hopper") |
@@ -30,7 +34,7 @@ Sound effects are in `Assets/Resources/Sfx/` (`jump`, `land`, `whoosh`, `slide`,
 climb a scale), `step` (Vrapo!'s footsteps, played quietly), `egg_gold` (a golden egg), `milestone` (every 500 m), `record` (the old best passed), `crash`, `count`, `go`, `ui_move`, `ui_select`, `ui_back`, `roll`,
 `pins`, `ready`; Pikturo!: `paint_pick`, `paint_down`, `paint_brush` (a loop, louder the faster the brush moves),
 `paint_stamp`, `paint_fill`, `paint_undo`, `paint_clear`, `paint_photo`; Shpata!: `sword_swish`, `sword_hit`,
-`sword_clang` (wrong way, off the shield), `sword_block`, `sword_hurt`, `sword_poof` (a knight beaten), `sword_alert`;
+`sword_clang` (two blades meet), `sword_block`, `sword_hurt`, `sword_poof` (a fall onto the clouds), `sword_alert` (a power cut's tell), `sword_horn` (a round starts), `sword_whoa` (teetering at the edge), `sword_crumble` (sudden death: the platform's ends fall away), `sword_splash` (a ring-out into the water);
 Vishu!: `dress_poof` (something put on), `dress_color` (a new colour), `dress_remove`, `dress_magic`, `dress_surprise`,
 `dress_show` (a fashion show starts), `dress_curtain`, `dress_pose` (a pose counted), `dress_star` (a judge's star),
 `dress_tick` (the last seconds of dressing time); Tenis!: `tennis_hit` (the racket's pok), `tennis_power` (a power

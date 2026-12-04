@@ -277,22 +277,274 @@ The user writes informal English, wants clear recommendations rather than option
   brenda vijave: boja nuk del jashtë!", CameraHowTo, Bravo, PictureDone "E ngjyrose të gjithën!"), more pages (any 4:3
   PNG with closed outlines works), magic colours (each area in its own colour by itself, for the youngest), a picture
   that comes alive when finished, a gallery of the saved photos.
-- **Shpata! (5th game, 2026-10-09; reworked 2026-10-10 into a duel, user: "1 hand sword 1 hand shield, player on
-  center, attack and counterattack, not fixed directions; loses whichever finishes the health first").** After Wii
-  Sports Resort Swordplay. The player is a see-through figure in the middle (`GhostAvatar`: shapes posed from the camera
-  joints, x/y from the picture, depth from the world joints, each joint a `HandInterpolator` on the camera clock;
-  shader `Tundu/Ghost`, depth material at queue 2999 + colour at 3000 so overlaps tint once; the head fainter). Sword
-  along the dominant forearm (turning capped at 1500°/s: a forearm pointing at the TV flipped it = phantom swings),
-  a silver round shield on the other hand. Camera centred above and behind (0, 2.55, −1.35): the figure's head covers
-  only the knight's legs. Toy knights (`Knight`: primitives, cute face, coloured shield) duel one at a time: **Guard**
-  (shield in front, swings clang off, may strike right back), **WindUp** "!" from above / left / right with a ring on
-  the spot it lands (the shield over it, or a sword parry, = blocked → **Staggered** 2 s, open: counterattack), else a
-  heart lost → **Recover** 0.9 s open; sometimes **Opening** (shield lowered 1.1 s). Player 5 hearts, knight 4 + duel
-  HP; each next knight winds up quicker (1.6 → 0.7 s), lowers its guard less, ripostes more; +2 hearts after a win.
-  Rules on the screen in `SwordMoves` (swing = tip > 1.6 screen heights/s, swept hit test, `ShieldCovers`,
-  `Parries`). Keyboard: arrows swing, space shield, H swaps hands (remote ↑ on the box). Music `sword.ogg` ("Little
-  Knights") + 7 `sword_*` sounds. Not yet: the user's review (Albanian in `SwordStrings`, the look), a try with the
-  real camera (thresholds from the scripted player only), Blender knights, an APK build.
+- **Pikturo!'s brush strokes and studio (2026-11-20, user: "rework the drawing game. i dont want that exact hand
+  precision, but rather on movement of right hand to draw something (search for similar drawing games). because the hand
+  traction is not the best, my issue is the drawings are all wobbly. i dont want to remove the option of precise hand
+  tracking to draw, but i want the main to be the simplified drawing (think for example when drawing strokes on a convas).
+  complete polish, ready to be a production game, and not a game made by an AI").** Researched first: pointer drawing was
+  the weak point of Drawn to Life and Okami on the Wii ("floaty", "shaky"; bold fast strokes worked better than careful
+  ones); Procreate cleans a shaky stylus with StreamLine/Stabilization and QuickShape (a stroke held at its end becomes a
+  perfect line, arc, ellipse, polyline, triangle or quad); Arvo and Novins' Fluid Sketches (UIST 2000) morph strokes into
+  ideal shapes; vector "art brushes" (Hsu and Lee's skeletal strokes) give a stroke a painted head, body and tail; kids'
+  doodle apps win with glow, rainbow and stamp brushes; Kinect Sparkler "fizzled"; Nex Playground still has no drawing
+  game. **Measured first** with `tools/motion/stroke_shaper.py` (the Python reference: a recording or a fake_sender script
+  through paint_sim's pipeline, cut into strokes, shaped, drawn beside the raw paint): the box's hand circles, the user's
+  laptop painting (its house outline and window came out with straight sides and corners) and Zana!'s spell clip
+  (spirals smooth, not snapped). **The way** (`PaintWay.Strokes`, the new default, remembered under `paint.way2`): the
+  brush goes down and lifts as the easy way's does (raise a hand: it arrives; lower it: it lifts; the arm's leaving taken
+  back), but each movement is a stroke: a rest (0.3 s within 0.05 torso lengths: `StrokeRecorder`) ends it and it
+  settles, moving on starts the next from the rest (joined); raised, held still and lowered without drawing = a dab
+  (eyes, buttons); a stroke from a rest that ends by the brush lifting, under 0.22 torso lengths, is the arm dropping
+  (nothing; on the box the scripted arm's slow start of the drop was 73 px). While drawn, the line's tip is at the hand
+  and it heals behind it (each point blends to the smoothed path over 0.3 s). When it settles (`StrokeShaper`): the pose
+  model's jumps taken out in time (a point > 0.07 torso lengths from the robust smooth path of the frames round it),
+  resampled every 4 px, smoothed (a Gaussian of 0.045 torso lengths along it, robust: Tukey's weights), corners found by
+  turning (lines fitted over 0.07 torso lengths each side: > 55 degrees, and still > 70 measured twice as far: wobble and
+  jumps come back), each piece between corners smoothed alone, straight pieces straight, and snapped: a circle (radius RMS
+  < 11 %), an ellipse (longer than 1.3:1, fit < 14 %), an arc (60-300 degrees, < 7 %), a line (no point > 7 % of the
+  chord off it), a polygon (3-6 corners found round the closed loop, sides bowing < 11 %, sides turning < 30 degrees
+  merged, its corners where the fitted sides meet), a polyline; it turns from the line drawn into the settled one in 0.2 s
+  (0.32 for a shape) with gold sparkles and a chime (`paint_settle`, `paint_snap`), then is painted in (one undo step).
+  **Painted like a brush** (`PaintRibbon`, `Tundu/PaintStroke`): a ribbon along the path textured as a vector art brush
+  from `paint_strokes.png` (tools/paint/art.py: gouache with bristle streaks, a rounded landing and a dry-brush tail; a
+  soft band; felt; crayon): the brush and the rainbow in gouache (the rainbow's hue along its length), the neon a soft
+  glow and a felt core, the eraser a felt tip that erases; spray, glitter and stamps show a thin guide while drawn and put
+  their stamps along the settled path; closed shapes go on 2.2 widths over their start (no seam); on colouring pages each
+  point carries its area (the brush's `RegionLock` walked along the path), the shader clips each piece to it, coverage
+  counts when it is painted in. The free way (precise, the easy way of before) and two hands are as they were (OK held
+  cycles brush strokes, free, two hands). **The look** (`PaintGameHud`, art from tools/paint/art.py + hud_art.py in the
+  house style): a children's art studio: a sky-blue wall in the morning sun with paint splats, the children's paintings
+  on strings in the top corners, a table with crayons and a jar of brushes (`studio.png`, a world quad), a wooden drawing
+  board (`board.png`, nine pieces, a world mesh) holding textured paper (`paper.png`) with two clips; the tools in a
+  wooden caddy (a brush whose bristles carry the colour, a rainbow brush, a spray can, a neon marker, a glitter jar, a
+  stamp beside its print, an eraser, a paint bucket; the chosen one lifted and glowing), the colours as glossy dollops on
+  an artist's palette (its thumb hole above them), the buttons as enamel badges on a wooden shelf (the size badge shows
+  the brush's dot), each hand a little paintbrush with the colour on its tip, beads round a button filling while a hand
+  rests on it, the how-to card taped on with a little painter whose wobbly loop settles round, a "Bravo!" ribbon with
+  confetti, notes on paper slips, the way on a wooden tag, the skeleton mirror framed like a mirror on the wall. One
+  `HudBatch` draw (the old screen was ~150 IMGUI draws); camera mode keeps the furniture over the picture. **Tests**:
+  EditMode 48 (`StrokeShaperTests` 14 new, simulated hands with a 12 px slow drift, jitter and the pose model's jumps:
+  lines straight, circles round, ovals ellipses, triangles and about half the squares polygons (the other half a curve
+  with one corner rounded), zigzags polylines, smiles arcs, spirals, waves and hearts kept but smoother, a still hand a
+  dab, jumps don't bend a line; the recorder: rests, a slow corner is no rest, the live line's tip and healing, the drop
+  taken back); quick runner `P=unity/MoveItGames/Assets/Games/Paint; tools/logic-tests/quick/run.sh --
+  $P/Scripts/StrokeShaper.cs $P/Scripts/StrokeRecorder.cs $P/Tests/Editor/StrokeShaperTests.cs` (seconds). PlayMode
+  `PaintGameTests` 6 (new `BrushStrokes_TheDefault_TheCircleSettlesRound_TheLineStraight`: fake_sender's wobbly circle
+  settles as a circle whose paint is 0.3-0.5 px RMS off a perfect one, its line 0.5-0.6 px off straight, no dabs from its
+  stops; the easy way's test sets the free way; screenshots `paint_howto_strokes.png`, `paint_strokes.png`, and the
+  others in the studio). **On the box** (2026-11-20): with the scripted painter drawing over Wi-Fi 57.4-59.7 fps of 60
+  (1-3 % of frames late, main 9 ms, render 6 ms, 63-69 °C), idle 30; the strokes settled as on the PC; the HUD's tints came out pale there (fixed for every batched HUD in `HudBatch` on 2026-11-21). The box runs this
+  build (the one before: `builds/android/Tundu-2026-11-20-before-paint-strokes.apk`). **Not yet**: the user's and a
+  child's play test (above all: is a 0.3 s rest a natural end of a stroke, do children's shapes snap when meant and only
+  then, the dab rule, the studio on the TV), a recording of a child drawing to tune the shaper on, the Albanian
+  (`PaintStrings`: StrokesHowTo "Ngri dorën dhe vizato!", StrokesRest "Ndalo një çast: vija del e pastër", StrokesLift
+  "Ule dorën: peneli ngrihet", WayName "Penel" / "E lirë" / "Me dy duar", WayChanged), the photo gallery.
+- **Pikturo!'s hands over the body, brush strokes with two hands (2026-11-21, user: "add an option to draw only with
+  the right hand: the left hand up lets it draw, below a point on the torso it doesn't; most important: painting works
+  great standing on the left and drawing on the right, not where the hand is on top of my body: fix the model; see if we
+  can have another mode with more precise hand tracking").** Details in docs/hardware.md "Pikturo!'s hands over the
+  body". **Found**: the box's log of the user's session shows Pikturo! on the **lite** model all along: "auto" never went
+  back to full once it had fallen back to lite in any scene (`PoseEngine.setModel` returned early); **fixed** (every scene
+  load that asks for "auto" re-opens full). On the recordings (`tools/motion/paint_body.py`, spells and routine clips
+  against the heavy teacher, frames classed by the hand in front of the body or beside) the wrist in front of the body is
+  no worse than beside it there, and full halves the brush's jumps over the body (routine: 75 -> 35 a minute > 40 px);
+  what else differs in the user's real session needs a recording of it. **The game** no longer lets a doubtful moment
+  break a stroke: a painting hand is kept 0.6 s without a usable sample (`paintingGrace`; else 0.3), only samples the
+  camera AI is sure of (wrist visibility >= 0.6, `sureVisibility`: the engine caps it by its trust) count toward a rest
+  (`StrokeRecorder.Add(..., sure)`: the rest's clock stands still, the line goes on from where the hand shows up) or a
+  stop, and the brush goes down only while the hand is sure (`PaintPen.UpdateEasy(..., sure)`: the log showed a hand at
+  the body's side putting it down and up a dozen times in 15 s). **The new way** `PaintWay.StrokesTwoHands` ("Penel me
+  dy duar"): only the brush hand draws, the brush is down while the other hand is raised to the chest (0.6 of the way
+  from hips to shoulders, off below 0.2: the two hands' switch), each stroke settles clean like brush strokes (rests still
+  split it); `Shaped` / `Switched` say which half of a way applies; OK held (or T) cycles brush strokes -> brush strokes
+  with two hands -> free -> free with two hands; the "Dora" button swaps hands for left-handers; the how-to card says
+  which hand paints and which is the switch. Also: the paper's clips drawn under the button shelf (their wire covered
+  the "Fshi" and "Kamera" labels), the way tag's hint in cream (unreadable on the wood). **A precise way**: the pose
+  model on a zoomed crop of the upper body places hands worse (`tools/npu/zoomlab.py`: wrists > a quarter torso off 0.1 ->
+  2.6 % at 3.4 torso lengths, 16 % at 2.6: it needs the whole body), and MediaPipe's hand model can't read a hand at 3-4
+  m (2026-11-17); a real precise way means sitting ~1.2 m from the camera with the hand model on the NPU (converted:
+  `D:/rknn/work/hand/rknn`; `pose_npu_test --bench <model.rknn>...` times any model on the box): not built. **The user's
+  own drawing, recorded the same evening** (`sessions/clips/paint-front-20261121`: ~4 m then ~2 m, a jacket;
+  `paint-close-20261121`: ~2.5 m, a black T-shirt, forearms crossing it; docs/hardware.md "Pikturo!'s hands over the
+  body"): here the hand over the body does jump more (full's brush 36 / 59 jumps > 40 px a minute over the body against
+  24 / 43 beside), and **lite, what the play test ran, about doubles it** (55 / 113); full's big misses are rare (0.2-1.4 %
+  of frames), nothing lost while drawing, its settled strokes look like the teacher's, lite's have stray streaks over the
+  chest. MediaPipe's hand model (`tools/npu/handlab.py`) finds a still hand at ~2-2.5 m (80-90 % under 0.7 torso
+  lengths/s) but a drawing hand only 24-54 % of the time (a blur), and is no steadier than full's wrist where found: **no
+  precise way at play distance** (only sitting ~1 m from the camera could change that: not recorded). Tests: EditMode +3 (`UnsureMoments_AreNoRest_...`, `Easy_AHandTheCameraIsUnsureOf_...`,
+  `Easy_UnsureMoments_DontCountAsAStop`; quick runner 39 with PaintPen, PageRegions, StrokeShaper, StrokeRecorder),
+  PlayMode `PaintGameTests` 7 (new `BrushStrokesTwoHands_TheRightHandDraws_TheLeftIsTheSwitch_TheStrokesSettleClean`
+  with `--script paint2`: Circle, Line; `paint_howto_strokes_two.png`, `paint_strokes_two_hands.png`). **Not yet**: the
+  user's play test of all of it with full (do strokes over the body now feel right), the
+  Albanian (WayName "Penel me dy duar", its WayChanged). **The model on the box**: the Unity side skipped a request equal
+  to the last one (`AndroidMotionService.SetModel`), so the home screen's "auto" and Pikturo!'s "auto" never re-asked:
+  "auto" is now sent on every scene load, and **Pikturo! asks for "full"** (`BoxGraphics` "Paint"): on a hot box (81 °C)
+  at its 60 fps full's NPU part is 25-31 ms, right at auto's fallback line (31 ms), and auto fell back to lite now and
+  then, while full kept 30 poses a second with no camera frame skipped (`box-cpu-ab.sh -g 0`, the NPU loaded like one
+  followed person: full 57.6-58.2 fps, 3-4 % late, main 9.5 ms; lite 58.9-59.1, 1.5-1.9 %). The hand landmark models on the
+  NPU (`pose_npu_test --bench`, the app paused): hand lite 10.0 ms, hand full 16.1 ms, against the pose model's lite 11.9
+  and full 18.6 (the run alone): a close-up way with pose lite and hand full would fit at 30 fps. The box runs this build
+  (2026-11-21 ~13:33; the one before: `builds/android/Tundu-2026-11-21-before-paint-hands.apk`).
+- **Shpata! (game 5; overhauled 2026-11-24/25, the user: "do a complete polish of the sword game. graphics animation music
+  effects models. i want it to be a game ready for production for a console. keep in mind the performance of the box. see
+  other games critically acclaimed and match so that it doesnt look like an AI game. there is 1 more thing though, i dont
+  like the current gameplay, and i want it to be more like the box game. also needs mulitplayer").** The duel of
+  2026-10-09/10 (a see-through `GhostAvatar` against toy knights of primitives, hearts; in git history up to 5bc17ca) is
+  gone. Researched first: Wii Sports Resort's Swordplay (Duel: push the other off a platform over the water, rounds, a
+  see-through Mii from behind), Switch Sports' Chambara (a guard stops only the swings that cross it, sudden death on a
+  crumbling platform), Zelda: Skyward Sword (enemies guard a direction: cut where they aren't), Punch-Out!! (an opponent
+  a lesson), Kinect Star Wars (laggy and tiring: what not to do), Nex Playground's Sword Slash Adventure. Superboks!'s
+  pattern throughout. **The duel** (`Duel`, `Duel.Brain.cs`, engine-free; `SwordLevel` has every number): a 6 m
+  platform over the water, the two 1.8 m apart; a cut that lands pushes its target back along it (a tug-of-war,
+  `Duel.Line`), past its edge it falls in and the round is the other's; first to 2 rounds (50 s on Easy, else 45; the clock
+  out = sudden death: the platform's ends crumble, `Tundu/Place` `_PLANKS`, until someone falls). The hero's cuts: a
+  **slash** across, a **chop** down, a **two-handed chop** (knocks any guard aside, breaks a cover). The opponents' (each
+  shown in a wind-up, the tell; aimed at the head through part of it, then committed): a slash (the shield upright in front
+  stops it, a duck escapes), a chop (the shield flat over the head, or a step aside), a thrust (the shield in front, a lean
+  or a duck), a sweep at the legs (jump), and each champion's power attack through any shield (Smash and Lunge: step aside;
+  Spin and the dragon's Fire: duck; the wizard's magic ball: swing at it to send it back, or step aside). What the camera
+  saw just before the blade arrives decides (`DefenceWindow` 0.3 / 0.2 / 0.12 s; the impact waits up to 0.25 s for the
+  camera's news): the right shield = blocked (pushed back a little; three blocks in a row knock it aside), out of the way
+  = dodged (it staggers: a counter pushes 1.6x), two blades arriving together clash. Its shield stops what crosses it: cut
+  where it isn't; cuts in a row make it hide behind it, a flurry makes it dizzy. Landed cuts, dodges, blocks and clashes
+  fill the power; full, both arms up = the super. On Easy any raised shield stops an ordinary cut (`ShieldExact`).
+  **The moves** (`DuelMoves`, raw samples, Tenis!'s glitch-proof `SwingDetector` for the cuts, in torso lengths): the
+  sword hand's quick moves (at least 2.6 torso lengths a second): across = a slash (its side from the way it went), down =
+  a chop, down with the other hand beside it = two-handed; quick up = the sword raised (no cut), the way back after a cut
+  (the other way, slower) and both arms lowered apart are no cuts; the shield hand never cuts; the shield: its wrist over
+  the head (0.42 above the shoulders) = flat, in front of the chest = upright; a lean (the shoulders over the hips, or a
+  step), a duck, a jump (shoulders and hips up), both arms up. Keys: J / L slash, K chop, I two-handed, ↑ ↓ the shields, ← →
+  lean, space jump, D duck, S super; the remote: OK slashes, ↑ ↓ shields, ← → lean. **The climb** (`SwordCampaign`): four
+  places, three opponents each, the third its champion, each teaching one thing: **Liqeni** (a lake on a summer morning):
+  Bardhi (chop: the shield over the head), Dea (her flat shield: cut across), Gjergji (the Smash); **Gjiri** (a pirate bay
+  at sunset): Tamburi (a drummer's fixed beat with sweeps: jump), Sirena (hides behind her shield: two hands), Mjekërkuqi
+  (the Spin: duck); **Kalaja** (the castle bridge at night): Hekurani (heavy, his shield goes where he was hit: mix the
+  cuts), Ylli (the fencer: dodge his cut, then hit), Mbretëresha (the Lunge); **Retë** (the clouds, the dragon's peak): the
+  wizard (magic balls, an odd rhythm), Hija (the hero's shadow: guards against its favourite cut), Kalorësi i Dragoit (the
+  Fire and the Smash). Strength Easy 0-0.45, Medium 0.2-0.75, Hard 0.45-1 over the 12 duels (`SwordLevel.StrengthOf`).
+  Stars: the win, never in the water, a round untouched; champions give a pennant and a sword (5 swords), stars open the
+  outfits (8). Saved as `sword.progress`. **Two players** (the remote chooses: 1 LOJTAR / KUNDËR / BASHKË): against each
+  other (a knight each, the screen split, each half over its own knight's shoulder, `SwordLevel.ForVersus`) or together
+  (one knight: either's shield guards it, either's cuts count, each pushing 0.7 as far; the opponent attacks a little more
+  often); the box's NPU shares its runs (~15 poses a second each). **The look**, all as code: the places
+  (`art/sword/places.py` -> `Places.fbx`, Superboks!'s vertex-coloured kit: no textures, the AO in alpha, lit at the
+  vertices by `Tundu/Place` and its `_LITE`, `_SKY`, `_WATER` (waves, glints, foam, a splash's rings) and `_PLANKS`): the
+  lake (the jetty, the villagers' stand under a striped canopy, the castle on its hill, a white village, swans, rowboats),
+  the bay (a floating pier on barrels, the pirate ship and its crew, an island), the castle (a stone bridge, torches, the
+  gate, banners, people on the walls, the moon), the clouds (a bridge to the dragon's arch among floating rocks and
+  crystals); lamps glow as soft balls (`Tundu/ArenaGlow`: flat discs read as hard octagons face on and streaks side on,
+  2026-11-25). The knights are the chibis with new pieces (`KnightHelm`, `PirateHat`, `Bandana`, `WizardHat`, `Armor`,
+  `Robe`, `EyePatch`, `Beard`); swords, the wizard's staff and shields in `art/sword/swords.py` -> `SwordKit.fbx` (coloured
+  by region with Tundu/Athlete). The hero see-through from behind (Superboks!'s `Tundu/AthleteGhost`), with a cape. **The
+  view**: `SwordGame.DuelCamera` (1.3, 2.15, -2.45) m from the hero's feet looking at (-0.1, 1.1, 2.5), 43 degrees: a
+  three-quarter view from behind, the hero low on the left, the opponent's whole body and wind-up beside it (straight
+  behind, the hero's big head covered the opponent's chest and sword arm, where its tells are: placed by numbers on
+  2026-11-25); designed shots for the rest: the map's face-off over the hero's right shoulder (the opponent whole in the gap between
+  the panels on 16:9), the intro (high along the platform at the place's backdrop,
+  then the opponent close up with the VS card), a fall from the side and its splash, the super from the side, the rest
+  wide, the winner from the front. **Effects** (`SwordFx`): sword trails, sparks, comic bursts, splashes (a cloud's poof
+  above the clouds), the place's air, dizzy stars, the power's glow, the magic ball, the dragon's fire. **HUD**
+  (`SwordGameHud`, one `HudBatch` draw from `tools/sword/art.py`'s `sword_ui.png`): plates with portraits
+  (`SwordPortraits`) and a pennant a round won, the platform bar (both fighters' places, the water at its ends, red where
+  one teeters), the clock, the power gauge, calls, the map (the duel card with a tip, the rows, eight move figures, the
+  climb), the intro's place card and VS card, the results (three stars, the pennant, a sword, an outfit). **Music**:
+  "Dueli mbi Ujë" (`sword.ogg`, a galloping, swung swashbuckler, 61 s in sections) and "Rruga e Kalorësit"
+  (`sword_map.ogg`, an easy quest stroll), `tools/music/sword_songs.py`; new sounds `sword_horn` (a herald's fanfare as a
+  round starts), `sword_whoa` (teetering), `sword_crumble`, `sword_splash`. **Balance** (`DuelTests.Balance_ByDifficulty`,
+  `DuelSim`: simulated players with the camera's lag who read the tells; wins of 6 at the first / middle / last duel):
+  Easy: perfect, good, careful child, child, masher 6 6 6, struggling 6 6 5; Medium: perfect, good, careful child 6 6 6,
+  child 6 6 4, struggling 6 6 0, masher 6 6 2; Hard: perfect, good 6 6 6, careful child 6 6 4, child 6 6 0, struggling 6 1
+  0, masher 6 6 0; a turtle (only shields) and standing still never win; a duel 0.3-1.7 minutes; versus: two good players
+  8 / 16 each, a good player against a child 16 / 16. **Tests**: EditMode 34 (`DuelTests` incl. 2 explicit reports,
+  `DuelMovesTests` on simulated bodies with glitches, `SwordProgressTests`; quick runner `S=unity/MoveItGames/Assets/Games/Sword;
+  M=unity/MoveItGames/Assets/MoveSDK/Runtime; tools/logic-tests/quick/run.sh -- $S/Scripts/{SwordCampaign,SwordLevel,Duel,Duel.Brain,SwordProgress,DuelMoves}.cs
+  unity/MoveItGames/Assets/Games/Tennis/Scripts/SwingDetector.cs $M/Joint.cs $S/Tests/Editor/*.cs`), PlayMode
+  `SwordGameTests` 5 (port 5013): every place's map, intro, duel and tell (`sword_place<n>_*.png`, `sword_intro_vs.png`),
+  the scripted duellist through the camera (`fake_sender --script sword`: 14 cuts, both slash sides, chops and two-handed
+  chops, both shields, both leans, a jump, a duck, the super; `sword_duel.png`, `sword_tell.png`, `sword_cut.png`,
+  `sword_shield_*.png`, `sword_lean.png`, `sword_jump.png`, `sword_super.png`), a won duel (`sword_teeter.png`,
+  `sword_push.png`, `sword_fall.png`, `sword_splash.png`, `sword_winner.png`, `sword_results.png`: 3 stars, the next duel
+  open), versus and together (`--script sword_duo --alternate`: `sword_versus.png`, `sword_together.png`). PerfLab:
+  `autoplay=1` (the hero duels by itself: the right defence after each tell, cuts where the shield isn't, the super;
+  nothing saved), `stage=0-3` (that place's champion again and again), `mode=versus|together`. **On the box** (2026-11-25, docs/hardware.md "Shpata!'s overhaul on the box"): uncapped at a
+  pinned 300 MHz with the NPU loaded like one followed person, the map 38.6 fps, the lake 45.8, the bay 42.9, the castle
+  44.4, the clouds 50.7; the split screen with two people's load 32.0 (its CPU threads the limit: main 24.5 ms, render
+  19.2). As it runs (the 30 fps cap, clocks free, 78-80 °C, the GPU at 200-300 MHz): the map, the lake and the castle 30.0
+  fps (0-0.3 % of frames late), the clouds 29.7-29.9, the split screen 29.9-30.0 (0.3-0.7 %). Found there and fixed: the
+  map's side-on face-off didn't fit 16:9 (now over the hero's shoulder), the castle's torches glowed like fog (smaller
+  balls, the glow material at `_Strength` 0.5, `_EdgePower` 2.4), the portraits' MSAA error (Superboks!'s too), a 1.3 s
+  stall the first time a place with lamps showed (the glows' shader compiled at its first draw: `SwordWorld.Prewarm`).
+  Then a new opponent's chibi took 0.05-0.71 s to build the first time (Mjekërkuqi 664-711 ms, Mbretëresha 490-499 ms):
+  a stall on the map while browsing duels and as a won duel's next intro starts; fixed for every game's chibis on
+  2026-11-25 (23-29 ms, 1 ms when built before: the chibi bullet's "Making a chibi is cheap"). The box ran this build (2026-11-25 ~01:00; the one before is
+  `builds/android/Tundu-2026-11-24-before-sword-overhaul.apk`).
+  **Not yet**: the user's and a child's play test (above all: the three-quarter view from behind on the TV, the tells'
+  length per difficulty, whether a 2.6 torso-lengths-a-second cut is quick enough to read and slow enough for a child, the
+  shields' two places, the two-handed chop, the ring-outs' pace), the Albanian (`SwordStrings`: all of it, the
+  opponents' names, titles and tips, the places' names and lines, the moves' captions, the calls ("Në ujë!", "Goditja e
+  Madhe!", "Platforma po shembet!", ...), the results, and the home tile's new line "Duelo me kalorësit mbi ujë dhe shtyji
+  në ujë: nga liqeni deri te retë").
+  **Console polish (2026-11-25 evening, the user: "do a complete polish of the sword game. graphics animation music
+  effects models ... ready for production for a console ... keep in mind the performance of the box ... so that it doesnt
+  look like an AI game")**. Looked at on the TV first (`unity/captures/box-sword/polish-before`): the see-through hero a
+  jellyfish of streaky hair strands, its shield a blank white card; the portraits pale; the HUD dark rounded pills in the
+  default font; the clouds' place faceted lilac lumps; the castle one flat navy; the crowds Sporte!'s athletes in
+  T-shirts. Now: (1) **our own lettering** (`tools/sword/lettering.py`: chunky rounded capitals for the whole Albanian
+  alphabet, the digits and the punctuation as stroke glyphs, drawn as stickers with an outline, a 3D edge and a gloss; a
+  white set the HUD tints and a gold set; `--preview` writes `tools/sword/out/lettering.png`), laid out by
+  `SwordLettering.cs` from the sheet's glyphs into the HUD's batch (letters pop in one by one, bounce, wave): every big
+  word (the calls, the names, the clock, the titles, the start prompt) and the logo "SHPATA!" with a sword through it;
+  (2) **a storybook knight's HUD** (`tools/sword/hud_art.py`, `SwordGameHud.cs`; Wii Swordplay shows little but the
+  names and the rounds won, Chambara clean badges, Skyward Sword parchment and gold): each fighter's face in a gold crest
+  on its colour, its name on a ribbon (a long one smaller), a flag a round won (unfurling); the platform as a little bridge
+  of 24 planks on a walnut board over the water with both faces on it (the crumbled ends' planks fall away in sudden
+  death, a teetering end glows red); the clock in a gold medallion, the round under it; the super's power a sword whose
+  blade fills with gold light (it twinkles when full; player 2's mirrored); the round's call over crossed swords; the map
+  on parchment and walnut (the duel card, the rows, the moves on plaques, the climb as an inked scroll with heraldic
+  shields for the duels); the results on a sealed parchment; `tools/sword/hud_mock.py` lays the duel HUD over a picture
+  with the game's numbers for a look before Unity; the sheet is 2048 x 3024 now (`SwordArtImport`: up to 4096);
+  (3) **the faces in their true colours**: both cut round into one texture (`SwordPortraits.Atlas`,
+  `Resources/TunduPortraitAtlas.shader`), the batch's second texture (drawn by IMGUI they came out pale on the box);
+  (4) **the see-through hero**: its hair one glassy volume (Tundu/AthleteGhost's `_GhostHead`: the hair's normals out from
+  the head's middle; the head's place is the chibi's `HeadPosition`), its sword and shield marking the stencil so the
+  ghost leaves them solid (Tundu/Athlete's opt-in `_StencilPass`, the ghost's `_StencilComp`; runtime copies of the
+  materials), the heater shields' backs wooden (`swords.py` `back_region`: they took the rim's silver and read from
+  behind as a blank white card); (5) **the places**: the clouds rebuilt (`places.py`: cumulus heaped from puffs lit as one
+  volume, sky islands with strata, trees and streaked waterfalls, temple columns some broken with rune bands, a ruined arch
+  of wedge stones with a glowing keystone, the Dragon's peak a slim spire far behind, sky lanterns kept out of the
+  camera's way), the castle's torches and lamps baked into the stones' colours and glow at the vertices (`Lights`,
+  `box_grid`: the walls on grids so the light has vertices to land on); (6) **the crowds**: the chibis in each place's
+  clothes (`art/sword/crowd.py`: the village's tunics, straw hats and headscarves; the pirates' stripes, bandanas,
+  tricorns, eye patches and red beards; the castle's knights, hooded townsfolk, a lady and a lord; clapping and cheering,
+  Sporte!'s atlas layout, `Resources/sword_crowd_<place>.png`, loaded by `SwordWorld`); (7) **feel**: a hit-stop on every
+  impact (0.04-0.16 s: the duel's clock nearly stops, the sparks fly on), a shockwave ring on big blows, the super's focus
+  lines and a white flash, a glint at the end of every wind-up (the tell's moment, earlier on Easy), footwork (shuffling
+  steps when pushed back or stepping in), a fencer's salute in the intro, and **faces that change, blink and turn**
+  (their faces grin on a wind-up, look sad when cut, cheer when they win; every chibi's head and face bones work since
+  2026-11-26: see the chibi bullet); (8) **music**: each place its own
+  arrangement of the duel's tune (`tools/music/sword_songs.py`): the lake keeps "Dueli mbi Ujë", the cove "Dueli në Gji"
+  (a pirates' hornpipe: tin whistle, nylon guitar's boom-chick, steel drum, bongos), the castle "Dueli në Kala" (a noble
+  minor march: the flute low over a dulcimer, bells, a strings pad, a snare), the clouds "Dueli mbi Re" (the finale, a
+  step higher: whistle and xylophone in octaves, a choir pad, glockenspiel, harp sweeps), all at the lake's loudness
+  (-14.7 dB RMS). Also: `ColourOf` keeps the opponent's colour (its look was made every frame: ~3.5 % of the box's main
+  thread), PerfLab `hud=off` (the HUD's cost). Tests: EditMode 34 unchanged, PlayMode `SwordGameTests` 5/5 (screenshots
+  in the new style). **Seen on the box after it and fixed** (2026-11-26, `unity/captures/box-sword/polish-final`): the
+  camera glided from behind the hero to the winner's front past its head (a cut now: `Shot.Winner` in `Cuts`); the
+  crowds' quads in a row lay in one plane and z-fought where the chibis' big heads overlap (speckled blocks): Sporte!'s
+  `Fans` now steps neighbours 3 cm apart in depth (each seat by its place in the file, the same people on the same
+  seats: Sporte!'s, Superboks!'s and Gara!'s crowds too); long names read as one word ("KALORËSII DRAGOIT"): the lettering's
+  word space 0.3 → 0.45 em (all three checked on the TV). **On the box** (docs/hardware.md "Shpata!'s console polish on
+  the box"): uncapped at a pinned 300 MHz with a person's NPU load the map 38.0 fps (the overhaul 38.6), the lake 42.6
+  (45.8; 48.8 without the HUD), the bay 40.7 (42.9), the castle 41.8 (44.4), the clouds 45.6 (50.7), the split screen
+  32.3-36.8 in a duel (32.0); as it runs (the 30 fps cap, clocks free, 69-75 °C) the map, the lake and the castle 29.9 (0.6-0.7 %
+  of frames late), the clouds 30.0, the split screen 29.2 with two 10 s windows of the duel at 27.2-28.0 (11-20 % late,
+  the GPU at 200-300 MHz; the overhaul's 29.9-30.0). The HUD is ~3 ms of a frame at a pinned 300 MHz: the levers are
+  `TunduHudBatch`'s per-pixel `pow()` back to sRGB on the gamma-blend path (a sheet imported linear skips it), the
+  bridge's 24 planks drawn over the board one by one, the split screen's resolution. The box runs this build
+  (`builds/android/Tundu.apk`, 2026-11-26 02:40; the one before the overhaul and polish:
+  `builds/android/Tundu-2026-11-24-before-sword-overhaul.apk`). **Not yet**: the split screen back to a steady 30 in a
+  duel on a hot box; the user's and a child's look and play test (the lettering, the HUD, the faces, the four songs); the
+  Albanian (`SwordStrings`, as listed above).
 - **Superboks! (game 6; replaced Fluturo! on 2026-11-18; overhauled 2026-11-19 evening, user: "i need a complete
   graphics and gameplay overhaul of the boxing game, to make it production ready and fun like the wii box game. keep in
   mind the performance of the box, and dont over AI it, keep it well designed. i also dont like first person
@@ -545,6 +797,91 @@ The user writes informal English, wants clear recommendations rather than option
   the editor with the box's delays (Temp/moveit_dress_look.txt starts Vishu! in a look, editor only). **Not yet**: the
   user's play test on the box (the 67 ms extra picture delay; the cursor on the delayed hands; the mirror's look and its
   GPU cost there; the new art at TV distance), the Albanian of `Undo` "Rikthe" and `LookBack` "U rikthye pamja!".
+  **Console polish (2026-11-23, user: "do a complete polish of the vishu game. graphics animation music effects models. i
+  want it to be a game ready for production for a console. keep in mind the performance of the box. see other games
+  critically acclaimed and match so that it doesnt look like an AI game").** Researched first: Style Savvy (the genre's
+  acclaimed series: an airy boutique, its music "breezy bossa nova and light jazz" under catchy melodies, contests judged),
+  Infinity Nikki (its presentation praised; an outfit changes in a flash, not a long sequence), magical-girl
+  transformations (light, ribbons of sparkles, a swell), Dance Central's Kinect menus (forgiving, big targets, teach the
+  move), Dress to Impress (a theme, a timer, the runway, stars), Barbie's Kinect Dream Closet, purikura (the photo as a
+  keepsake), a TV talent show's panel with paddles. The box's screenshot showed why it read as an app: the doll pasted over
+  a grey, grainy living room, dark translucent panels with coloured circles. **Now a magic boutique**, art as code in
+  **`tools/dress/hud_art.py`** (the house style; two sheets: `dress_ui.png` the mirror, `dress_show.png` the show (the HUD
+  batch's second texture); `boutique.png`, `stage.png`, `dress_fx.png`; `hud_mock.py` lays the mirror screen out with the
+  game's numbers for a look before Unity): (1) **nobody in front: the doll poses in a painted boutique** (a striped wall, an
+  arched alcove with string lights and sheer curtains, a rail of dresses, shelves, a plant, pendant lamps, a pedestal; the
+  camera picture isn't read at all) in a routine (`DollPoses`: a hand on her hip, three-quarter turns each way passed to the
+  rig as her turn (never past ~35 degrees: her face is part of her head's art), a wave, the runway's star and heart, a bow;
+  ~26 s); (2) **someone steps in: the mirror wakes up** (their outfit rises onto them with the transformation's light) and
+  **they stand in the boutique**: Tundu/Mirror's `_Backdrop` with `_RoomBackdrop` 1 replaces the room (its blurred light
+  shades it a little), the camera picture only inside the body's own shape (`_TunduBodyMask`) and `_HaloKeep` 0.3 of the
+  widened ring (hair, sleeves); where only the boutique shows the camera picture isn't read; on the stage `stage.png`
+  (velvet, bokeh, a lit catwalk) instead (PerfLab `boutique=0` = the room as before); (3) **the HUD** (`DressGameHud.cs`,
+  three batches: under the item thumbnails, over them, over the photos): a white-lacquered vanity frame with gold beading
+  and warm bulbs (a light runs down them when something is put on), the logo "Vishu!" in our candy lettering, the
+  categories as jewels in gold bezels on a lacquered strip (the chosen one grows, a halo turns), the items in cameo frames
+  (the worn one glows, a gold star sticker, its colours as fabric dots; the column flips in after a category change), the
+  category's name on a satin ribbon under the items, the actions as charms hanging from the frame on chains (a wand, a
+  gift, a star rosette, a camera, an empty hanger; undo, ready, a hand mirror) that swing when a hand arrives and when
+  pressed, paper tags, a star pointer per hand with a sparkle trail, a ring of gems filling round a held button, the
+  toast on a ribbon, a title card, the 3-2-1 on a jewel, the photo as a polaroid flying into an album; (4) **the show**: a
+  roulette of theme cards slowing onto the theme (a drumroll, ticks, the reveal on a burst), the stopwatch while dressing
+  (it shakes and blushes in the last ten seconds), the stage (velvet curtains opening, swags, two sweeping spotlights, the
+  audience's silhouettes with phones up, camera flashes, a flash storm and a cheer when a pose counts), pose cards like
+  Just Dance's (a girl's pictogram on a violet card), "Bukur!" on a sticker burst, **the judges in 3D** (`DressJudges`:
+  drawn by the mirror's own camera through their lens since 2026-12-03, below; Mimi and Lumi as chibis (cat ears and heart glasses; bunny
+  ears and round glasses), Dino from Vrapo! with its clips; each in turn thinks (a hand to the chin, a drumroll), raises a
+  paddle with their stars (their little voice, a clack, the stars counting up), cheers, claps or nods, their remark in a
+  speech bubble; the desk and paddles are the HUD's; a chibi is turned through a holder, as in Lunapark!: its own root
+  keeps its import turn), **the results as a magazine cover** (the runway photo's portrait crop, the masthead, "Numri
+  special: <theme>", the judges' words as cover lines, the stars on a sticker, a barcode; `jingle_cover`) and **a gift
+  box** opening on a new magic fabric; (5) effects (`DressFx`): the transformation for Surprise and the mirror's wake-up (a
+  band of light rising up the body, sparkles spiralling round it, each piece popping in as it passes: `RiseAt`), a burst
+  from every pressed button, the hands' trails, the particles redrawn with shading the tint keeps; (6) **music**
+  (`tools/music/dress_songs.py`): "Butiku i Yjeve" (`dress.ogg`, a breezy bossa in F, 112 BPM, 81 s in sections),
+  "Sfilata" (`runway.ogg`, a four-on-the-floor strut, A minor to C, 120 BPM, 60 s), `jingle_cover`; sounds
+  `dress_drumroll`, `dress_reveal`, `dress_paddle`, `dress_mimi`, `dress_lumi`, `dress_dino`, `dress_cheer`. Shared code
+  touched: `HudBatch` (`Picture`: either texture, turned about any point; `Nine(..., fromSheet)`), Tundu/Mirror. The scene
+  (`BuildDressScene`) gets the sheets, the backdrops, Vrapo!'s Dino (`Hero.mat`) and a flat ambient for the judges.
+  Pieces stretched across the screen (the frame's edges, the ribbon's middle, the white fill) sample only their middle
+  (`DressGameHud.Stretched`): a 64 px tile stretched ~25 times smeared its cut end and the sheet's gap into a faded
+  stripe at every corner of the frame on the TV. PerfLab **`show=walk|judges`** holds that part of the show on the screen
+  for measuring (it loops and never reaches the results: nothing saved); `stagehide=spots,audience,curtains,valance`,
+  `judges3d=0` and `judges=full` price the show's pieces, `judgescam=overlay` draws the judges with their own camera as
+  before 2026-12-03. Tests: EditMode 26 (`DollPosesTests` new;
+  `DressArtTests` checks both sheets), PlayMode `DressGameTests` 5, 6 since 2026-12-03 (new screenshots `dress_intro.png`,
+  `dress_transform.png`, `dress_show_roulette.png`, `dress_show_theme.png`, `dress_judges_first.png`,
+  `dress_results_gift.png`). **On the box** (2026-11-24, docs/hardware.md "Vishu!'s console polish on the box"; held at a
+  hot box's clocks, the CPU at 1.416 GHz and the GPU at 200 MHz, uncapped, fake_sender's player): nobody in front 13.2 ->
+  23.9 fps (the boutique alone, the camera picture not read), the mirror with a player 13.8 -> 14.0, the runway 12.6 and
+  the judges 11.4 (after drawing the beams as their cone, `HudBatch.Corners`, and the judges as the low-detail chibis);
+  as it runs (the 30 fps cap, 76-82 °C) the doll 29.9, the mirror 29.1, the runway 27.2, the judges 26.9 (their main
+  thread was URP rendering a second camera: since 2026-12-03 the mirror's camera draws them, below). Also fixed:
+  fake_sender's `BODY_MOTIONS` (`sway`, `tiptoe`, Kap!'s `arcade_steps`), lost in 5bc17ca, so every script using them
+  (`idle`, `place`, `arcade_catch`) crashed at that step; with them back, Kap!'s test catches 11 and `GesturePipelineTests.IdleFidgeting_TriggersNothing` runs its whole script and fails with one false bowling throw (2 of 2 runs: `UnderhandThrowDetector`'s old flake, not investigated). The box runs this build (2026-11-24 evening; the one before the
+  polish is `builds/android/Tundu-2026-11-23-before-vishu-polish.apk`). **Not yet**: the user's play test (the boutique
+  round the player with the real camera and its halo, the judges, the music), a hot box as it runs (81-84 °C), the
+  Albanian (`DressStrings.CoverIssue` "Numri special: {theme}"; the songs "Butiku i Yjeve", "Sfilata", "Na Kopertinë"),
+  fonts (Fredoka/Nunito would lift every word: downloading them needs the user's OK).
+  **The judges through the mirror's camera (2026-12-03**, from the performance pass: the judges were Vishu!'s slowest
+  screen, 16.4-16.5 fps at a hot box's clocks, URP ~42 % of the main thread with their own overlay camera in the stack;
+  docs/hardware.md "Vishu!'s judges through the mirror's camera"). While they show, the mirror's camera takes their lens
+  (perspective, 24 degrees), placed so the clothes' plane (z 0) shows exactly as through the orthographic camera, the
+  picture's quad behind it drawn that much bigger (`DressGame.FitCamera`, `DressJudges.Frame`); their little world (they,
+  their light, their lens's place) turned, scaled 100x and put in front of it with their lens on the camera: the same
+  projection and light. They draw last (material copies at queue 3200: the picture, the clothes and the sparkles draw
+  with ZTest Always or no depth; Dino's copy with `_Curve` 0), the camera sorts transparent things along the view
+  (`TransparencySortMode.Orthographic`), and it's orthographic again when they go. PerfLab `judgescam=overlay` (or
+  `DressJudges.OldWay`) draws them the old way. New PlayMode test `Judges_DrawnByTheMirrorsCamera_LookAsThroughTheirOwn`
+  (frames new, old, new, at rest and with a paddle up: the same round the judges with a pixel's shift allowed (their edges
+  land up to a pixel apart: the old way's floats 60 km out were ~0.8 px coarse); one camera; `dress_judges_way_*.png`).
+  **On the box** (`unity/captures/judges-20261203/boxrun.sh`, the old way by `judgescam=overlay` in the same build): the
+  same judges in screenshots of both ways; at a hot box's clocks (GPU 200 MHz, CPU 1.104 GHz, uncapped, the NPU loaded
+  like one followed person, lite, alternating) **16.5 -> 17.4 fps** (3 runs each, +5.5 %), main thread 28.6-28.9 -> 22.3-22.7
+  ms, render 14.9-15.6 -> 12.6-12.8 ms, the app's CPU 141 -> 133 % of a core; still GPU-bound there. That build carried the
+  YUV session's camera change (YUV off by default: RGBA frames as before), its `libtundupose.so` rebuilt from the current
+  `cpp/` with the user's OK (its Java called natives the 2026-11-21 library lacked); the box got its own build back after (build 5 of the performance pass).
+  **Not yet**: the judges as they run (the 30 fps cap, clocks free).
 - **Tenis! (7th game, 2026-10-20/21, user: "a tennis game, like the wii games tennis one"; since round 5 (2026-11-07,
   near the end of this bullet) the toys run to the ball by themselves, the ladder is three difficulties with a single
   match or a tournament, the camera is steeper with a view from above, and the shadows and effects are new; since round
@@ -1107,86 +1444,186 @@ The user writes informal English, wants clear recommendations rather than option
   a live race (the scripted player over Wi-Fi, Easy, the coast) a steady 30 fps (29.9-30.0, 0-0.7 % of frames late, main
   thread 12-16 ms) at 76-77.5 °C with the GPU at 700 MHz, 49-66 % busy; the split screen (versus, two scripted players)
   28.0-29.5 fps, 3-12 % late, at 79-80 °C (main and render threads ~21-25 ms: two cameras and two HUDs; the chibis are
-  low-detail there already; Tenis!'s and Volejboll!'s split screens measured 26.5 and 25.7-27.4); a 0.4-0.6 s stall as a
-  run starts (the new opponents' chibis are built then); over Wi-Fi every move's age hits `KartGame`'s 0.35 s cap (the
+  low-detail there already; Tenis!'s and Volejboll!'s split screens measured 26.5 and 25.7-27.4); a stall as a run
+  starts (2026-11-25: 1.35-1.42 s, two thirds of it the new drivers' chibis; since the chibis' fix (the chibi bullet's
+  "Making a chibi is cheap") 0.6 s on the dino track, the drivers 89 ms of it: the rest is the track's build, `SetTrack`
+  → `KartWorld.Build`, plus a 333 ms gap in the dino track's intro); over Wi-Fi every move's age hits `KartGame`'s 0.35 s cap (the
   laptop's clock differs from the box's; with the box's own camera they share one). The box runs this build (2026-11-08
   23:00), its Gara! menu back on 1 LOJTAR.
-- **Lunapark! (game 11, 2026-11-09, user: "check arcade type games I can include in my console; present options based on
-  Nex, Wii, Kinect etc., then we decide", then chose "Arcade hall").** Researched first: Nex Playground (Party Fowl, its
-  #2 of 2025: quick minigames in a party; its fruit slicing, #6), Kinect (Adventures' Reflex Ridge and Space Pop, Hole
-  in the Wall), EyeToy Play (Kung Foo, Keep Ups), Wii (Carnival Games' booths and tickets, WarioWare's poses). Offered:
-  an arcade hall of short machines, a rhythm game, a magic mirror, a fun fair; the hall was chosen. **A fun fair at
-  night with six booths, each a minute of one move the camera reads well**, played over the mirrored camera picture
-  (framed on the player like Vishu!, then held still while a booth plays: `ArcadeStage`; each player's stage fixed where
-  they stand when the countdown starts, `Lock`: origin at the hips, unit a torso length; every part followed on the
-  camera clock, a `HandInterpolator` each on the raw samples; the booths' rules filter the glitches themselves):
-  **Godit!** (whack-a-mole in the mirror, after EyeToy's Kung Foo): seven grass islands within arm's reach (high left,
-  above the head, high right, out at the shoulders, low by the hips; none in front of the chest, where the pose model's
-  wrists jump), any hand on a mole bonks it (10, x2 after 4 in a row, x3 after 8, x4 after 12), golden moles 30,
-  hedgehogs from the 10th second (-20, a 0.6 s daze); a hand left in a hole bonks the next mole there only when it moves
-  (> 1.2 torso lengths/s) or comes back in; a one-frame glitch into a hole is nothing. **Fruta!** (Fruit Ninja; the
-  deleted fruit game's name came back for it): fruit thrown up in arcs around the player, a hand moving >= 2.2 torso
-  lengths/s through one slices it (0.12 of slack), 3+ in one swipe a combo, golden star fruit 30, bombs from the 8th
-  second (-30, a 0.8 s daze, only with the hand that fast two frames running), the throws quicken. **Muri!** (Hole in
-  the Wall, Reflex Ridge): a wall with a person-shaped hole comes at you (`WallRules.Poses`: 17 shapes of arm bones from
-  hanging, legs apart, a squat, a hole off to a side = step there; easy first, harder in the last thirds); the best
-  match from 0.5 s before it arrives to 0.15 s after counts (the camera's lag), a limb within 40 degrees of its bone (30
-  by the minute's end), three quarters of the checks pass (60), all perfect (100), +10 a streak; the hole cut by
-  `Tundu/Wall` from a distance field rastered from the pose's capsules (`WallMask`), its edge lighting where the limbs
-  match; two players: a hole each, no step walls. **Kap!** (the egg-catching games): sweets fall (candy, lollipops,
-  candy floss, golden stars), a basket at the waist follows the hips (the surest thing the camera reads; the youngest
-  can play), bombs from the 10th second (-25, a shake), balloons at head height for a raised hand (40), x1..x3 (+1 per 6
-  in a row). **Zogu!** (Space Pop, Wii Fit Plus's bird): flap both arms to fly a bird over the fair (`FlapDetector`:
-  both hands down >= 2.5 torso lengths/s two samples running through a median of three; one arm, arms lowered slowly
-  (peak ~1.9) and glitches are not flaps; strength by speed; 30 and 15 samples a second), stars 10, balloons 25, rings
-  30, storm clouds from the 8th second (a 0.7 s tumble, no game over), two birds in one sky. **Topi!** (EyeToy's Keep
-  Ups): a ball falls onto the player and bounces off whatever part it meets (head, arms, hands, chest, knees, feet; a
-  balloon, then a beach ball, the last third a football), every touch sends it up at least a set rise and nudges it
-  toward the middle near the sides, head and feet worth most, touches in a row raise the points, the floor ends the run.
-  **A round**: how to play, a countdown, a minute (40 s in a party), the result: points, 0-3 stars
-  (`ArcadeProgress.StarsAt`), tickets (2 + 3 a star), a new best (one player). **Tickets win 8 plush toys** on the shelf
-  (dinosaur, teddy, bunny, kitten, unicorn, octopus, panda, duck at 10 / 30 / 60 / 100 / 150 / 220 / 300 / 400;
-  PlayerPrefs `arcade.progress`; nothing sold, nothing spent). **Festë** (party): five of the six booths at random, 40 s
-  each; one player a total (a best party), two players a star for each round's winner, more stars wins (points break a
-  tie). **Two players** side by side (`PlayerSlots`, the NPU's runs shared), each their own moles, fruit, basket, ball,
-  hole or bird, the booths narrower. **The hall** (`HallView`): a gradient sky with twinkling stars, the moon, a turning
-  ferris wheel with hanging cabins and blinking bulbs, tents, a string of lights, six booths under striped awnings in
-  their colours (the chosen one lifted and glowing, its awning's bulbs chasing), the prize shelf top right with the
-  tickets above it; ← → or a step to a side chooses a booth, ↑ ↓ the rows (1 LOJTAR / 2 LOJTARË, NJË LOJË / FESTË · 5
-  LOJËRA), both hands up or OK plays (remembered: `arcade.selected/players/party`). Keys without a camera: Godit! Q W E
-  A D Z C, Fruta! space, Muri! space, Kap! ← →, Zogu! space, Topi! ← →. **Art as code**: `tools/arcade/art.py` (Vishu!'s
-  `tools/dress/draw.py`: smooth shapes 4x supersampled, pillow shading, plum outlines, the brand's palette) → one sheet
-  `Art/arcade_sprites.png` (2048 x 2544) + `.json` (names, pivots) + `arcade_wall.png`; `--preview` →
-  `tools/arcade/out/sheet.png`. Drawn by `SpriteBatch` (dynamic quad meshes: sprites, additive glows, the HUD's sprites:
-  three draw calls) under an orthographic camera in HUD pixels (1080 high), particles in `ArcadeFx`, the words IMGUI
-  (`SportHud`); the skeleton mirror shrinks to 0.2 there. Music "Lunapark Lights" (`arcade.ogg`, the hall: a calliope's
-  whistle and glockenspiel over an oom-pah) and "Ticket Rush" (`arcade_play.ogg`, the booths), 8 `arcade_*` sounds
-  (bonk, ouch, pop, slice, wall, flap, boing, ticket). Scene `Games/Arcade/Arcade.unity` (`BuildArcadeScene`), home tile
-  11, `BoxGraphics` "Arcade" (scale 0.8 as the screen's resolution, no post, 30 fps, the pose model auto = full).
-  **Tests**: EditMode 25 (`ArcadeRulesTests` 9, `WallRulesTests` 5, `FlapRulesTests` 4, `KeepUpRulesTests` 3,
-  `ArcadeProgressTests` 4) with simulated players (lag, noise, timing), points in a minute: Godit! perfect 2850 / good
-  2480 / child 1160 / standing still 0; Fruta! 1335 / 1390 / a careless child 1255 / 0; Muri! perfect, good and child
-  (up to 33 degrees off) pass all 13 walls, still 0; Kap! 1875 / 1465 / 1005 / 90; Zogu! perfect 900, child 920, still
-  0; Topi! perfect 1950, child (hands) 2400, still 585 (the ball falls on a still player: under a star). Quick runner:
-  `A=unity/MoveItGames/Assets/Games/Arcade; tools/logic-tests/quick/run.sh --
-  $A/Scripts/{ArcadeBody,WhackRules,SliceRules,WallRules,CatchRules,FlapRules,KeepUpRules,ArcadeProgress}.cs
-  $A/Tests/Editor/*.cs` (~30 s). PlayMode `ArcadeGameTests` 9 (port 5024, video 5026/5027), each booth played by
-  `fake_sender --script arcade_*`: the hall (`arcade_hall.png`, `arcade_hall_party.png`: the rows, the bests, the
-  tickets and plush), Godit! (blind pecks at the holes in turn: 5-6 moles a run, `arcade_howto.png`,
-  `arcade_countdown.png`, `arcade_whack*.png`, `arcade_results.png`), Fruta! (25-27 sliced, `arcade_slice.png`), Muri!
-  (a held Y passes 6 of 6 Y walls, all perfect, `arcade_wall_far/near.png`), Kap! (a 3 s sway catches 4-6,
-  `arcade_catch.png`), Zogu! (44-46 flaps, the bird up to 0.94, `arcade_flap.png`), Topi! (10-12 touches,
-  `arcade_keepup.png`), two players each bonking their own moles (`--script arcade_duo --alternate`, `arcade_two*.png`),
-  a party of five to its end (`arcade_party_*.png`); `HomeScreenTests` (eleven tiles) passes too. **On the box**
-  (2026-11-09 evening, docs/hardware.md "Lunapark! on the box"): the hall a steady 30.0 fps (main 10.5 ms, the GPU at
-  400 MHz 31 % busy), the booths with the camera picture 29.7-30.0 (0-2.4 % of frames late, main 12-16 ms) at 80-81 °C
-  with the full pose model following a person at 30 poses/s; someone in the room tried Godit!, Fruta!, Muri! and Kap!
-  with the box's own camera while it was measured (each left with Back after 5-53 s); no errors. The box runs this build
-  (APK 92.8 MB, 2026-11-09 21:50). **Not yet**: the user's play test and look (the booths' difficulty and speed, Muri!'s
-  tolerance (a simulated child up to 33 degrees off passes every wall), Topi!'s touches with the real camera's lag,
-  Zogu!'s flap threshold for small children), the Albanian (`ArcadeStrings`: everything, incl. the booths' names Godit!
-  / Fruta! / Muri! / Kap! / Zogu! / Topi!, "Lunapark!", "Festë", "Bileta", the plush names), the booths' thresholds with
-  real players (from simulated ones), two players and a party on the box.
+- **Lunapark! (game 11): a 3D fun fair with six arcade machines (reworked 2026-11-22, polished 2026-11-23).** History: built 2026-11-09 (the
+  user asked for arcade options "based on Nex, Wii, Kinect" and chose "Arcade hall"): six one-minute booths drawn as 2D
+  sprites over the mirrored camera picture (Godit! moles around the body, Fruta!, Muri!, Kap!, Zogu!, Topi! keep-ups).
+  Then the user: **"a complete rework of the lunapark game. i want a very stylized graphics in 3d. i want the game
+  production ready. godit should only be horizontal with the hitting, topi doesnt work correctly it never falls, maybe
+  replace with a better arcade game. muri is fine but the animation of the walls is wrong. make the whole lunapark like
+  arcade games of production ready systems. find inspiration from similar systems ... designed for production"**.
+  Researched: Nex Playground's Whac-a-Mole (its first Active Arcade game, 1-2 players, hazards that cost) and its 2025
+  top ten (Party Fowl's minigames, Fruit Ninja), the real Whac-A-Mole cabinet (Bob's Space Racers: five holes in a row,
+  waist-high, a tethered mallet), Kinect's Hole in the Wall (a shadow avatar, a wall pushing you into a pool; reviewers:
+  "orange or red even when they seem to fit": be forgiving), Fruit Ninja Kinect (praised for the crunch of a slice,
+  clumsy gesture menus), Carnival Games (its hub of generic tents felt drab, games better inside; tickets need a use),
+  arcade basketball (Pop-A-Shot / NBA Hoops: rounds of 40-60 s, bonus time, a moving hoop). **Now** (code
+  `Games/Arcade`, art `art/arcade` + `tools/arcade/hud_art.py`):
+  **The fair** (`art/arcade/fair.py`, Blender headless, Superboks!'s kit style: no textures, every vertex its colour with
+  baked AO in alpha, uv0 = (bulb chase group, glow); `Lunapark.fbx`, 16 pieces, ~93k vertices): the midway at the blue
+  hour, seven striped stalls in a row facing the camera (x -15 .. 21, 6 m apart: Godit coral, Fruta leaf, Muri grape, Kap
+  sky, Zogu sun, Koshi orange, the prize counter pink), each with a scalloped awning, candy-striped posts with globes, a
+  navy marquee with chasing bulbs and its mascot on top (a mole in a hard hat, a melon slice, a posing figure in a frame,
+  a wrapped candy, a bird, a basketball, a teddy), the paved midway with pools of lamplight, lamp posts, string lights
+  overhead from tall poles, trees, benches, the ferris wheel (`Wheel_Rim` turns, 16 `Wheel_Cabin`s hang upright), the
+  carousel (`Carousel_Ride` turns), the big top, hills with the town's lit windows, the moon, the sky dome. Shader
+  **`Tundu/Fair`** (Tundu/Arena's light at the vertices, its globals `_Fair*` set by `ArcadeWorld`; the marquees' bulbs
+  chase by group: `_ChaseRate` per renderer, the chosen stall fast; `_Tint`, `_Flash` per renderer).
+  **The things** (`art/arcade/items.py`, `LunaparkItems.fbx`, pivots at the origin): the whack cabinet (5 holes, a small
+  one for two), moles (hard hat; gold with a crown; dizzy faces), the hedgehog, a foam mallet, 8 fruit + 6 halves (cut by
+  bisect, the flesh face), a juice splat, sweets, the basket, the candy cloud, balloons, the gold star, the bomb, two birds
+  with separate wings, the ring, the storm cloud, the flight's three scenery strips, the basketball machine, the hoop,
+  the ball, the wall's padded frame, the **8 plush prizes in 3D**. `python`: `blender --background --factory-startup
+  --python art/arcade/build.py -- --fair --items --ao --preview --export` (~10 s; previews in `art/arcade/previews/`,
+  gitignored); `art/arcade/arcade.json` = each piece's triangles and vertices.
+  **The player is their chibi** (`ArcadeAvatar`: CapKid, player 2 HeadphonesKid), posed from the body every frame: facing
+  the camera it's a mirror (the player's left arm moves its right one, same side of the screen), the arms by their two
+  angles (or reaching for a point: the mallets, the blades), the lean, the hips sliding it, squats and legs apart, faces
+  by events; **its upper arms scaled 1.4** (the kit's arms are shorter than its head is wide: a Y went into the head) and
+  lit per vertex. No camera picture any more (`ArcadeStage` tracks in stage units only; `CameraFeed` not requested).
+  **The hall** (`ArcadeGame`, `ArcadeGameHud`): the camera glides along the midway to the chosen stall (← → or a step),
+  the chibi walks there and mirrors the player; past the last stall the **prize counter** with the plush won on its
+  shelves (the others dark: still to win); ↑ ↓ the rows (players, one game / party); hands up (or OK) plays: the camera
+  **swoops into the stall** (`Shot`s per booth, eased). HUD in one `HudBatch` draw from `arcade_ui.png`
+  (`tools/arcade/hud_art.py`, reusing `tools/arcade/art.py`'s drawing as a library): the stalls' names over their
+  marquees, the chosen stall's card (icon, what you do, best, stars), arcade score plates (navy and gold, chasing bulbs),
+  the clock, points popping where won, banners (a ribbon), the countdown on a sunburst, the how-to card with a little
+  figure doing the move, the results card with stars, tickets, the "new best" ribbon and the plush won.
+  **The booths** (`BoothViews.cs`):
+  *Godit!* (`WhackRules` rewritten): the cabinet's **five holes in one row** (x -1.2 .. 1.2 torso lengths; the columns
+  touch, the outer ones reach 0.45 further), a mole is bonked by **bringing a hand down onto it**: the hand's height
+  (median of three samples) crossing `TableY` 0.55 (belly) on the way down, over its hole; it must be lifted past the line
+  again to strike again (a hand resting low and a sweep low bonk nothing); a strike on an empty hole is just the table
+  (`Thunk`, no cost); golden moles x3, hedgehogs from 10 s (-20, a 0.6 s daze), x2/x3/x4 for moles in a row, **the last
+  10 s are the frenzy** (quicker moles, points doubled, banner). Front view from above: the chibi behind the cabinet, a
+  foam mallet in each mitten (the polish round below).
+  *Fruta!* (rules as before): fruit tossed from behind the counter in front of the chibi, its hands glowing blades
+  (trails), cut fruit falls in two 3D halves, juice splats the round board behind.
+  *Muri!*: **the walls are 3D**: they rise at the gate at the end of a runway behind the stall's doorway and come down
+  it at the chibi, the hole cut by a distance field from the **chibi's own silhouette** in the pose; through it, the
+  wall goes on and **topples into the pool**; not through, it **shoves the chibi into the pool** (it pops back on the
+  platform). Staged like the TV show since 2026-11-23 (the polish round below: the chibi's back to us, facing the wall).
+  The chibi's **raised arms are drawn splayed out** (`ArcadeAvatar.Splay`: 110-180 degrees squeezed into 110-135,
+  everywhere it mirrors and in the holes alike; the rules check the player's real angles): straight up they stayed inside
+  its big head's outline and those holes were just the head. The heart pose (hands over the head, impossible for a chibi)
+  is now the teapot (one hand on the hip, the other arm flexed).
+  *Kap!* (rules as before): a candy-floss cloud drops sweets, the basket at the chibi's belly (a strap), balloons at head
+  height; the gumball machine and jars behind.
+  *Zogu!*: the flight in its own sky (z 400): the players' 3D birds with flapping wings, stars, balloons, rings, the
+  fair's obstacles since 2026-11-23 (the polish round below), the fair passing below (tiled strips: tents and trees and a
+  little wheel and string lights, hills with the town).
+  *Koshi!* (**new, replaces Topi!**; `HoopRules` + `ShotDetector`): the arcade basketball machine, seen from behind the
+  chibi over its right shoulder: a ball always in its hands, a **quick set shot** (a hand or both rising >= 1.6 torso lengths/s two samples
+  running, median of three, ending 0.15 above the shoulders; re-armed when the hand is back at the shoulders) throws it,
+  **aimed by where the hands went up** (both from the shoulders' middle, one hand from its own shoulder: one-handed
+  straight up is straight; 0.75 torso lengths aside = the hoop's whole way), the next ball 0.45 s later; the hoop stands
+  still the first third, slides side to side, then the **bonus** (quicker, 30 a basket instead of 20); swish (within 0.12
+  of the hoop: +5), clean (0.32), off the rim in or out (0.5, half each), else an air ball; **3 in a row = on fire**
+  (double points until a miss). The ball flies to where the hoop will be (`Predict`), through the net, off the rim, or
+  short, then rolls back down the lane; an aim marker glows on the backboard.
+  Two players: two cabinets / machines / chibis side by side; Muri! one wall with a hole for each. Progress save **"v2"** (an
+  old "v1" keeps its tickets and bests, Topi!'s best isn't Koshi!'s). Stars: Godit! 500 / 1300 / 2600, Koshi! 400 / 900 /
+  1500. New sounds `arcade_splash`, `arcade_rim` (tools/music/sfx.py). PerfLab: **`booth=0..5`** plays that booth round
+  after round by itself (the keyboard's stand-in presses its own keys, `KeyBody.Auto`; nothing saved; `players=2` runs
+  two players' booth with nobody), **`stall=0..6`** chooses a stall in the hall. Godit!'s spare mallets hang on a
+  pegboard (they floated). **On the box** (docs/hardware.md "Lunapark! in 3D on the box"): uncapped at a pinned 300 MHz
+  with a person's NPU load, live rounds: Godit! 55.6 fps, Fruta! 42.6, Muri! 43.9, Kap! 43.1, Zogu! 56.4, Koshi! 47.0, the
+  hall 46.1 (after cutting its bulbs, cabins and trees: as it ran on a hot box it had been 27.6-28.9); as it runs every
+  screen 29.5-30.0 at 73-82 °C, two players 29.8; no errors. The box runs this build (2026-11-22 ~18:10; the one before
+  the rework is `builds/android/Tundu-2026-11-22-before-lunapark-3d.apk`).
+  **The polish round (2026-11-23, the user: "lunapark got a massive update. but it still isnt enough. i want it with better
+  graphics, no bugs, and improvements in gameplay. for example: in godit, the hammers are not being held correctly. in muri
+  i need to make more defined the silhouette and more challending for multiplayer. in zogu need some physical looking
+  obstacles and not clouds, need to make it more challenging in multiplayer. there are many other visual bugs and
+  improvements needed to make it look more polished and prod ready, and less like an ai made game").**
+  *Godit!'s mallets* (`WhackBooth.Mallet`): the hand leads now. Before, each mallet was put over the row first and the
+  short arm reached for its handle and fell short: the mallets floated beside the mittens, their heads struck with their
+  sides. Now the head wants to be over the row where the player's hand is and **as high above the table as the hand is
+  above the strike line** (a resting hand lays it on the table; a strike brings it down at once: the camera's hand may be
+  past the line already), the arm reaches for the grip a handle's length back toward the shoulder (as far as it goes), and
+  the mallet is put **in the mitten from where the hand got to**, its handle pointing at the head's spot, **its face turned
+  down**; the chibi bows over the cabinet, steps toward where the mallets reach (`ArcadeAvatar.Nudge`; the outer holes
+  are beyond a chibi's arm from the middle) and leans that way (`ArcadeAvatar.Bow`). The heads rise at most 17 cm with the
+  hand (higher, they came up in front of its face); the mallet's handle is longer (the grip at 0.67 of the mesh's height:
+  `WhackBooth.Grip` and items.py's `mallet` in step) so it shows between the mitten and the head. **The camera** is in
+  front, above and a little to the right: straight on, the handles pointed at it and the mallets read as red cylinders at
+  the fists (the side and top views showed them held right all along). PlayMode `Whack_TheMalletsAreInTheMittens_SeenFromTheSide`: the grip within 4 cm of a mitten in
+  every frame of strikes along the row (0.0 cm measured), screenshots `arcade_whack_side.png`, `arcade_whack_above.png`.
+  *Muri!, staged like the TV show*: the chibi stands on the platform's edge **facing the gate, its back to us** (solid: the
+  see-through ghost and the outline pass are gone), the pool behind it; the camera behind the pool over its head; the walls
+  come at it **with the holes in plain sight all the way**. A wall stops a hand's breadth in front of the chibi until the
+  rules' check, then goes on: through, the chibi **slips into the hole's exact shape** as it passes (`WallBooth.Assisted`:
+  the player's body blended into the pose, a little already while the shape is held, so nothing pokes through the wall)
+  and the wall topples into the pool; not through, it **shoves the chibi backward into the pool**. The wall is a pale foam
+  panel (`arcade_wall.png` redrawn: lilac-white, a grape foot with gold stars) and each hole has **a crisp dark lip** in
+  its player's colour (deep violet for one; coral and sky for two), green while the shape is held, gold when exact, a dark
+  line and a soft shadow round it (`Tundu/WallPanel` rewritten: one pass, the lip in metres, anti-aliased with `fwidth`;
+  `WallMask` rastered per capsule over its reach only, an RG16 texture (8 bits a channel) with each hole's owner). Muri!'s doorway, runway and gate are
+  as wide as the stall now (the 5 m two-player wall went through a 3.5 m doorway); walls 3.8 m (one) / 4.2 m (two).
+  **Two players** (`WallRules`): **each their own shape** (`Wall.Poses[p]`; 40 % of the time the other's mirror image:
+  `Mirrors`, new `teapot_b`, `zagzig`), the walls 12 % more often and 10 % quicker; still no side steps (two players fill
+  the picture). The HUD shows each player's shape under their score, in their colour.
+  *Zogu!'s obstacles* (`FlapRules` rewritten, 2026-11-23): the storm clouds are gone; from the 4th second the fair's things
+  are in the way: **striped tent poles** rising from below (`Zogu_Pole`: a lamp and a pennant at the head; over them),
+  **hot-air balloons** (`Zogu_HotAir0..2`, crisp gores: under them; they bob), **gates** of both (through the gap,
+  `GapHalf` 0.19 -> 0.15), a **slalom** from a third of the way in; **a line of gold stars always shows the way past**. A
+  bump knocks the bird back and down (`Bird.Push`), tumbling, **-10 and the chain**: stars in a row without a bump are
+  worth more (+5 every 5, up to +15). **Two players**: **each their own stars in their colour** (`Thing.Owner`;
+  `Item_StarCoral`, `Item_StarSky`; a pattern once for each at heights far apart, so their ways cross), gold stars (15)
+  and rings for whoever's first, **the birds bump into each other** (`Nudge`: the upper up, the lower down, at most every
+  0.9 s), obstacles 12 % more often, the flight 6 % quicker; a halo in each bird's colour. No clouds in the sky any more
+  (anything soft near the lane read as something in the way; the `Zogu_Clouds` strip is built but not shown). Stars now
+  450 / 850 / 1300 (with the chain). Balance (`FlapRulesTests`, simulated pilots that read the obstacles ahead and don't
+  flap into a balloon above them, three skies each): perfect 1420 points, 3.7 bumps a minute, 2.7 stars; good 1317, 4.0,
+  2.3; a child (smaller flaps, 15 % missed) 1145, 5.3, 2.3; standing still 0 (a bird on the ground bumps every pole); a
+  pilot always at the height its stars show bumps nothing (every obstacle has a way past).
+  *The rest*: **Koshi!** over the chibi's right shoulder (straight behind, its big head hid the lane); **Kap!**'s candy
+  cloud lowered into view and the camera with it, **a shadow under every falling sweet** showing where it lands;
+  **Fruta!**'s counter lowered 0.78 -> 0.6 (the chibi showed only its head) and the camera a little higher; **soft
+  shadows under the chibis** everywhere (`ArcadeFx.Shadow`: discs with their own falloff in one mesh; drawn with the soft
+  dot texture they hid under the shoes: its alpha only shows at its very middle); Koshi!'s points beside the hoop (over
+  it they hid the ball going in); in the hall the chibis stand on one line in front of the stalls (they stood in Muri!'s
+  pool) and up at the prize counter on its right (they loomed over its card before), walking a little quicker;
+  Fruta!'s round target board raised (its red middle sat right over the chibi's cap and read as a pom-pom); **the skeleton mirror only when the camera can't follow
+  the player** (the chibi is the mirror); the ticket plate's count and its line no longer overlap; the hall's hint on a
+  dark panel sized to its words, the results' and the party's next step on dark pills; the how-to's last line beside its
+  picture (it ran over it).
+  **On the box** (docs/hardware.md "Lunapark!'s polish on the box"; a hot box, 81-84 °C, the GPU at 200-275 MHz):
+  uncapped with a person's NPU load every screen 34.5-57.9 fps (Muri! for two the lowest), as it runs 29.9-30.0, no
+  errors. Its screenshots showed three bugs, fixed after but **not built or seen on the box yet**: Muri!'s chibi now goes
+  to its hole's middle as the wall passes (`WallBooth.Shape`; the wall went through a chibi whose player stood aside), the
+  hall's hint keeps clear of the chibis and the skeleton mirror (`ChibisRight`, `MotionDebugOverlay.CornerRect`), Kap!'s
+  gumball machine stands by the left wall (it read as a hat behind the chibi's head). The box runs the build before those
+  three (2026-11-23 ~12:52; before the polish: `builds/android/Tundu-2026-11-23-before-lunapark-polish.apk`).
+  **Tests**: EditMode 40 (`ArcadeRulesTests` incl. 7 for Godit!'s row: the balance (perfect 3910, good 3520, child
+  1240, still 0), one row, coming down bonks / resting and sweeping low don't, a one-frame glitch isn't a strike, the
+  empty table, the frenzy; `HoopRulesTests` 6: the balance with shooters aiming ahead / at the hoop / straight (1935 /
+  1025 / 905, still 0), a slow raise / hands kept up / a glitch are no shot, the aim, the hoop's slide without a jump,
+  fire, the prediction; `ArcadeProgressTests` +1 for v1 saves; since 2026-11-23 `FlapRulesTests` 10 (the balance over
+  three skies, every obstacle with a way past, a pole's bump, the balloon's shape, two players' own and gold stars, the
+  birds bumping, more obstacles for two) and `WallRulesTests` 7 (two players' own shapes, every shape's mirror)), quick
+  runner: `A=unity/MoveItGames/Assets/Games/Arcade;
+  tools/logic-tests/quick/run.sh -- $A/Scripts/{ArcadeBody,WhackRules,SliceRules,WallRules,CatchRules,FlapRules,HoopRules,ArcadeProgress}.cs
+  $A/Tests/Editor/*.cs` (~10 s). PlayMode `ArcadeGameTests` 11 (port 5024): the hall, the midway, the prize counter
+  (`arcade_hall*.png`, `arcade_prizes.png`), each booth played by `fake_sender --script arcade_*` (`arcade_whack`
+  strikes along the row: 11-18 moles in 30 s; `arcade_hoops`: set shots, 26 of 30 in; Muri! 6 of 6 perfect; Kap! 3-9
+  (the scripted steps don't aim; the test seeds its round: `ArcadeGame.Seed`);
+  Zogu! ~45 flaps (the scripted bird hugs the ceiling: 0-3 bumps); Fruta! ~30 sliced), two players' moles, a party to
+  its end; since 2026-11-23 `Whack_TheMalletsAreInTheMittens_SeenFromTheSide` (the keys' stand-in strikes the holes in
+  turn: each mallet's grip within 4 cm of a mitten every frame; `arcade_whack_side.png`, `arcade_whack_above.png`) and
+  `TwoPlayers_Muri_EachTheirOwnHole_Zogu_TwoBirds` (`arcade_two_wall*.png`, `arcade_two_flap.png`). **Not yet**: the
+  user's and a child's play test (above all: Godit!'s strike line at belly height, the mallets' feel and the 3/4 camera;
+  Koshi!'s set shot and aiming at the sliding hoop with the camera's lag; Muri! from behind (does slipping into the
+  shape as the wall passes read as fair), the holes' lips at TV distance; Zogu!'s obstacles (are the gates fair at the
+  box's lag, the bump's cost); two real players in Muri! and Zogu!), the Albanian (`ArcadeStrings`: the new
+  HowTo/Hint/KeyHelp of Godit! and Koshi!, "Koshi!", "Shpërblimet", "FRENZI!", "NË ZJARR!", "Koshi lëviz!", "BONUS!",
+  "Pastër!", PrizesWon, PrizesHint, ToNext; since 2026-11-23 Zogu!'s HowTo "Mblidh yjet, shmang shtyllat dhe balonat e
+  mëdha!").
 - **Yjet! (game 12): explore a galaxy and find every planet (reworked a third time 2026-11-14/15).** History: planet
   hopping on one tank of star power, then a "toy galaxy" look (the user: "too much on the screen, no point, not
   immersive, everything far away"), then a music trip catching the melody's stars; the user on the music trip: **"not
@@ -1435,7 +1872,7 @@ The user writes informal English, wants clear recommendations rather than option
   medians 40 vs 31 px; beside the body 3.2 vs 2.5 %. Game-side fixes changed nothing (a median of three, stricter
   visibility 0.6 / 0.75, the tip extension faded on a short forearm) or made it worse (a jump gate). So **Zana! runs the
   full model** on the box (`BoxGraphics` "Fairy" `model: "auto"`; PerfLab `model=lite` to compare; `model=auto` from lite
-  doesn't switch back, use `model=full`). On the box (80-82 °C, as it runs, the game drawing by itself on Hard, the NPU
+  goes back to full since 2026-11-21). On the box (80-82 °C, as it runs, the game drawing by itself on Hard, the NPU
   loaded like one followed person, alternating): full 28.6-29.3 fps (5-9 % late, main ~17 ms, NPU part 21-24 ms, 30
   poses/s, 0 skipped) against lite 29.1-29.8 (1-6 % late, main ~15 ms). *Drawing*: the shapes on the screen to follow
   (`ShapeTrace`, the offers in `GardenRun`) are gone; **`SpellCaster`** cuts the wand's path into strokes (a stroke starts
@@ -1593,6 +2030,24 @@ The user writes informal English, wants clear recommendations rather than option
   and the box's frame rate (12k crowd quads in the stadium, up to ~9 skinned athletes, real-time shadows: measure, then
   thin the crowd or shadows if needed), fonts (Fredoka/Nunito would lift the HUD a lot: downloading them needs the user's
   OK), the sprint's computer runners on the bend (the race is all on the straight), replays.
+  **Far athletes in low detail (2026-11-28, on the box 2026-12-03; the performance pass's last lever, docs/hardware.md
+  "Sporte!'s far athletes in low detail")**: `Athlete_Low.fbx` (`art/sports/build.py -- --low --ao --preview --export`:
+  `athlete.DETAIL` 0.45 through `lod()` on every ring and segment count; the same rig, pieces, regions and occlusion, no
+  clips), a dressed athlete 4.3-5.1 thousand triangles instead of 18.5-24; on the box an athlete beyond `Athlete.LowBeyond`
+  (11 m, as `VertexLitBeyond`) draws it as a second skinned renderer on its own bones (merged once per set of pieces, the
+  same materials and property block), back to the full one 1.5 m nearer; PerfLab `athletelod=0` never, `=<metres>` from
+  there; `Athlete.EveryPlatform` turns the distance switches on in the editor (tests). In the football's opening shot the
+  athletes in view draw 61 thousand triangles instead of 141, and at a hot box's clocks (GPU 200 MHz, CPU 1.104 GHz,
+  uncapped, on off off on twice) it runs **16.75-16.98 fps instead of 14.97-15.20 (+11.7 %)**; the sprint the same both
+  ways: its line-up's runners stand ~7 m away, inside the switch, and as it's raced (the scripted runner over Wi-Fi,
+  `liveab.sh`: 18.95-19.05 against 18.90-18.95 fps, +0.4 %) the tracking camera follows the player's runner with the others
+  mostly out of the frame (not drawn anyway). Low and full can't be told apart at the TV's pixels
+  (the box's screenshots); forced on up close (`athletelod=1`) the low model is a little more angular at the arm and the
+  hair's edge. Note: with nobody in front both events wait at their first shot ("Kthehu para kamerës"), and so did the
+  performance pass's Sporte! numbers. Tests: EditMode `SportsRulesTests` 6, PlayMode `SportsGameTests` 4 (new
+  `FarAthletes_DrawTheLowModel_NearOnesTheFull`: the far athletes draw the low model on their own bones, the near ones the
+  full; `sports_football_lod_low.png` / `_full.png`). Scripts: `unity/captures/sports-lod-20261203` (`lodab.sh` the held
+  shots, `liveab.sh` + `boxrun.sh` the race: a whole box turn that takes and releases the lock and puts the box back).
 - **Chibi characters: the main characters for every game (2026-11-03, user, with a reference sheet of chibi avatar
   parts: "I want the characters to match these main character models I will use in all games, start with tennis").**
   One cute toy body, ~2.3 heads tall (1.52 m at scale 1): a big squarish-round head (superellipsoid) with little ears,
@@ -1622,6 +2077,37 @@ The user writes informal English, wants clear recommendations rather than option
   Tenis! run on the box (see the Tenis! bullet). **Tenis! is the first game with them**. **Not yet**: the user's look at the kit (style, proportions, which pieces to
   add), the other games (Vishu! could dress a chibi, Sporte!'s athletes, Bowling, Shpata!...), a character creator
   (the player's own look, saved), animation clips (games pose procedurally so far).
+  **Making a chibi is cheap since 2026-11-25** (from Shpata!'s overhaul: a new opponent froze its map 0.1-0.7 s on the
+  box, Gara!'s race start 1.35-1.42 s). Profiled on the box first (`tools/dev/box-profile.sh`, PerfLab `scene=Sword
+  autoplay=1` and `stage=1,2,3` in a fresh process): ~93 % of a new look's build was `IsClosed` (which pieces are closed
+  surfaces, worked out with a dictionary entry per vertex and per edge: 1188 of 1283 ms for three champions; IL2CPP's
+  `Dictionary` fetches `EqualityComparer<T>.Default` on every lookup), the rest of the merge ~30 ms, copying the whole
+  wardrobe per character ~2.5 ms. Now (`Chibi.cs`): which pieces are closed comes from a table the import writes
+  (`Resources/Chibi/ChibiClosed.txt`, `ChibiArtImport.WriteClosedTable` whenever a model there is imported, menu *MoveIt →
+  Chibi → Write Closed Table*; each line has the piece's vertex and index counts, and a piece that doesn't match is worked
+  out at runtime with a warning), each character is a copy of its model's armature alone (`RigOf`: made once per model,
+  inactive, DontDestroyOnLoad; no pieces or animator, so nothing of the wardrobe exists even for a frame), the pieces'
+  meshes and bones are read from the model asset once (`PieceOf`), and the merge writes arrays of their final sizes; a
+  `[Chibi] <look>: N pieces of <model> merged (V vertices) in X ms` line for every new look. **On the box** (64 °C):
+  Shpata!'s Mjekërkuqi 711 → 26 ms, Mbretëresha 490 → 29, the Dragon Knight 79 → 23 (`[Sword] <id> built in`; the merge
+  ~20 ms of it), an opponent already built 46-83 → 1 ms, every switch's longest frame gap ≤ 50 ms; Superboks!'s stage
+  switches (arena and opponent) 433 / 633 / 617 → ≤ 50 ms (merges 20-28 ms); Gara!'s race start 1350 → 600 ms on the dino
+  track, its three new drivers 950 → 89 ms with their low-detail copies (merges 11-15 ms, low 4-6 ms); the rest is
+  Gara!'s track build (~0.5 s) and a 333 ms gap during the dino track's intro that was there before (not the chibis).
+  **Found on the way and kept as it was** (the task was "look exactly the same"): **on the chibis, turning the head,
+  the faces and blinking have never worked, in any game.** The old code looked bones up by name among the whole copied
+  model, pieces included, the last one winning: the pieces named `Head`, `Eyes`, `EyesHappy`, `Mouth`, `MouthOpen`,
+  `MouthSad` come after the armature and won, and went with the pieces at the frame's end. So on a chibi `TurnHead`,
+  `SetFace` and the blink do nothing and `HeadPosition` is always its fallback (1.175 m above the feet); on Zana!'s
+  Heroine only the three mouths were lost (her head turns, her eyes blink and smile). `Chibi.Model.Shadowed` reproduces that exactly; making them work is a one-line
+  change in `FindBones`, but every game's characters would start looking different (faces changing, eyes blinking,
+  heads turning as each game's code asks, none of it ever seen): **the user's call**. Shpata!'s fighters opt in since
+  2026-11-25 (`Chibi.Create(name, look, parent, expressive: true)`: the six bones found in the armature before the rest
+  pose is taken; their faces grin on a wind-up, look sad when cut, cheer when they win, blink; every other game
+  unchanged). Tests: EditMode
+  `ChibiBuildTests` 3 (the table right for every piece of the three models; every piece alone, all of them in one mesh
+  (32-bit indices) and the reference sheet's looks merge value for value as the old way, kept in the test; a character
+  is its armature and one mesh, its bones the old way's by path, nothing where the old way had a piece).
 - **Placement check (2026-10-21, user: "do I need calibration and validation that the player is in the correct place;
   check how similar systems did it").** Researched: nobody makes players calibrate (OpenNI's early "psi pose" was
   dropped for automatic calibration, like ours); everyone checks the player is in the picture with room and says which
@@ -1826,7 +2312,7 @@ The user writes informal English, wants clear recommendations rather than option
   set point by itself and hands freed GPU power to the CPU. **The rest is
   firmware** (docs/box-os.md item 20): the CPU governor holds 1.8 GHz for any game's frame bursts, the GPU governor
   700 MHz from ~40 % load, a small passive box. **Not yet**: CameraX delivering YUV to the NPU path (its RGBA
-  conversion is ~6 % of a core), a longer idle level (screen saver, camera off), the user's feel of the 30 fps home
+  conversion is ~6 % of a core; done 2026-12-03: "The camera frames as YUV"), a longer idle level (screen saver, camera off), the user's feel of the 30 fps home
   screen and of lite. INT8 pose models were the NPU's lever: not accurate enough (below).
 - **INT8 pose models (2026-10-31/11-01, from the heat session: "quantize to INT8, adopt only if as accurate as
   float16"): not accurate enough, float16 stays.** INT8 halves the NPU's time on the RK3566 (the box with no app
@@ -2181,7 +2667,7 @@ The user writes informal English, wants clear recommendations rather than option
   28.7-29.2 fps, 5-9 % of frames late, main 19-21 ms, render 16-17 ms, native memory 277 → 230 MB: the CPU threads are
   the limit now. One 10 s window in six fell to 22-25 fps, before and after (unexplained). **Processing**: 40 landmark
   runs a second (the hitter every frame) cost 1.3-2.5 fps, so the budget stays 30 with the focus at 2/3; left: CameraX's
-  YUV → RGBA conversion (11-12 % of a core), the NPU thread's ~4 ms of CPU a pose. The box runs this build (2026-11-13
+  YUV → RGBA conversion (11-12 % of a core; gone since 2026-12-03: "The camera frames as YUV"), the NPU thread's ~4 ms of CPU a pose. The box runs this build (2026-11-13
   00:10); the build before both two-player rounds is `builds/android/Tundu-before-2026-11-12-two-players.apk`.
   Volejboll!'s and Gara!'s split screens (the waiting screen with PerfLab `split=1`, pinned 200 MHz, uncapped): 16.6 →
   23.6 fps and ~16.6 → 20-21, still under Tenis!'s.
@@ -2229,19 +2715,102 @@ The user writes informal English, wants clear recommendations rather than option
   share of a hot box's CPU). Left as the user's choices (each costs some look): split 0.5 instead of 0.6, the computer
   drivers held still, a plain sky in the split screen. The box runs this build (2026-11-13 20:27). **Not yet**: the
   user's look at Gara!'s HUD on the box and a play test.
+- **A performance pass across every game (2026-11-26/27, the user: "performance across all games on the actual box is
+  not good. squeeze as much as can without breaking anything")**; details, tables and what each change measured in
+  docs/hardware.md "The performance pass across the games". **How a hot box limits a game**: the kernel's power
+  allocator shares **905 mW between the CPU and the GPU** (above 75 °C), the CPU's 1.6/1.8 GHz steps cost ~1.5x a cycle's
+  energy of 1.1 GHz (OPP voltages), so CPU work saved anywhere becomes GPU clock; at 80-83 °C every 3D game's GPU sat at
+  200-300 MHz and most screens ran 28-29.7 fps with ~10 % of frames late. Worst: Sporte!'s football 22.3 fps (GPU: ~74 ms
+  a frame at 200 MHz, the eleven athletes ~25 ms, the sky ~7, the crowd ~6.5), Vishu!'s judges 24.5 (two URP cameras),
+  Gara!'s waiting menu 25.0 (IMGUI a third of the main thread). **Changes**: the skeleton mirror as one mesh
+  (`MotionDebugOverlay` + `Resources/MoveItOverlayQuads.shader`, PerfLab `mirrorbatch=0`: ~34 IMGUI draws a frame
+  whenever someone is tracked; the home screen with a player CPU-bound 35.8 → 41-42.5 fps, render thread -4 ms); no IMGUI
+  layout pass in the home screen, Lunapark!, Pikturo!, Bowling, Sporte!, the camera test (`useGUILayout = false`); the home
+  screen's status line once a second (`AndroidDevice.IsOnline` asked Android's connectivity service every frame: cached
+  a second); `Debug.Log` without stack traces in the player (Log only); IL2CPP's C++ compiled `-O2` instead of Unity's
+  `-Os` (`BoxBuild` `--compiler-flags=-O2`, checked in the build graph; libil2cpp 73.4 → 77.1 MB; effect within the runs'
+  noise, kept); Tundu/Toon's `_TOON_SIMPLE` lit per vertex where there are no real-time shadows (`TOON_VERTEX_LIGHT`:
+  Sporte!, Tenis!, Volejboll!, Gara!; flat faces: pixel-identical on the box); the crowd's quads shrunk to where the
+  people are (`Tundu/Crowd` `_ClapBox`/`_CheerBox`, `Fans.BoxesFor`: Sporte!'s atlas, also Volejboll!'s, Gara!'s,
+  Superboks!'s crowds; Shpata!'s chibi crowds stay whole); Sporte!'s athletes beyond 11 m lit per vertex on the box
+  (`Athlete.VertexLitBeyond`, PerfLab `athletelit=pixel`); a 60 fps screen that can't keep 60 runs at an even 30
+  (`BoxGraphics.Struggling`, 60 retried after 20-160 s, never while PerfLab sets `fps=`: `FpsSetElsewhere`); Gara!'s,
+  Tenis!'s and Volejboll!'s waiting menus in a HUD batch (Gara!: `KartMenu.IPaint`, `MenuPaint`, `RoundRect`; the other two:
+  `Games/Common/HudPaint.cs`, `HudPaint` + `HudShapes`, `TennisMenu`/`VolleyMenu.Draw(..., HudPaint)`; the titles and the
+  hint line stay IMGUI: the batch's glyphs left a gap after Gara!'s G at 104 px and drew the hint's arrows ↑ ↓ ← → half
+  the size; PerfLab `hudbatch=0`; the panels now the race HUD's designed navy, not IMGUI's pale one); Vishu!'s judges'
+  camera without per-frame volume blending. Tried and taken back: Sporte!'s two-octave sky (0.5 ms of the sky's 7).
+  **Result** (old against new at a hot box's clocks, GPU 200 MHz and CPU 1.104 GHz, uncapped, old, new, old, new; each
+  build's runs within 0.6 fps): Sporte!'s football and sprint +3 %, Superboks!'s map +3 %, Tenis!'s and Volejboll!'s
+  waiting screens +4 % (render thread -3.3 / -3.5 ms), Gara!'s +2 % (render -4.9 ms), Zana! +1 %, Vrapo!, Vishu! and
+  Pikturo! unchanged (no GPU-side change reached them: the GPU is the limit on every screen there); CPU-bound the home
+  screen 36.8 → 43.2 fps with nobody in view (main thread -4.8 ms), with someone in view 35.8 → 41-42.5 (the mirror);
+  the 60 fps screens that can't keep 60 now run an even 30 (Pikturo! with the painter on the hot box). As it runs the
+  tables showed nothing reliable (the gotcha on comparing builds). The box runs build 5 (2026-11-27 17:10,
+  `builds/android/Tundu-2026-11-27-perf-build5.apk`; before the pass: `Tundu-2026-11-26-before-perf.apk`). The touched
+  games' tests: EditMode 306/306, PlayMode 50/50, their screenshots the same as at the pass's start but for timing. The
+  sRGB switch around `HudBatch`'s draw (`GammaBlend`) was checked at the hot clocks: no frame rate, ~1 ms of the render
+  thread (the Mali driver doesn't split the render pass). Since then: Sporte!'s far athletes in low detail (its bullet:
+  the football +11.7 % at the hot clocks), the camera frames as YUV (the next bullet: CameraX's conversion thread 15 % ->
+  2.6 % of a core). **Not yet**: the home screen's 52 tile texts, the firmware's CPU governor (box-os.md item 20), the user's look at the three sports menus' darker panels.
+- **The camera frames as YUV (2026-11-28 / 12-03; the performance session's task: "CameraX converts every camera frame
+  to RGBA for the pose engine ... take YUV_420_888 instead and have native code read it ... keep the answers the
+  same").** Details and tables in docs/hardware.md "The camera frames as YUV". CameraX hands over the camera's own
+  YUV_420_888 planes (`CameraSource.frames`, `CameraFrame`) and the native code converts only the pixels it reads, each
+  exactly as CameraX did (`src/main/cpp/yuv_rgb.h`: libyuv's Android420ToABGR with its JPEG constants; NEON rows for
+  NV12, NV21, I420; `yuv_jni.h` checks the planes): the landmark crop band by band (each of its two threads converts
+  the camera rows its next 8 output rows read into its own picture, `CropScratch`, then the unchanged warp: as fast as
+  from RGBA; converting the crop's whole area first had cost +2.2 ms a frame, and a NEON warp was 40 % slower than the
+  plain C), the detector's rows (`DetectorEye::Shrink`), the game's picture only while a game shows it
+  (`frame_share.cpp`, `frame_scale.h`), CameraTuner's samples, a Bitmap where one is needed (`FrameShare.toBitmap`).
+  **The same answers**: `pose_npu_test --selftest` (all 16.7 M Y, U, V against libyuv's NEON steps; the rows, the
+  pictures, the detector's looks and eight landmark crops from YUV against RGBA, byte for byte), `--clip --yuv` against
+  `--yuvrgba` (the same poses on every frame of five runs: the routine with lite and with full pipelined, the dark room
+  with the idle looks, two players, Pikturo!'s clip), and live the app checks the first frame of each camera layout
+  against CameraX's own conversion (`MotionService.checkConversion`; a difference = RGBA frames for good): the box's
+  camera is NV12, all 3,145,728 bytes equal. **On the box** (hot clocks, one APK, PerfLab `yuv=0` / `yuv=1`): CameraX's
+  thread 15 % -> 2.6 % of a core in every scene, the whole app 8-17 % of a core lighter, the home screen +4.8 % frames,
+  Vishu! +1.5 %, Vrapo! and Pikturo! the same; the camera thread as before where it crops, busier where a game shows the
+  camera picture (Vishu! +1.9 %, Pikturo!'s half-size picture +7 %: every pixel converted before its 2 x 2 average;
+  2026-12-04 each row's colours summed in pairs in registers instead of written out and read back: 2.68 -> 1.97 ms a
+  frame against 1.13 from RGBA, ~2 % of a core less, not measured in the app; two camera rows side by side in one loop
+  were slower on the A55: 2.85 ms). YUV
+  is the default (`MotionService.YUV_BY_DEFAULT`; PerfLab `yuv=0` = CameraX's RGBA as before). The box runs its own
+  build 5 (the A/B's APK, YUV switched by PerfLab only: `builds/android/Tundu-2026-12-03-yuv.apk`). **Not yet**: a
+  build with YUV as the default on the box, a person tracked live with YUV frames (nobody was in view).
+- **Where the box's power goes (2026-11-28 / 12-04, the user after the pass: "4% is nothing, think of other
+  strategies")**; details and tables in docs/hardware.md "Where the box's power goes". Measured with scripts that run
+  on the box as root (`unity/captures/thermal-20261128`: `thermx.sh` switches the CPU's top clock and the power
+  allocator's weights on a schedule, `resheat.sh` PerfLab files; both sample temperature and clocks every second and
+  survive adb drops; `analyse.py`, `capab_analyse.py`). **The box falls off a cliff at ~82-83 °C**: below it the
+  allocator leaves the GPU ~500-700 MHz and Vrapo! at its 30 fps cap has ~4 % of frames late, as on a cool box; above it
+  the GPU gets ~290 MHz and ~20 % come late. **Moving power between the CPU and the GPU doesn't help**: uncapped, a CPU
+  cap (1.4 / 1.1 GHz) or the GPU weighted 4x gave the GPU its clock back but Unity's main thread slowed with the CPU's
+  clock (18 → 23-34 ms) and frames came later; at the 30 fps cap a 1.416 GHz cap kept the SoC 2.2 °C cooler with the GPU
+  at a full 700 MHz but 6.1 % late against 3.7 % (worth it only near the cliff in long sessions: box-os.md item 20 now
+  asks for that, and first for a heatsink and a 1-hour test under 80 °C). **A lower resolution helps Vrapo! little**
+  (0.6 against 0.8 at the cliff: 12 % late against 22 %; its valley is lit at the vertices). Vrapo!'s main thread is
+  mostly URP's own work and the scenery's draws (`builds/profiles/runner_main.txt`). **So the lever is the heat**: a
+  heatsink or a fan (a desk fan in front of the box would show it), the firmware's thermal policy, or a stronger chip;
+  the app's cuts move the cliff a degree or so. In the code: `BoxGraphics.DynamicResolution` (the screen's resolution
+  stepping down 0.05 at a time while the GPU makes frames late, back up after 20 s on time; **off in every scene**,
+  `Settings.MinScale` 0; PerfLab `dynmin=0.55` on, `dynres=0` off; the [Perf] line ends in `res <factor>`) and
+  `BoxPower.java` + PerfLab `cpumax=`, `wcpu=`, `wgpu=`, `power=box|off` (root, the dev box only; nothing is set unless
+  PerfLab asks). Neither built into an APK or tried on the box yet. **Not yet**: the fan test, a continuous long run of
+  as built against the cap, dynamic resolution on the box.
 - **Git: on GitHub since 2026-10-10** (https://github.com/PlotterOtterGames/moveit, branch main, first commit
   be51fc6, the user asked for it). Commit and push only when the user asks.
 
 ## Repository map (`D:\Projects\moveit`)
 | Path | What |
 |---|---|
-| `motion-service-py/` | PC camera service: `main.py` (OpenCV + MediaPipe 1.0.1, `--model auto`, sends protocol v1.1), `video.py` (camera preview stream on request), `fake_sender.py` (scripted test player: `basic`, `bowl`, `slash` (fast swipes, for the hand cursors), `idle`, `dropout`, `jumps`, `runner`, `paint` (Pikturo! the easy way: the right hand holds on the blue pot, then rises, stops, paints a circle, stops, drops; rises elsewhere, paints a line down, drops), `paint2` (two hands: the left hand raised to the chest is the switch), `paint_page` (rubs to and fro across the dino page's volcano, 24 px over its edges), `sword`, `fly`, `turns`, `dress`, `runway`, `turn` (Vishu!: the whole body turns and spins in 3D), `tennis` (Tenis!: one racket swing every 3.4 s, serve / forehand / backhand / lob / slice), `tennis_move` (steps to both sides, toward and away from the camera: a segment's `near` = metres toward the camera, the picture has perspective; since 2026-11-07 none may move the players: they run by themselves), `place` (Vrapo!: too close, too near a side, a run drifting to the edge); draws a fake camera picture when asked), `replay.py`, `models/*.task`. Venv in `.venv` (Python 3.12). `box` (Superboks!: a boxer's moves in a loop: jabs
+| `motion-service-py/` | PC camera service: `main.py` (OpenCV + MediaPipe 1.0.1, `--model auto`, sends protocol v1.1), `video.py` (camera preview stream on request), `fake_sender.py` (scripted test player: `basic`, `bowl`, `slash` (fast swipes, for the hand cursors), `idle`, `dropout`, `jumps`, `runner`, `paint` (Pikturo! the easy way: the right hand holds on the blue pot, then rises, stops, paints a circle, stops, drops; rises elsewhere, paints a line down, drops), `paint2` (two hands: the left hand raised to the chest is the switch), `paint_page` (rubs to and fro across the dino page's volcano, 24 px over its edges), `sword` (Shpata!, 2026-11-24: 22 s cycles from the sword held ready: slashes from both sides, the shield over the head, a chop, the shield in front, leans, a two-handed chop, a jump, a duck, both arms up; every wind-up slow or upward, every way back slow), `sword_duo` (two people by turns cutting and holding the shield that stops it; `--alternate`), `fly`, `turns`, `dress`, `runway`, `turn` (Vishu!: the whole body turns and spins in 3D), `tennis` (Tenis!: one racket swing every 3.4 s, serve / forehand / backhand / lob / slice), `tennis_move` (steps to both sides, toward and away from the camera: a segment's `near` = metres toward the camera, the picture has perspective; since 2026-11-07 none may move the players: they run by themselves), `place` (Vrapo!: too close, too near a side, a run drifting to the edge); draws a fake camera picture when asked), `replay.py`, `models/*.task`. Venv in `.venv` (Python 3.12). `box` (Superboks!: a boxer's moves in a loop: jabs
 left and right, a held guard, a step left, an uppercut, a body punch, a duck, a hook, a step right, a flurry, both
 arms up); `brawl`, `fly`, `turns` (Fluturo!'s, unused since 2026-11-18); `tennis_duo` (two people side by side: both calibrate and raise their hands, player 1 steps,
 player 2 steps, player 1 flicks up and serves, player 2 swings; `--alternate` = one person per packet with track ids,
 like the box sharing its NPU); `volley` (Volejboll!: hands up, then 10 s cycles of the bump (hands together low), the set
 (both hands up), a one-arm spike and both hands up again 7.6-8.9 s (the block); the first cycle serves); `volley_duo` (two people, the same moves in 6 s cycles, player 2
-3 s later; `--alternate` like the box); `kart` (Gara!: both hands on an invisible wheel in 8 s cycles: turning left and right, a hard right turn held (a drift), both hands up, a jump); `kart_duo` (two people, player 2 half a cycle later; `--alternate`); `arcade_whack`, `arcade_slice`, `arcade_wall` (a Y held), `arcade_catch` (steps), `arcade_flap`, `arcade_keepup` (Lunapark!'s booths) and `arcade_duo` (two people pecking at their moles; `--alternate`; since 2026-11-09 two-person scripts draw both people in the fake camera picture); `space_fly` (Yjet!'s exploration: 15 s cycles of straight on, a step right, both arms up (a boost), a step left, a duck) and `space_fly_duo` (two side by side, player 2 mirrored; `--alternate`); `fairy` (Zana!'s garden, only spells purify: 11.2 s
+3 s later; `--alternate` like the box); `kart` (Gara!: both hands on an invisible wheel in 8 s cycles: turning left and right, a hard right turn held (a drift), both hands up, a jump); `kart_duo` (two people, player 2 half a cycle later; `--alternate`); `arcade_whack` (strikes along the cabinet's row since 2026-11-22), `arcade_slice`, `arcade_wall` (a Y held), `arcade_catch` (steps), `arcade_flap`, `arcade_hoops` (Koshi!'s set shots, one a second) (Lunapark!'s booths) and `arcade_duo` (two people striking along their rows; `--alternate`; since 2026-11-09 two-person scripts draw both people in the fake camera picture); `space_fly` (Yjet!'s exploration: 15 s cycles of straight on, a step right, both arms up (a boost), a step left, a duck) and `space_fly_duo` (two side by side, player 2 mirrored; `--alternate`); `fairy` (Zana!'s garden, only spells purify: 11.2 s
 cycles of the left hand down the left path's lightning bolt with the wand, then the right hand round the shield's circle;
 `wand_hand` maps a HUD point to the wrist with the game's zone, `lightning_points` is SpellShapes' bolt, `wand_follow` any
 polyline) and `fairy_duo` (two fairies: player 1's left hand down the left bolt and player 2's right hand down the right
@@ -2252,15 +2821,20 @@ pulled onto its elbow for 1-3, visibility 0.7-0.85) |
 | `docs/protocol.md` | **Motion Protocol v1.1**: UDP JSON to 127.0.0.1:5005; 17 COCO joints `k` (+ optional world joints `wk`, `cam`, `model`) |
 | `unity/MoveItGames/` | Unity **6000.3.9f1** project (URP), **active platform: Android**. Editor at `D:\Unity\6000.3.9f1` |
 | `Assets/MoveSDK/Runtime` | Motion SDK: `CameraFeed` (camera picture for AR modes, on request; on the box raw frames from libtundupose, else JPEG over UDP; `RequestWidth` is a wish: the box hands over the camera's own size or half of it, 640 → 512 x 384 of its 1024 px camera; `Release` lets the feed go on its next frame, so a scene asking in the same frame keeps it; with OpenGL ES the render thread uploads the chosen frame from the plugin, `ShowNative`, the texture has no CPU copy: read it on the GPU; `CopyFrames` = PerfLab's `feed=copy`, the old two copies), `MotionSystem` (UDP receiver, feeds every packet in order), `BodyTracker` (smooth + fast low-lag tracks with body-relative One Euro filters, velocity, world joints, 1.5 s dropout continuity), `BodyGestures` (lanes with look-ahead, jump at take-off incl. from a knee dip, crouch at onset, hands up), `BodyHands` (hand cursors in a body-relative zone), `PlacementCheck` (is the player where the game's `PlayArea` needs them: step back / move left / move right / come closer), `HandInterpolator` (the one cursor engine: camera clock, interpolation or a least-squares fit, glide), `JointTimeline` (the same timing for a whole body: `Body.Shown`, what the skeleton mirror draws), `CursorRope` (string stabilizer), `UnderhandThrowDetector` (bowling, world depth + backswing), `PunchDetector` (punches in any direction, 3D with world joints, tested on simulated arms), `BodyInput` (body + keyboard merged), `PlayerSlots` (two players: who is player 1 / 2, each one's calibration, steps, raised hands, placement; 2026-11-05), `Android/AndroidMotionService.cs` (starts the Java service, camera permission, status, `SetPeople`: up to two people and the NPU's shared budget) |
-| `Assets/Plugins/Android/MoveItMotion.androidlib` | **Java camera AI plugin**: CameraX 1.6.2, the pose AI **synchronous** on the CameraX analysis thread: **Rockchip NPU first** (`NpuPose` → `src/main/cpp/pose_npu.cpp` in `jniLibs/arm64-v8a/libtundupose.so`, Rockchip's `librknnrt.so` 2.3.2 beside it), else MediaPipe tasks-vision 1.0.0 in VIDEO mode, GPU→CPU fallback; auto full→lite, `Pose` = one result format, sends protocol packets to localhost, on-demand camera snapshot; nobody in view for 2 s = the AI looks every 250 ms (the three frames before each look go into the detector's running average) and the thread sleeps in between; on the NPU frames are read straight from CameraX's buffer; **`src/main/cpp/pose_trust.h`** (2026-11-10, no NPU in it, also compiled on the PC by `tools/npu/trust_check.sh`) is what the engine does beyond MediaPipe: each landmark's trust from the model's heatmap, unsure samples held on the body, the quick visibility capped by the trust, the left/right guard, `DetectorEye` (the detector's averaged, brightened input), and `pose_npu.cpp` keeps a followed person through a few low pose scores; the camera picture for the game goes through `FrameShare` (`src/main/cpp/frame_share.cpp`: raw RGBA in the process, the last few frames kept in a ring, the chosen one uploaded into the game's texture by Unity's render thread (`tundu_frame_pick`, `tundu_frame_request`, `GL.IssuePluginEvent`; linked with GLESv3; 2026-11-12) or copied (`tundu_frame_copy`, the fallback); `frame_scale.h`: the camera's own size as a copy or exactly half as 2 x 2 averages, ~2 ms a frame on the camera thread, `SharedSize` picks which for the width a game asks: never a per-pixel resample again), the JPEG `VideoStreamer` only as the fallback; `CameraTuner` + `CameraControls` brighten the USB camera in a dim room through its own UVC controls (V4L2 node or root). Models (`.task`, `.rknn`) copied in at build time from `motion-service-py/models` (gitignored there); `libtundupose.so` is committed (rebuild with `tools/npu/build_native.py` after changing the C++) |
-| `tools/npu/` | **The NPU pose path as code**: `convert.py` (MediaPipe's models → RKNN float16 per chip, in WSL: the detector's sparse weights densified, the landmark models without the segmentation mask and with the heatmap channels first; `--quant` INT8 with `--calibration`, not accurate enough on the RK3566), `calibration.py` (INT8 calibration pictures: what each model sees, from camera pictures), `blazepose.py` (MediaPipe's pose steps in Python, the reference for the C++), `mp_reference.py` (MediaPipe's own answers, PC venv), `compare.py` (TFLite / RKNN simulator / box dumps vs MediaPipe, px and cm; `--crops`: each model alone on the same crops, against the original model), `shake.py` (how much the landmarks shake on real pictures given camera noise: lite / full, mirrored-crop averaging, area-averaged crops), `build_native.py` (NDK build of `libtundupose.so` and `out/pose_npu_test`, the shell test for the box: pictures, `--clip` a recording frame by frame, `--people 2 --clip` the same in the two-player mode with a line per frame (`--people 1 --clip`: the one-player engine with that account: `d` detector, `b` the back-off), `--selftest` the camera thread's picture code (the game's picture, the detector's shrink): its ARM code against plain C byte for byte and each one's CPU time on the box). **The tracking lab** (2026-11-10, WSL + LiteRT, on box clips): `tracklab.py` (the box's engine in Python: `run <clip> --model lite|full|heavy --variant trust|stock|teacher`, results as .npz, `--dump` for the C++ check), `tracklab_trust.py` (the lab twin of `pose_trust.h`: change both together), `tracklab_variants.py` (the teacher: the heavy model on six crops a frame), `tracklab_score.py` (a run or the box's `.jsonl` against the teacher: distance, bad frames a minute, shake, lag, hidden limbs' steps, how well the visibility tells bad frames), `tracklab_view.py` (contact sheets with the skeletons drawn; `apart`: where two runs differ most), `mpfilters.py` (MediaPipe's filters in Python), `detector_dump.py` + `trust_check.cpp` + `trust_check.sh` (the C++ replayed on the PC against the lab, number for number). **Two players** (2026-11-12): `two_clip.py` (two people from a one-person clip: two windows side by side, one later; wide, close, shrunk), `two_score.py` (a `--people 2 --clip` run person by person against the teacher, with Tenis!'s swing detector on each one's samples: strong swings found, how late; `--single` for a one-person run) |
+| `Assets/Plugins/Android/MoveItMotion.androidlib` | **Java camera AI plugin**: CameraX 1.6.2, the pose AI **synchronous** on the CameraX analysis thread: **Rockchip NPU first** (`NpuPose` → `src/main/cpp/pose_npu.cpp` in `jniLibs/arm64-v8a/libtundupose.so`, Rockchip's `librknnrt.so` 2.3.2 beside it), else MediaPipe tasks-vision 1.0.0 in VIDEO mode, GPU→CPU fallback; auto full→lite, `Pose` = one result format, sends protocol packets to localhost, on-demand camera snapshot; nobody in view for 2 s = the AI looks every 250 ms (the three frames before each look go into the detector's running average) and the thread sleeps in between; on the NPU frames are read straight from CameraX's buffer; since 2026-12-03 they are the camera's own YUV_420_888 (`CameraFrame`; `src/main/cpp/yuv_rgb.h` converts only the pixels a reader needs, exactly as CameraX converted whole frames; `yuv_jni.h` checks the planes; the first frame of each camera layout compared with CameraX's conversion in the log, `MotionService.checkConversion`; PerfLab `yuv=0` = CameraX's RGBA as before); **`src/main/cpp/pose_trust.h`** (2026-11-10, no NPU in it, also compiled on the PC by `tools/npu/trust_check.sh`) is what the engine does beyond MediaPipe: each landmark's trust from the model's heatmap, unsure samples held on the body, the quick visibility capped by the trust, the left/right guard, `DetectorEye` (the detector's averaged, brightened input), and `pose_npu.cpp` keeps a followed person through a few low pose scores; the camera picture for the game goes through `FrameShare` (`src/main/cpp/frame_share.cpp`: raw RGBA in the process, the last few frames kept in a ring, the chosen one uploaded into the game's texture by Unity's render thread (`tundu_frame_pick`, `tundu_frame_request`, `GL.IssuePluginEvent`; linked with GLESv3; 2026-11-12) or copied (`tundu_frame_copy`, the fallback); `frame_scale.h`: the camera's own size as a copy or exactly half as 2 x 2 averages, ~2 ms a frame on the camera thread, `SharedSize` picks which for the width a game asks: never a per-pixel resample again), the JPEG `VideoStreamer` only as the fallback; `src/main/cpp/srgb_write.cpp` (2026-11-21): render events that switch the screen's sRGB encode off around `HudBatch`'s draw and back (GL_EXT_sRGB_write_control; Unity's GL.sRGBWrite does nothing on OpenGL ES); `CameraTuner` + `CameraControls` brighten the USB camera in a dim room through its own UVC controls (V4L2 node or root). Models (`.task`, `.rknn`) copied in at build time from `motion-service-py/models` (gitignored there); `libtundupose.so` is committed (rebuild with `tools/npu/build_native.py` after changing the C++) |
+| `tools/npu/` | **The NPU pose path as code**: `convert.py` (MediaPipe's models → RKNN float16 per chip, in WSL: the detector's sparse weights densified, the landmark models without the segmentation mask and with the heatmap channels first; `--quant` INT8 with `--calibration`, not accurate enough on the RK3566), `calibration.py` (INT8 calibration pictures: what each model sees, from camera pictures), `blazepose.py` (MediaPipe's pose steps in Python, the reference for the C++), `mp_reference.py` (MediaPipe's own answers, PC venv), `compare.py` (TFLite / RKNN simulator / box dumps vs MediaPipe, px and cm; `--crops`: each model alone on the same crops, against the original model), `shake.py` (how much the landmarks shake on real pictures given camera noise: lite / full, mirrored-crop averaging, area-averaged crops), `build_native.py` (NDK build of `libtundupose.so` and `out/pose_npu_test`, the shell test for the box: pictures, `--clip` a recording frame by frame, `--people 2 --clip` the same in the two-player mode with a line per frame (`--people 1 --clip`: the one-player engine with that account: `d` detector, `b` the back-off), `--selftest` the camera thread's picture code (the game's picture, the detector's shrink; since 2026-12-03 the YUV readers and the landmark crop from YUV against from RGBA): its ARM code against plain C byte for byte and each one's CPU time on the box; `--yuv` / `--yuvrgba` with `--clip`: each frame as the camera's NV12, read as YUV or converted the CameraX way first: the same poses). **The tracking lab** (2026-11-10, WSL + LiteRT, on box clips): `tracklab.py` (the box's engine in Python: `run <clip> --model lite|full|heavy --variant trust|stock|teacher`, results as .npz, `--dump` for the C++ check), `tracklab_trust.py` (the lab twin of `pose_trust.h`: change both together), `tracklab_variants.py` (the teacher: the heavy model on six crops a frame), `tracklab_score.py` (a run or the box's `.jsonl` against the teacher: distance, bad frames a minute, shake, lag, hidden limbs' steps, how well the visibility tells bad frames), `tracklab_view.py` (contact sheets with the skeletons drawn; `apart`: where two runs differ most), `mpfilters.py` (MediaPipe's filters in Python), `detector_dump.py` + `trust_check.cpp` + `trust_check.sh` (the C++ replayed on the PC against the lab, number for number). **Two players** (2026-11-12): `two_clip.py` (two people from a one-person clip: two windows side by side, one later; wide, close, shrunk), `two_score.py` (a `--people 2 --clip` run person by person against the teacher, with Tenis!'s swing detector on each one's samples: strong swings found, how late; `--single` for a one-person run). `zoomlab.py` (2026-11-21: the landmark model on a zoomed crop of the upper body against the engine's crop, scored against the teacher: hands worse, the model needs the whole body); `handlab.py` (2026-11-21: Holistic's hand tracking (hand ROI from a pose run, re-crop, hand landmark model) on a clip: the hand flag, landmarks; models in `D:/rknn/work/hand`); `pose_npu_test --bench <model.rknn>... [--loops N]` times any RKNN model on the box (the hand models: `D:/rknn/work/hand/rknn`) |
 | `Assets/Plugins/Android/AndroidManifest.xml` | Registers the app as the box's **HOME launcher** (`singleTask`); entry point = Activity; asks the TV for game mode (`preferMinimalPostProcessing`) |
-| `Assets/Games/Common` | Shared game code: `GameHud` (IMGUI helpers, temporary), `CommonStrings` (Albanian/English, persisted), `PlayerGate`, `RemoteInput` (TV remote mapping), `AndroidDevice` (volume, Wi-Fi screen), `Brand` (reads `Assets/Resources/brand.json`), `RecognitionLab` (camera test screen), `DevCapture`, `BoxRuntime` (60 fps, no sleep), `HudBatch` (an IMGUI HUD's pictures and panels as one mesh, drawn inside OnGUI before the words, exactly as IMGUI would: shader `Resources/TunduHudBatch.shader`; Vishu! since 2026-11-12; since 2026-11-13 words too, `Text`: IMGUI's font's glyphs in the same mesh, `SportHud.Text(HudBatch, ...)` with the outlines: Gara!'s race HUD), `BoxGraphics` (render scale, post-processing and target fps per scene on Android players: the box settings measured on the X98K Pro; a 60 fps scene nobody uses for 10 s runs at 30, `BoxGraphics.Idle`: the home screen counts only the remote, Bowling/Pikturo! also a player in view; the camera test a steady 30 since 2026-11-01: at 60 its IMGUI made the skeleton judder; `Settings.ScreenScale`: the scale as the screen's own resolution, scaled up by the TV's display hardware instead of URP's texture + copy: every scene below 1 since 2026-11-06; the split screen's `SplitScale` the same way since 2026-11-13, applied by `SetSplit`), `PerfLog` (a `[Perf]` line every 10 s in every scene: fps against the target and the share of frames shown late, worst frame, share over 20 / 34 ms, main thread / present wait / render thread ms from frame timing stats (switched on by BoxBuild; GPU ms aren't reliable on the X98K Pro), GC, memory), `PerfLab` (players only: render settings switched on the box from a pushed file: HDR, scale, shadows, shadow distance/resolution, casters off by name (`nocast`), post, bloom/vignette/grade, sky, fps, hide renderers by name/kind, disable scripts by class (a game's HUD), load a scene, start an activity game's event (`activity=sprint|football|volley`), the pose model (`model=`), the camera frame size the AI gets (`camera=1280x1024`), the width of the camera picture a game shows instead of the game's own (`video=1024|640|512`: `CameraFeed.WidthOverride`), since 2026-11-13 `mode=versus|together|solo` (Tenis!, Volejboll!, Gara!: the visit's mode, never saved), `track=0-2` (Gara!), `lite=0|1` (`BoxGraphics.ApplyLite`), `chibilit=pixel|vertex`, `chibicull=off|all`, `kart=full|low`, `ptero=1`, `chibi=full|low`, Gara!'s `hudbatch=0`, `hudtext=0`, `merge=0` (with a scene load), `census=1` (every 10 s, per camera, the renderers in its view by kind), `volumes=1`, `clouds=0`; lines tagged in `[Perf]`), `SkyNoise` (the noise texture Tundu/Sky's clouds read), `PartMesh` (primitives merged into one vertex-coloured mesh: Superboks!'s stages, Tenis!), `Activities/` (`ActivityGame`: a game of short activities with medals; `SportHud`: the broadcast-style HUD pieces), `BodyPuppet` + `ToyPoses` (the player's body in metres, keys standing in for it), `GameFx`, `ArtShapes` |
+| `Assets/Games/Common` | Shared game code: `GameHud` (IMGUI helpers, temporary), `CommonStrings` (Albanian/English, persisted), `PlayerGate`, `RemoteInput` (TV remote mapping), `AndroidDevice` (volume, Wi-Fi screen), `Brand` (reads `Assets/Resources/brand.json`), `RecognitionLab` (camera test screen), `DevCapture`, `BoxRuntime` (60 fps, no sleep), `HudBatch` (an IMGUI HUD's pictures and panels as one mesh, drawn inside OnGUI before the words as IMGUI would, its colours and translucent pieces showing on the box as in the editor (drawn there with the screen's sRGB encode switched off by the camera plugin's render events, `HudBatch.GammaBlend`, else its colours taken to linear: `HudBatch.SrgbScreen`; `HudBatch.Tint` for an IMGUI picture beside it, 2026-11-21): shader `Resources/TunduHudBatch.shader`; Vishu! since 2026-11-12; since 2026-11-13 words too, `Text`: IMGUI's font's glyphs in the same mesh, `SportHud.Text(HudBatch, ...)` with the outlines: Gara!'s race HUD), `HudPaint` (2026-11-27: a menu's boxes, rounded
+boxes, words and pictures either with IMGUI or into a `HudBatch` over `HudShapes`, a disc and a white block made in code,
+for screens without a sheet of their own: Tenis!'s and Volejboll!'s waiting menus), `BoxGraphics` (render scale, post-processing and target fps per scene on Android players: the box settings measured on the X98K Pro; a 60 fps scene nobody uses for 10 s runs at 30, `BoxGraphics.Idle`: the home screen counts only the remote, Bowling/Pikturo! also a player in view; the camera test a steady 30 since 2026-11-01: at 60 its IMGUI made the skeleton judder; `Settings.ScreenScale`: the scale as the screen's own resolution, scaled up by the TV's display hardware instead of URP's texture + copy: every scene below 1 since 2026-11-06; the split screen's `SplitScale` the same way since 2026-11-13, applied by `SetSplit`), `PerfLog` (a `[Perf]` line every 10 s in every scene: fps against the target and the share of frames shown late, worst frame, share over 20 / 34 ms, main thread / present wait / render thread ms from frame timing stats (switched on by BoxBuild; GPU ms aren't reliable on the X98K Pro), GC, memory), `PerfLab` (players only: render settings switched on the box from a pushed file: HDR, scale, shadows, shadow distance/resolution, casters off by name (`nocast`), post, bloom/vignette/grade, sky, fps, hide renderers by name/kind, disable scripts by class (a game's HUD), load a scene, start an activity game's event (`activity=sprint|football|volley`), the pose model (`model=`), the camera frame size the AI gets (`camera=1280x1024`), the camera's frames (`yuv=0`: CameraX's RGBA, as before 2026-12-03), the width of the camera picture a game shows instead of the game's own (`video=1024|640|512`: `CameraFeed.WidthOverride`), since 2026-11-13 `mode=versus|together|solo` (Tenis!, Volejboll!, Gara!: the visit's mode, never saved), `track=0-2` (Gara!), `lite=0|1` (`BoxGraphics.ApplyLite`), `chibilit=pixel|vertex`, `chibicull=off|all`, `kart=full|low`, `ptero=1`, `chibi=full|low`, Gara!'s `hudbatch=0`, `hudtext=0`, `merge=0` (with a scene load), `census=1` (every 10 s, per camera, the renderers in its view by kind), `volumes=1`, `clouds=0`, since 2026-11-26
+`mirrorbatch=0` (the skeleton mirror drawn with IMGUI piece by piece, as before) and Sporte!'s `athletelit=pixel`, since
+2026-11-28 Sporte!'s `athletelod=0` (the full model at every distance) or `athletelod=<metres>` (the low model from there);
+`fps=` also keeps `BoxGraphics`' idle and struggling fallbacks off; lines tagged in `[Perf]`), `SkyNoise` (the noise texture Tundu/Sky's clouds read), `PartMesh` (primitives merged into one vertex-coloured mesh: Superboks!'s stages, Tenis!), `Activities/` (`ActivityGame`: a game of short activities with medals; `SportHud`: the broadcast-style HUD pieces), `BodyPuppet` + `ToyPoses` (the player's body in metres, keys standing in for it), `GameFx`, `ArtShapes` |
 | `Assets/Games/Tennis` | Tenis! (`TennisMode` Solo / Versus = singles, Together = doubles; `CourtPlayer.Controller` = the player slot whose swings each toy plays): rules without the engine (`TennisMatch`: four `CourtPlayer`s, in singles two of them off the court (`Active`), that run to the ball by themselves (`PlanHuman`, `Reaches`, `SetHomes`), who plays each ball (doubles: the net player's volleys, the back player after the bounce), serve, rally, the near-enough swing window, timing → aim, swings up lob, held backswings (`SwingResult.Held`), mistimed = weaker, the computer (its attack on weak balls), practice, `Award` (tests); `TennisScore`; `TennisBall`: `Court` (singles and doubles lines), `BallPhysics` (exact steps, prediction, `Aim`); `TennisLevel` (`TennisDifficulty`, `TennisFormat`, one strength per opponent and round, the fourteen players and seven pairs); `TennisTournament` (eight in a bracket, three rounds); `SwingDetector`), drawing (`TennisGame`: flow (menu, intro, play, bracket, results), swings from the camera, the camera views (`CameraViews`), calls, scoreboard, `Continue` (tests); `TennisMenu` (the waiting screen's choices); `TennisBracketView`; `TennisFx` (sun shadows as one mesh, particles, the ball's glow); `TennisPlayerView`; `TennisLooks` (14 opponents); `TennisStadium` (Wii's grass court: a worn grass grid, the fixed shadows; `LiteCrowd`: the split screen's crowd as one mesh); `TennisArt` (shadow atlas, grass detail, the cup, `Diamond`: the light crowd's heads)), `TennisStrings` |
 | `Assets/Games/Volley` | Volejboll! (2026-11-07): rules without the engine (`VolleyMatch`: four `VolleyPlayer`s that run to the ball, the three touches, the moves' windows and priorities, the camera's lag (`See`, `SawUntil`), the defence (`Coming`: block or receive as the other side hits, `ChoiceAt`, the block, tips over it), the computer (its attack mix, `PlanCpuAttack`), practice (`PracticeContact`, `PracticeAttack`), `Award` (tests); `VolleyMoves` (the camera's moves: bump, set, hit); `VolleyScore`; `VolleyLevel` (`VolleyMode`, `VolleyDifficulty`, `VolleyFormat`, the seven pairs); `VolleyTournament`), drawing (`VolleyGame`: flow, menu, two players, camera views, HUD, the move icon; `VolleyMenu`; `VolleyBracketView`; `VolleyPlayerView` (the chibis' volleyball moves); `VolleyLooks`; `VolleyFx`; `VolleyArt` (the move icons, the net's mesh)), `VolleyStrings`. Tests: `Tests/Editor` (`VolleySim`: simulated players with the camera's lag who read the hitter; the rules, the moves on simulated arms, the tournament), `Tests/PlayMode` (`VolleyGameTests`, port 5022) |
 | `Assets/Games/Kart` | Gara! (2026-11-08): rules without the engine (`KartTrack`: a closed centreline, curvature, hills, features: ramps, pads, gift boxes, stars; `KartTracks`: the three tracks; `KartRace`: six karts in track coordinates, smart steering, drifts, ramps and tricks with the camera's lag, items, bumps, laps, places, the computer and its rubber band, `NobodyDriving`; `KartLevel` (`KartMode`, `KartDifficulty`, `KartFormat`, the ten drivers); `KartCup`; `KartMoves`: the invisible wheel, the lean, jumps and the wheel lifted, hands up), drawing (`KartGame`: flow, menu, two players, chase cameras, HUD with the turning wheel and the minimap, engines; `KartMenu`; `KartWorld` (+ `KartWorldArt`): the track built from code with art/kart's and Vrapo!'s props; `KartView` (+ `KartModels`): a kart and its chibi; `KartFx`; `KartArt`: icons, the wheel, the move figures, pad arrows, the minimap; `KartHudAtlas`: the race HUD's pictures in one texture for `HudBatch`; `KartLooks`; `KartStrings`). `Art/`: `Kart.fbx`, `KartProps.fbx`, `tundu_palette.png` (import rules `Assets/Editor/KartArtImport.cs`). Tests: `Tests/Editor` (`KartSim`: simulated drivers with the camera's lag), `Tests/PlayMode` (`KartGameTests`, port 5023) |
 | `art/kart/` | Gara!'s art as code (Blender 5.1, headless): `kart.py` (the kart's body, wheel and steering wheel, colour regions, AO, previews, export; each also at `LOW_DETAIL` 0.4 as `KartBodyLow` / `KartWheelLow` / `KartSteeringLow`, previews `kart_low_*.png`), `props.py` (the scenery in Tundu's palette: trees, houses, lighthouse, castle, umbrellas, tyres, the gantry, gift boxes, grandstands), `build.py` (`-- --ao --preview --export`; `-- --props --preview --export`). Previews in `art/kart/previews/` (gitignored like the others) |
-| `Assets/Games/Arcade` | Lunapark! (2026-11-09): rules without the engine (`ArcadeBody`: `Machine`, `Part`, `StageBody` (a player's parts in stage units: torso lengths from where their hips stood), `MachineRules` (the booths' base: players, scores, the clock, events), `Geo`; `WhackRules`, `SliceRules`, `WallRules` (+ `WallPose`: the 17 shapes, `Match`), `CatchRules`, `FlapRules` (+ `FlapDetector`), `KeepUpRules`; `ArcadeProgress` (+ `RoundReward`, `ArcadeParty`)), drawing (`ArcadeGame`: flow (hall, how-to, countdown, play, results, party end), the hall's rows, two players, keys; `ArcadeStage` (the picture's framing, each player's stage, the parts on the camera clock; `WallMask`: the hole's distance field); `MachineViews` (a view per booth); `HallView` (the fair at night, the booths, the prize shelf); `ArcadeFx`; `ArcadeArt` (+ `SpriteBatch`: quads in dynamic meshes); `ArcadeStrings`). `Art/` from tools/arcade/art.py (import rules `Assets/Editor/ArcadeArtImport.cs`), shader `Games/Common/Shaders/TunduWall`. Tests: `Tests/Editor` (`ArcadeSim`: simulated players with lag and noise), `Tests/PlayMode` (`ArcadeGameTests`, port 5024, video 5026/5027) |
+| `Assets/Games/Arcade` | Lunapark! (3D since 2026-11-22): rules without the engine (`ArcadeBody`: `Machine` (Hoops replaced KeepUp), `Part`, `StageBody`, `MachineRules`, `Geo`; `WhackRules` (the row and the strike), `SliceRules`, `WallRules` (+ `WallPose`), `CatchRules`, `FlapRules` (+ `FlapDetector`), `HoopRules` (+ `ShotDetector`); `ArcadeProgress` (+ `RoundReward`, `ArcadeParty`; save "v2")), drawing (`ArcadeGame` + `ArcadeGameHud`: flow (hall, how-to, countdown, play, results, party end), the camera's `Shot`s (the midway, the swoop into a stall), two players, keys, PerfLab `booth=`/`stall=`; `ArcadeWorld` (+ `ArcadeKit`): the fair from `Lunapark.fbx`, its light (`_Fair*` globals), the wheel and carousel turning, the marquees' chase, the plush on the prize counter, `Make` for the kit's things; `ArcadeAvatar`: a chibi posed from the body; `BoothViews` (`WhackBooth`, `SliceBooth`, `WallBooth`, `CatchBooth`, `FlapBooth`, `HoopBooth`); `ArcadeStage` (each player's stage on the camera clock; `WallMask`: the hole's distance field); `ArcadeFx` (3D particles, glows, trails, popups); `ArcadeStrings`). `Art/`: `Lunapark.fbx`, `LunaparkItems.fbx` (art/arcade), `arcade_ui.png` + `.json` (tools/arcade/hud_art.py), `arcade_wall.png` (tools/arcade/art.py); import rules `Assets/Editor/ArcadeArtImport.cs`; shaders `Shaders/TunduFair`, `TunduWallPanel`. Tests: `Tests/Editor` (`ArcadeSim`: simulated players with lag and noise; `ArcadeRulesTests`, `HoopRulesTests`, `WallRulesTests`, `FlapRulesTests`, `ArcadeProgressTests`), `Tests/PlayMode` (`ArcadeGameTests`, port 5024) |
 | `Assets/Games/Fairy` | Zana!, the garden defence with the wand (2026-11-16; only spells purify since that evening; spells drawn in the air and read since 2026-11-17): rules without the engine (`Garden.cs`: `GardenLevel` (every number: waves and their groups, kinds, hits, speeds, the tree's hearts, the spells' cool-downs and power, the crystal), `GardenRun` (the stage, the waves' groups walking and flying in, reaching the tree, the spells (`Touches`, `Cast`), each fairy's shape (`OfferOf`, `OfferId`, `Pick`, `Score`, `Urgent`, `SetTracing`, `AutoOffer` for tests), waves, the breather and its orb, the transformation, events), `SpellOffer` (a spell and its side), the enums, `Creature`, `Species`; `GardenProgress`: stardust, bests, wings, dresses, element, the spells bought, the garden's decorations, saved as text; `Wand`: a raised hand as a pointer on the screen (which hand, the zone, smoothing); `SpellShapes`: the spells' guide shapes (the spell book, the hint, the game playing itself); `SpellCaster`: the wand's path cut into strokes; `SpellReader`: a stroke read as a spell (templates and checks); `GardenMoves`: both arms up, the lean), drawing (`FairyGame` (+ `FairyGameHud`, `FairyMagicHud`: the trail, the read, the countdown, the spell book, the hint): flow (waiting with the menu, the wave's title, playing, the transformation, the run's end), the camera, the wands (camera, mouse, the game's own) drawn as magic wands, each fairy's shape and its following, the fairies wandering by themselves (`Wander`), gathering and casting, two players, autoplay, music, effects, the HUD; `GardenWorld` (+ `FairyWorldArt`; rewritten 2026-11-17): the layers (the meadow and its cobbled paths, grass in clumps, trees framing the paths' ends, forest groups on hills, a castle, mountains, clouds), the sky dome, the props' shadows painted into the meadow, soft dot shadows (`Shadow`), the tree's lights from its glowing vertices (`GlowPoints`), the decorations, the garden's light and haze (globals `_FairySky`, `_FairyBounce`, `_FairyHaze`, `_FairyHazeFar`, `_FairyFog`, `_FairyWind`), the gloom; `GloomViews`: the creatures from the kit, hit dots, the shield's bubble; `FairyView`: a fairy (art/fairy's heroine via `Chibi`, wings made in code; `Hover`, `Cast`, `CastMove`); `SpellTrails`: the lightning's bolts, the rainbow's darts, beams; `FairyGlows`, `FairyFx`; `FairyMenu`; `FairyLooks` (dresses, wings, elements, the spells' colours); `FairyArt` (wing panels, the sheet); `FairyStrings`). `Art/` from art/fairy and tools/fairy (import rules `Assets/Editor/FairyArtImport.cs`), shaders `Shaders/TunduRealm` (rewritten 2026-11-17: everything lit per vertex, the toon light, haze and wind; `_GROUND` the near meadow with one detail read; `_LITE` small and far things; `_SKY` the dome), `TunduGloom` (`_VERTEX_LIT`; the garden's light and haze), `TunduWing`, `TunduBubble`. Tests: `Tests/Editor` (`GardenBot`: simulated players following their fairy's shapes; `WandTests`, `SpellReaderTests` (+ `SpellDrawer`): simulated hands and wands), `Tests/PlayMode` (`FairyGameTests`, port 5029). Earlier versions: the flight in `D:\Backups\zana-flight-2026-11-16`, the garden with gestures in `D:\Backups\zana-garden-gestures-2026-11-16` |
 | `art/fairy/` | Zana!'s art as code (Blender 5.1, headless): `heroine.py` (the tall fairy: body, face decals, hair, outfits, rig with the chibis' bone names; `build.py -- --heroine --preview --export` -> `Resources/Chibi/Heroine.fbx`, `heroine.json`), `gloom.py` (the creatures' kit: 10 bodies, eyes and mouths grumpy and happy, horns, wings, tails, the bosses' crown; regions in uv1.x, baked occlusion in uv1.y; anchors in `gloom_kit.json`), `props.py` (the garden kit since the look's overhaul of 2026-11-17: no textures, every vertex its colour (crowns in a hue-shifting ramp), baked occlusion (colour alpha), sway and glow (uv0), crowns', bushes' and clouds' normals turned out from their middles, grass up: `FairyTree` (the spirit tree, ~38k triangles: a trunk of twisting strands with glowing veins, a glowing portal in its foot, roots with light, a lilac cushion canopy, glowing wisteria, spirit orbs, crystals, glowing mushrooms; `arch_inside` shapes the portal's niche), `TreeRound`, `TreeBlossom`, `TreeTall`, `Pine` (+ `...Far`), bushes, flower patches, grass tufts, ferns, rocks, edging stones, pebbles, mushrooms, crystals, a lantern, the decorations' flowers, three clouds, `Mountains`, `Castle`; `props.json` = each one's triangles), `build.py` (`-- --gloom --ao --preview --export`, `-- --props --ao --preview --export`: previews `garden_*.png`); previews in `art/fairy/previews/` (gitignored) |
 | `tools/fairy/` | `art.py` (Zana!'s HUD sheet as code: `fairy_ui.png` + `.json`: the spells' icons (lightning, rainbow, shield, seeds, big magic, freeze, rain), the magic wands drawn where the players point (`wand`, `wand_blue`: the star's middle at 0.27, 0.27 of the picture), hearts, stars, the crystal, the how-to figures (a hand pointing the wand, a hand following a dotted circle, both arms up), the HUD's frames (2026-11-17: `tree_badge`, `bar_frame`, `bar_fill`, `ribbon`, `medallion`); `--preview`), `ground.py` (the meadow's detail as code: `garden_detail.png`, R grass dabs, G cobbles, B the path edge's wobble, seamless 512 px; `--preview`). The shape reader's `plot_strokes.py` is in the gestures' backup |
@@ -2268,17 +2842,18 @@ pulled onto its elbow for 1-3, visibility 0.7-0.85) |
 | `art/space/` | Yjet!'s props as code (Blender 5.1, headless, Tundu's palette): `props.py` (the landing pad, three rocks, the star, four aliens and their arms, the tow ship, a satellite, a flag, a lollipop, a candy cane, ice and gold crystals; the home and jungle planets borrow Gara!'s houses, trees and palms), `build.py` (`-- --preview --export` -> `Assets/Games/Space/Art/SpaceProps.fbx`; previews in `art/space/previews/`, gitignored) |
 | `tools/space/heights.py` | Yjet!'s planets as code (3D gradient noise on the sphere, numpy): the eight height maps (`--size 2048`, `--preview` draws each flat and on a lit ball into `tools/space/out/heights.png`, `--only 0,3` previews some and writes nothing) into `Art/planet_heights.png`, and the clouds (`--clouds` only them) into `Art/clouds.png` |
 | `tools/space/art.py` | Yjet!'s pictures as code (`tools/dress/draw.py`'s pieces): the old planets' maps (`planet_<kind>.png`: the HUD's planet icons come from them), rings, the HUD sheet `space_ui.png` + `.json` (the move figures `pose_tilt_left/right`, `pose_rocket`, `pose_duck`, ..., the arrow, star, ring, disc, glow, white, capsule, planet icons); `--preview`, `--only <names>`, `--hud` (only the sheet). `tools/space/sky.py`: the painted sky (`space_sky.png`, 4096 x 2048 equirectangular). The songs: `tools/music/space_songs.py` |
-| `tools/arcade/art.py` | Lunapark!'s sprites as code (Vishu!'s `tools/dress/draw.py` toolkit): moles, hedgehogs, fruit, bombs, sweets, the basket, balloons, balls, the bird, clouds, the fair (ferris wheel, tents, bulbs, awnings, the moon, the shelf), the 8 plush toys, the booths' icons, panels and digits -> `Art/arcade_sprites.png` + `.json` + `arcade_wall.png`; `--preview` writes `tools/arcade/out/sheet.png` |
-| `Assets/Games/Sports` | Sporte! (`SportsGame`, an `ActivityGame`: the menu with the venues): `TrackActivity` + `TrackRules` (`TrackRace`), `FootballActivity` + `FootballRules` (`FootballMatch`), `SportsMotion` (`RunDetector`, `ArmFlick`, `KickDetector`, `DipDetector`), `SportsKit` (`SportsBalls`, `ShotCamera`, `Daylight`), `Athletes/` (`Athlete`, `AthleteLook`, generated `AthleteData`), `Venues/` (`SportsArt`, `Venue`, `Fans`, `GoalNet`), `SportsStrings`. `Art/`: `Athlete.fbx`, `Venues/*.fbx` + seats, `crowd_atlas.png`, `Textures/`; import rules `Assets/Editor/SportsArtImport.cs` |
-| `art/sports/` | Sporte!'s art as code (Blender 5.1, headless): `athlete.py` (the athlete's pieces, rig, AO, previews), `athlete_anim.py` (33 clips, IK pose solver, contact sheets), `crowd.py` (the crowd atlas), `build.py` (`--anim --ao --export --crowd --preview --clips --save`), `venue_kit.py` + `venues.py` + `venues_build.py` (the three venues; the beach's net is Volejboll!'s children's net, `NET_H` 1.5 m: rebuild with `venues_build.py -- beach`) |
+| `art/arcade/`, `tools/arcade/` | Lunapark!'s art as code: `art/arcade/` (Blender 5.1 headless: `common.py` palette, shapes in Unity coordinates, chasing bulbs; `fair.py` the midway and stalls -> `Lunapark.fbx`; `items.py` the machines, the games' things, the plush -> `LunaparkItems.fbx`; `preview.py` bake, previews, export; `build.py -- --fair --items --ao --preview --export`), `tools/arcade/hud_art.py` (the HUD sheet `arcade_ui.png`: plates, card, pill, sunburst, ribbon, icons, how-to figures, plush; `--preview` -> `tools/arcade/out/ui.png`), `tools/arcade/art.py` (the 2D drawing library it uses, and Muri!'s wall board `arcade_wall.png`) |
+| `Assets/Games/Sports` | Sporte! (`SportsGame`, an `ActivityGame`: the menu with the venues): `TrackActivity` + `TrackRules` (`TrackRace`), `FootballActivity` + `FootballRules` (`FootballMatch`), `SportsMotion` (`RunDetector`, `ArmFlick`, `KickDetector`, `DipDetector`), `SportsKit` (`SportsBalls`, `ShotCamera`, `Daylight`), `Athletes/` (`Athlete`: on the box lit per vertex and drawn with the low-detail model beyond 11 m, `VertexLitBeyond`, `LowBeyond`, `EveryPlatform` for tests; `AthleteLook`, generated `AthleteData`), `Venues/` (`SportsArt`, `Venue`, `Fans`, `GoalNet`), `SportsStrings`. `Art/`: `Athlete.fbx`, `Athlete_Low.fbx` (the low-detail athlete: no clips, skinned to each athlete's own bones), `Venues/*.fbx` + seats, `crowd_atlas.png`, `Textures/`; import rules `Assets/Editor/SportsArtImport.cs` |
+| `art/sports/` | Sporte!'s art as code (Blender 5.1, headless): `athlete.py` (the athlete's pieces, rig, AO, previews; `DETAIL` and `lod()`: every ring and segment count, `LOW_DETAIL` 0.45), `athlete_anim.py` (33 clips, IK pose solver, contact sheets), `crowd.py` (the crowd atlas), `build.py` (`--anim --ao --export --crowd --preview --clips --save`; `-- --low --ao --preview --export` the low-detail athlete: `Athlete_Low.fbx`, `athlete_low.json` its triangles and vertices a piece, `previews/lineup_low_*.png` beside `lineup_*.png`), `venue_kit.py` + `venues.py` + `venues_build.py` (the three venues; the beach's net is Volejboll!'s children's net, `NET_H` 1.5 m: rebuild with `venues_build.py -- beach`) |
 | `tools/sports/textures.py` | Sporte!'s textures (PIL): ground details, the ad strip with the logo, the net, the big screen |
 | `Assets/Games/Runner`, `Bowling` | Vrapo! (see its console-polish bullet: `RunnerGame` + `RunnerHud`, `RunnerWorld`, `RunnerTrack`, `RunnerCamera`, `RunnerPlayer`, `RunnerFx`; `Shaders/` Tundu/Valley, Tundu/Hero, Tundu/ValleyFx; tests `RunnerTrackTests`, `RunnerGameTests` port 5032), Bowling (1–4 players, `BowlingScore` with tests) |
-| `Assets/Games/Dress` | Vishu! (dress-up mirror + fashion show, replaced Fruta): rules without the engine (`DressCatalog`, `DressLook`, `OutfitRig`, `OutfitTracker` (the joints for the clothes: fitted both sides of the picture's moment, side swaps put back), `PoseTimeline` (unused since 2026-11-09), `ShowRules`), drawing (`OutfitArt`, `OutfitRenderer`, `DressFx`, `MirrorLook` (the picture's denoise, blur, player mask)), `DressGame`, `DressStrings`; `Art/` made by tools/dress; shaders `Games/Common/Shaders/TunduOutfit`, `TunduBodyMask`, `TunduMirror`, `TunduMirrorPrep`; import rules `Assets/Editor/DressArtImport.cs` |
-| `tools/dress/` | Vishu!'s art as code: `draw.py` (shapes, the body template), `style.py` (the illustration shading: forms, folds, satin, glitter, sequins, tulle, lace, gems), `wardrobe.py` (registry, shared parts), item modules `tops.py` `bottoms.py` `hair.py` `heads.py` `faces.py` `backs.py` `hands.py` `doll.py`, `outfits.py` (the build: atlas + manifest; `--only <prefixes>` = a quick look in `out/quick.png`), `ui_art.py` (icons, judges, curtains, particles, thumbnails), `preview.py`; `outfits_v1.py` the first wardrobe (unused) |
-| `Assets/Games/Paint` | Pikturo! (reworked 2026-11-10): rules without the engine (`PaintPen`: when a hand paints, the easy way (`UpdateEasy`: arrived = stopped or turned) and two hands (`UpdateSwitch`), `LeavingSince` (the way out); `PageRegions`: a colouring page's areas from its lines, what is coloured, finished; `RegionLock`: the area a brush stays in), drawing (`PaintGame`: the frame (a hand's place on the screen), the layout in torso lengths, both ways, sheets, camera mode, the bucket, photos, the how-to figure, the HUD; `PaintCanvas`: premultiplied RenderTexture, wet paint, undo, stamps clipped to an area, `FillRegion` over or behind; `PaintBrush`: tools along smoothed strokes, staying inside the lines; `PaintArt`: brush atlas and icons drawn in code; `PaintStrings`), shader `Shaders/TunduBrush` (paint, erase, behind; the area clip). Pages in `Assets/Resources/Paint/Pages` (alpha-only import: `Editor/PaintPageImport.cs`). Tests: `Tests/Editor` (`PaintPenTests`, `PageRegionsTests`, `PaintCanvasTests`), `Tests/PlayMode` (`PaintGameTests`, port 5012) |
+| `Assets/Games/Dress` | Vishu! (dress-up mirror + fashion show, replaced Fruta): rules without the engine (`DressCatalog`, `DressLook`, `OutfitRig`, `OutfitTracker` (the joints for the clothes: fitted both sides of the picture's moment, side swaps put back), `PoseTimeline` (unused since 2026-11-09), `ShowRules`, `DollPoses` (the doll's routine in the boutique, 2026-11-23)), drawing (`OutfitArt` (the outfit atlas, the mirror's and the show's sheets), `OutfitRenderer`, `DressFx`, `MirrorLook` (the picture's denoise, blur, player mask), `DressJudges` (the 3D judges: an overlay camera, two chibis and Vrapo!'s Dino)), `DressGame` + `DressGameHud` (the magic boutique's HUD: frame, jewels, cameos, charms, the show's stage, roulette, paddles, cover), `DressStrings`; `Art/` made by tools/dress; shaders `Games/Common/Shaders/TunduOutfit`, `TunduBodyMask`, `TunduMirror`, `TunduMirrorPrep`; import rules `Assets/Editor/DressArtImport.cs` |
+| `tools/dress/` | Vishu!'s art as code: `draw.py` (shapes, the body template), `style.py` (the illustration shading: forms, folds, satin, glitter, sequins, tulle, lace, gems), `wardrobe.py` (registry, shared parts), item modules `tops.py` `bottoms.py` `hair.py` `heads.py` `faces.py` `backs.py` `hands.py` `doll.py`, `outfits.py` (the build: atlas + manifest; `--only <prefixes>` = a quick look in `out/quick.png`), `ui_art.py` (icons, the old judges' faces, thumbnails), **`hud_art.py`** (2026-11-23: the magic boutique's HUD and show as code, both sheets, `boutique.png`, `stage.png`, the particles; `--preview`, `--only <cells>`, `--boutique`), `hud_mock.py` (the mirror screen laid out with the game's numbers, the doll in a look: `out/mock_mirror.png`), `dress_catalog.py` (the items by slot, for the previews), `preview.py`; `outfits_v1.py` the first wardrobe (unused) |
+| `Assets/Games/Paint` | Pikturo! (reworked 2026-11-10, brush strokes and the studio 2026-11-20): rules without the engine (`PaintPen`: when a hand paints, the easy way (`UpdateEasy`: arrived = stopped or turned; brush strokes use it too) and two hands (`UpdateSwitch`), `LeavingSince` (the way out), `PaintWay`; `StrokeRecorder`: a hand's strokes cut at rests, the live line healing behind the hand; `StrokeShaper`: a finished stroke cleaned and snapped (line, arc, circle, ellipse, polygon, polyline, curve; `tools/motion/stroke_shaper.py` is its Python reference); `PageRegions`: a colouring page's areas from its lines, what is coloured, finished; `RegionLock`: the area a brush stays in), drawing (`PaintGame`: the frame (a hand's place on the screen), the layout in torso lengths, the three ways, brush strokes (`ApplyStrokes`, `FinishStroke`, `UpdateStrokes`: live, settling, painted in), sheets, camera mode, the bucket, photos, the room's quads; `PaintGameHud`: the studio's HUD in one `HudBatch` draw (caddy, palette, shelf, cursors, how-to painter, Bravo); `PaintRibbon` (+ `RibbonMesh`): a stroke as a textured ribbon, per-point areas on pages; `PaintCanvas`: premultiplied RenderTexture, wet paint, live strokes (`ShowLive`, `Commit`), undo, stamps clipped to an area, `FillRegion` over or behind; `PaintBrush`: tools along smoothed strokes, staying inside the lines (the free way; brush strokes' stamps); `PaintArt`: brush atlas drawn in code; `PaintStrings`), shaders `Shaders/TunduBrush` (stamps: paint, erase, behind; the area clip), `Shaders/TunduPaintStroke` (ribbons as an art brush: head, repeated body, tail; the same passes and clip). `Art/` from tools/paint/art.py (`paint_strokes.png`, `paper.png`, `board.png`, `studio.png`, `paint_ui.png` + `.json`; import rules `Editor/PaintArtImport.cs`). Pages in `Assets/Resources/Paint/Pages` (alpha-only import: `Editor/PaintPageImport.cs`). Tests: `Tests/Editor` (`PaintPenTests`, `PageRegionsTests`, `PaintCanvasTests`), `Tests/PlayMode` (`PaintGameTests`, port 5012) |
 | `tools/logic-tests/` | .NET 8 + NUnit 3 project that links the engine-free game rules and their EditMode tests from the Unity project and compiles them against `UnityShim/` (cloud sessions: `dotnet test tools/logic-tests`). On the laptop (no .NET SDK): `quick/run.sh [filter] -- <sources>` compiles the given rules + tests with the Unity editor's own runtime and Roslyn and runs them in seconds (Tenis!'s 57 rule tests: see the script's header) |
 | `tools/motion/clip_replay.py`, `tools/motion/dress_bench/DressBench.cs` | A box clip (camera frames + a model's poses) streamed into the editor as if the box ran it (picture +45 ms, pose +70 ms, frames only while a game asks); Vishu!'s clothes-fitting measured on a recording with the box's timing (shake, distance from the body, lag per joint; `DRESS_BENCH_RUNS=old,new:2[:moving=..:glitch=..]`; run with the quick runner, command in its header; its `Cursor` test compares Vishu!'s cursor points on the fitted pose) |
 | `tools/compile-check/unity_csc.sh` | Compile-checks asmdef folders on the laptop without the editor: Unity's own Roslyn against its UnityEngine modules and `Library/ScriptAssemblies` (`-d "UNITY_EDITOR"` for the editor's view) |
+| `tools/motion/paint_body.py` | Pikturo!'s brush on a box recording against the heavy teacher, each game frame classed by the hand in front of the body (torso or head) or beside it (2026-11-21): lost share, jumps a minute, error, false rests (a stroke cut where the hand didn't rest); `--vis found,keep` replays HandPresence's thresholds. `python tools/motion/paint_body.py D:/rknn/bench/routine-20261101.heavy.teacher.npz D:/rknn/bench/box/routine-20261101.full-new.jsonl` |
 | `tools/motion/hand_replay.py` | Every other hand cursor on a box recording against the heavy teacher (2026-11-17 night; imports wand_replay.py): Pikturo!'s brush on the paper, Lunapark!'s hands (`arcadeu`: their filter in torso lengths), `BodyHands`, Zana!'s wand, each with hand points `tip`, `wrist`, `stip`, `ftip`, `mtip`, `armK` (Body.HandPoint with K), `/nofade`, `/sfade`: jumps a minute, error, distance from the hand's middle, the teacher's floor. `python tools/motion/hand_replay.py D:/rknn/bench/routine-20261101.heavy.teacher.npz D:/rknn/bench/box/routine-20261101.full-new.jsonl --points tip,wrist,arm0.1` |
 | `tools/motion/wand_replay.py` | Zana!'s wand on a box recording against the heavy teacher (rewritten 2026-11-17 night): the game's wand pipeline per game frame (the hand point, the zone, the raise rule, the visibility gate, HandInterpolator on the camera clock) and variants (`now`, `before`, `wrist only`, `now+tip`, `now+filter1/4/2`, `now+margin0.5`, `now+palm`, `now+vis0.3`), scored as jumps a minute (a frame's cursor step the teacher's path doesn't make, > 40 / 80 / 150 HUD px), error and lag. `python tools/motion/wand_replay.py D:/rknn/bench/spells/spells-20261117.heavy.teacher.npz D:/rknn/bench/spells/box/outspells/spells-20261117.full.jsonl --variants all` |
 | `tools/motion/filter_bench.py` | Do picture filters help the pose AI? `dim` (a two-stops-darker copy of a clip, grain calibrated on the box camera's still clips), `run` (MediaPipe lite/full through gamma, auto levels, CLAHE, blur, bilateral, median, temporal denoise, sharpen, edges, edge boost, gray, the mirrored twin, `find-<filter>` = the filter only while nobody is followed (the detector's frames), `lowdet` = detection threshold 0.3, `control` = JPEG 95), `score` (lost %, time to find, spikes, 3D forearm, error vs a both-ways-smoothed reference, also on the frames the unfiltered run found) |
@@ -2290,7 +2865,11 @@ pulled onto its elbow for 1-3, visibility 0.7-0.85) |
 | `Assets/Games/Boxing` | Superboks! (2026-11-18, replaced Fluturo!; overhauled 2026-11-19 evening): rules without the engine (`Campaign`: the four stages and 12 opponents, `Attack`, `Guard`, `OpponentProfile`; `BoxingLevel`: every number of a fight from the difficulty and the fight's place in the climb; `Bout`: one fight (rounds, physical punches (`Meets`, `Escape`), the defence judged at the impact with the camera's lag, the cover, the dodge's stagger and counter, dizzy, knockdowns and the count, TKO, the decision, the super, fireballs, stars; test hooks) and `Bout.Brain.cs` (the opponent: openings seen through its reaction time, choices sharpened by `Smart`, the aim's commit, defending and countering, the robot's beat, the shadow's learning); `BoutMoves`: the camera's moves (punches and their kinds, the guard, leans, ducks, both arms up); `BoxingProgress`: stars, belts, gloves, outfits, saved as text "b2"), drawing (`BoxingGame` + `BoxingGameHud`: flow (map, intro, fight, results), the camera's `Shot`s, input (camera, keys, remote; PerfLab `autoplay=1`, `stage=0-3`: the hero fights by itself, nothing saved), the HUD in one `HudBatch` draw; `BoxerView`: a chibi boxer posed by code, gloves, the hero's cape, see-through (`SeeThrough`), `Posed`; `RefereeView`; `Portraits`: each boxer's face in a texture; `BoxingWorld`: a stage's pieces of `Arena.fbx`, its light (`BoxingLooks.Theme`), the crowd on its seats (`BoxingArt`); `BoxingFx`: particles, glows, the comic bursts; `BoxingLooks`: the hero's outfits, gloves, the opponents' looks, the referee, the stages' light; `BoxingStrings`). `Art/`: `Arena.fbx` + `arena_seats_*.txt` from art/boxing/arena.py, `Boxing.fbx` (gloves, belt), `boxing_ui.png` + `.json` from tools/boxing/art.py (import rules `Assets/Editor/BoxingArtImport.cs`), shaders `Shaders/TunduArena`, `TunduArenaGlow`, `TunduAthleteGhost` (the see-through hero), `TunduPortrait`. Tests: `Tests/Editor` (`BoutSim`: simulated players with the camera's lag who read the tells; `BoutTests`, `BoutMovesTests` on simulated bodies with glitches, `BoxingProgressTests`), `Tests/PlayMode` (`BoxingGameTests`, port 5031). The first-person version is in `builds/android/Tundu-2026-11-19-before-boxing-overhaul.apk` (its code not in git: the work since 095e6fa isn't committed); Fluturo! is in git history up to 095e6fa and in `D:\Backups\fluturo-city-2026-11-18` |
 | `art/boxing/` | Superboks!'s art as code (Blender 5.1, headless): `boxing.py` (a glove, a belt; regions like the chibis, baked AO: `Boxing.fbx`), `arena.py` (the four arenas in Vrapo!'s vertex-coloured kit: each stage's ring, set, far scenery, sky dome, light beams; the crowd's seats; `arena.json` = each piece's triangles), `build.py` (`-- --kit --ao --export`; `-- --arena --ao --preview --export`, ~3 s without previews; previews in `art/boxing/previews/`, gitignored) |
 | `tools/boxing/` | `art.py` (Superboks!'s HUD sheet as code: `boxing_ui.png` + `.json`: the comic bursts POW / BAM / WHAM / BOOM / K.O.! / VS in our own lettering, panels, icons, the move figures, the stage icons; `--preview`), `shots.py` (where the boxers and the referee land on the screen in a candidate camera shot: place shots by numbers, then look) |
-| `Assets/Games/Sword` | Shpata!: `SwordGame` (duel: knight AI, blocks, counterattacks, markers, HUD), `SwordMoves` (swing/hit/shield/parry rules on the screen, tested), `GhostAvatar` (see-through player + sword + shield), `Knight` (toy knight, animated by state), `SwordArt` (shield-spot ring, alert, heart drawn in code). Shader `Games/Common/Shaders/TunduGhost` |
+| `Assets/Games/Sword` | Shpata! (overhauled 2026-11-24): rules without the engine (`SwordCampaign`: the four places and 12 opponents, `Cut`, `Guard`, `OpponentProfile`; `SwordLevel`: every number of a duel from the difficulty and the duel's place in the climb; `Duel`: one duel (the platform's tug-of-war, cuts on their way, the defence judged at the impact with the camera's lag, blocks, dodges, clashes, the cover and dizzy, ring-outs, rounds, sudden death, the super, the magic ball; test hooks) and `Duel.Brain.cs` (the opponent: what it sees through its reaction time, the cut for the opening, defending and striking back, the drummer's beat, the shadow's learning); `DuelMoves`: the camera's moves; `SwordProgress`: stars, pennants, swords, outfits), drawing (`SwordGame` + `SwordGame.Camera.cs` + `SwordGameHud`: flow (map, intro, duel, results), two players (split screen, together), input (camera, keys, remote; PerfLab `autoplay=1`, `stage=0-3`, `mode=`), the camera's shots, the HUD in one `HudBatch` draw; `FighterView`: a chibi knight posed by code with its sword, shield and cape; `SwordWorld` (+ `SwordArt`): a place's pieces of `Places.fbx`, its light, the crowd, the planks falling, splashes; `SwordFx`; `SwordPortraits`; `SwordLooks`: the hero's outfits, swords, shields, the opponents' looks, the places' light; `SwordStrings`). `Art/`: `Places.fbx` + `place_seats_*.txt` (art/sword/places.py), `SwordKit.fbx` (art/sword/swords.py), `sword_ui.png` + `.json` (tools/sword/art.py); import rules `Assets/Editor/SwordArtImport.cs`; shader `Shaders/TunduPlace`. Tests: `Tests/Editor` (`DuelSim`: simulated players with the camera's lag; `DuelTests`, `DuelMovesTests`, `SwordProgressTests`), `Tests/PlayMode` (`SwordGameTests`, port 5013) |
+| `art/sword/` | Shpata!'s art as code (Blender 5.1, headless): `swords.py` (the swords, the staff, the shields: regions like the chibis, baked AO -> `SwordKit.fbx`), `places.py` (the four places in the vertex-coloured kit -> `Places.fbx`, `places.json`, the crowd's seats; `DUEL_CAM` = the game's duel camera for the previews), `build.py` (`-- --kit --ao --export`, `-- --arena --ao --preview --export`, ~7 s; previews in `art/sword/previews/`, gitignored) |
+| `tools/sword/art.py` | Shpata!'s HUD sheet as code (`sword_ui.png` + `.json`, Superboks!'s `tools/boxing/art.py` as a library: the comic bursts, panels, icons, the eight move figures, the places' icons, pennants; `--preview`) |
+| `tools/paint/art.py`, `tools/paint/hud_art.py` | Pikturo!'s art as code (2026-11-20): the strokes' art-brush texture (four rows: gouache, soft, felt, crayon; head, seamless body, tail), the paper's grain, and (hud_art, the house style of tools/dress/draw.py) the studio: the room (`studio.png`), the drawing board, the HUD sheet (`paint_ui.png` + `.json`: caddy, slots, tools with their tinted layers, palette, paint dollops, shelf, badges, icons, brush cursor, clips, tape, card, tag, ribbon, the how-to painter's head and smock, bits). `--preview` writes `tools/paint/out/strokes.png` and `sheet.png`; `--strokes` only the strokes' texture and the paper |
+| `tools/motion/stroke_shaper.py` | Brush strokes on a real recording (2026-11-20): a recording or `--script <fake_sender script>` through paint_sim's pipeline, the painted frames cut into strokes at rests, each shaped exactly as `StrokeShaper.cs` does (its Python reference: keep the two in step), drawn beside the raw paint (`--sheet N` panels, `--pen easy|switch`). `motion-service-py/.venv/Scripts/python tools/motion/stroke_shaper.py motion-service-py/sessions/paint.jsonl --pen switch --sheet 20` |
 | `tools/paint/pages.py` | Colouring pages as code (OpenCV, figures outlined by morphology, a figure hides the lines behind it), 1408 x 1056 (4:3, the paper's shape): dino, house, fish, butterfly, rocket, cake. `--preview` writes each page and the areas the game will find on it (`<name>_areas.png`: every area in its own colour, the ones too small to count red) to `tools/paint/out/`: check that no outline leaks |
 | `tools/motion/paint_sim.py` | What would this player's hands have painted? A recording (or `--script paint|paint2|paint_page [--glitches N]`: a fake_sender script) through a mirror of Pikturo's brush pipeline and pen rules (`--pen easy|switch|always`, `--map easel|zone`), drawn as a picture (`--sheet N`: N-second panels): painted, the way in (grey), paint wiped as the hand left (orange). Keep its `EasyPen` and `leaving_since` in step with `PaintPen.cs`. Look at its pictures before changing the pen's numbers |
 | `docs/sourcing.md` | Where to buy every part (links), batch suppliers, Albanian import and CE, the ordering process |
@@ -2307,7 +2886,7 @@ pulled onto its elbow for 1-3, visibility 0.7-0.85) |
 | `tools/branding/` | `logo.py` (the logo as geometry → SVG + anti-aliased PNG), `make_branding.py` (logo files in `brand/logo/`, icon/banner/logo/mark in `Assets/Branding/`, boot animation + boot logo BMP + GIF preview in `out/`), `brand_board.py` (the review page). Run with the motion-service venv |
 | `brand/logo/` | Logo masters: on-dark, on-light, white, night, mark, icon (SVG + 2048 px PNG) |
 | `art/chibi/` | **The chibi characters as code** (Blender 5.1, headless): `kit.py` (geometry: tubes, rings, slabs, the head's surface; regions; rig; skin weights; `DETAIL` / `lod()`), `body.py` (body, faces), `wardrobe.py` (every piece, `LOOKS` for previews; Yjet!'s astronaut: `SpaceSuit`, `SpacePants`, `SpaceBoots`, `Jetpack`; Zana!'s fairies: `Hair_Long`, `Hair_Pony`, `FairyTop`, `PetalSkirt`, `FairyBoots`, `Tiara`; Superboks!: `HeroSuit`, `Trunks`, `HeroMask`, `Headgear`, `Headband`, `RobotHead`, `Antennae`), `chibi.py` (build, AO bake, previews, export), `build.py` (`-- --ao --preview --export`, then the same with `--low` for `Chibi_Low.fbx`: run both after changing a piece) |
-| `Assets/Games/Common/Characters` | `Chibi` (the runtime: merged skinned mesh, region colours, posing helpers, faces; the full model's closed pieces in a back-face-culled second submesh, the low model lit per vertex; PerfLab `chibilit=` / `chibicull=`), `ChibiLook` (pieces + colours, presets), generated `ChibiData.cs`; `Resources/Chibi/Chibi.fbx` + `ChibiMaterial.mat` |
+| `Assets/Games/Common/Characters` | `Chibi` (the runtime: a copy of the model's armature per character, the look's pieces merged into one skinned mesh (once per set of pieces), region colours, posing helpers, faces; the full model's closed pieces in a back-face-culled second submesh, the low model lit per vertex; PerfLab `chibilit=` / `chibicull=`), `ChibiLook` (pieces + colours, presets), generated `ChibiData.cs`; `Resources/Chibi/Chibi.fbx` + `ChibiMaterial.mat`, `ChibiClosed.txt` (which pieces are closed, written by `Editor/ChibiArtImport.cs` at import: don't edit); tests `Tests/Editor/ChibiBuildTests.cs` |
 | `art/` | **Blender art as code** (Blender 5.1): `tools/tundu_art.py` (palette + UVs-to-palette-cell, ellipsoid/cone/part helpers, preview renders), `runner/dino.py` (shape), `runner/dino_rig.py` (bones, envelope weights, clips, FBX export), `runner/world.py` (props, one FBX each), `runner/runner.blend` (saved result). Previews render to `runner/previews/` (gitignored) |
 | `music/` | `README.md` (how the user changes music), `midi/*.mid` (editable sources; compose.py never overwrites them without `--force`) |
 | `tools/music/` | `midi.py` (SMF read/write), `synth.py` (Wii-style instruments, GM program map, drums, reverb), `render.py` (MIDI → seamless-loop OGG via ffmpeg), `compose.py` (the songs as code), `sfx.py` (sound effects) |
@@ -2322,7 +2901,40 @@ pulled onto its elbow for 1-3, visibility 0.7-0.85) |
 ## How to run and verify
 - **PC camera service:** `cd motion-service-py && .venv/Scripts/python main.py --preview`. Without a camera:
   `.venv/Scripts/python fake_sender.py --script basic`.
-- **Unity tests** (via the unityMCP tools, or Unity from the command line when the editor isn't open): 2026-11-19
+- **Unity tests** (via the unityMCP tools, or Unity from the command line when the editor isn't open): 2026-11-28
+  (Sporte!'s low-detail far athletes; the editor closed): EditMode `MoveIt.Games.Sports.Tests` 6/6 in batch mode, PlayMode
+  `MoveIt.Games.Sports.PlayTests` 4/4 (new `FarAthletes_DrawTheLowModel_NearOnesTheFull`); shared code touched: the scene
+  builder's Sporte! section, `SportsArtImport` (the low model's import rules); not rerun after the other sessions' later
+  changes. 2026-11-27 (the
+  performance pass; the editor closed): EditMode of the touched games (Common, Motion, Gara!, Tenis!, Volejboll!,
+  Sporte!, Vishu!, Lunapark!, Pikturo!, Bowling) 306/306 in batch mode; PlayMode of Gara!, Tenis!, Volejboll!, Sporte!,
+  Vishu!, Superboks!, Pikturo!, Lunapark!, the home screen and the gesture pipeline 50/50, in two runs
+  (`unity/captures/perf-20261126/tests_play2.sh`: a PlayMode run started from a session dies with it, results and all,
+  so split long runs); their screenshots against the pass's start (`tools/dev/compare_shots.py`): the same but for
+  timing and saved progress. 2026-11-25
+  evening (the chibis' cheap build: `Chibi.cs`, `ChibiArtImport.cs`, `ChibiClosed.txt`; the editor closed): the whole
+  EditMode suite in batch mode 420 passed, 6 explicit skipped, 1 failed (the new `ChibiBuildTests`' character test,
+  which found the old head and face lookup; fixed), then `MoveIt.Games.Common.Tests` 10/10; PlayMode of Superboks!,
+  Tenis!, Shpata!, Gara! and Volejboll! 22/22 before the change and 22/22 after (without `-batchmode`), the screenshots
+  compared (`tools/dev/compare_shots.py <before> <after> <out> [prefixes]`: Tenis!'s 23 racket close-ups
+  pixel for pixel the same, the rest differing only by timing, random opponents and another session's Shpata! and
+  material changes made meanwhile). 2026-11-25 (Shpata!'s overhaul; the editor closed): EditMode `MoveIt.Games.Sword.Tests` 34/34 in batch mode, PlayMode `SwordGameTests` 5/5 (without `-batchmode`, twice: before and after the camera, glows and HUD fixes); shared code touched: `BoxGraphics` ("Sword"), `MainMenu`'s Shpata! tile line, the scene builder's Shpata! scene, art/chibi's wardrobe (new pieces only) and `ChibiData`, sfx.py (four sounds), compose.py (`sword_songs`), fake_sender's sword scripts; the other games' tests not rerun. 2026-11-22
+  (Lunapark!'s 3D rework; the editor closed): the quick runner's arcade rules 32/32 (the teapot pose in
+  `WallRulesTests`), PlayMode `ArcadeGameTests` 9/9 (without `-batchmode`, ~6 min); shared code touched:
+  `MoveItSceneBuilder`'s Lunapark! scene, `ArcadeArtImport`, sfx.py (two sounds), fake_sender's arcade
+  scripts; the other games' tests not rerun. 2026-11-21
+  (the HUD's colours in `HudBatch`; the editor closed): PlayMode `BoxingGameTests` 3, `DressGameTests` 5,
+  `FairyGameTests` 6, `KartGameTests` 3, `RunnerGameTests` 2, `SpaceGameTests` 5 pass (24/24; Yjet!'s first run failed 2,
+  the editor's saved progress having its current system complete: see the gotcha on Yjet!'s tests), Pikturo!'s 7 run by
+  another session with the change; their screenshots now show the batched HUDs' pictures lighter (as on the TV); shared
+  code touched: `HudBatch` and its shader (every batched HUD), `PaintGameHud`, `DressGame`'s IMGUI cursors and bars,
+  Zana!'s sparkles and sheet (`star_white`); the other games' tests not rerun. The same evening (the batch blended in
+  gamma on the box: `HudBatch.GammaBlend`, the camera plugin's `srgb_write.cpp`): the same 24 pass again (Yjet!'s with the
+  saved progress set aside, then put back); the editor's drawing is unchanged (the switch runs on Android players only);
+  checked on the box with screenshots in both blends (`unity/captures/hudtint/gamma_*`). 2026-11-20
+  (Pikturo!'s brush strokes and studio; the editor closed): EditMode `MoveIt.Games.Paint.Tests` 48/48 in batch mode,
+  PlayMode `PaintGameTests` 6/6; shared code touched: the scene builder's Pikturo! scene, sfx.py (two new sounds);
+  the other games' tests not rerun. 2026-11-19
   evening (Superboks!'s overhaul; the editor closed): the quick runner's boxing rules 32/32 (the balance included), PlayMode
   `BoxingGameTests` 3/3 (without `-batchmode`); shared code touched: `Chibi` (`HeadPosition`, `ApplyNow`, the pieces
   switched off at once in `Build`), art/chibi's wardrobe (`RefShirt`, the referee's look), the scene builder's boxing scene;
@@ -2594,6 +3206,89 @@ pulled onto its elbow for 1-3, visibility 0.7-0.85) |
   pulls, checks in Unity and merges.
 
 ## Gotchas (learned the hard way)
+- **Don't build in Unity while your script holds the box** (2026-12-03): the Android build restarts adb, and the box
+  then stayed "offline" to the running script, which waited for hours for a box-side job (it had stopped meanwhile).
+  Build before taking the box, put `adb connect` in a script's waits, and give every wait a limit.
+- **`adb logcat -s TAG:I TAG:W TAG:E` keeps only the last level given for a tag** (errors only): a live check's info
+  lines were filtered out and then erased by the next `logcat -c` (2026-12-03). Give each tag once (`TAG:V`).
+- **Compare two builds at pinned clocks, never as they run** (2026-11-27): over an afternoon of measuring the hot box
+  warmed from 78-83 to 83-84 °C and the GPU clock the allocator granted fell from ~420 to ~250 MHz (the mean over 22
+  screens), so of two as-it-runs tables 30 minutes apart the newer build came out 0.3-1.6 fps ahead, the next build
+  0.3-2.8 behind, on screens no change touched too. Pin the GPU at 200 MHz and cap the CPU at 1.104 GHz (at 1.416 the
+  allocator still pulled it to 1.1-1.3 on the hottest runs), run uncapped, old, new, old, new
+  (`unity/captures/perf-20261126/hotab.sh`): there each build's runs repeat within 0.0-0.6 fps. Pin the pose model as
+  well (`model=lite`): an "auto" scene runs lite or full on a hot box depending on the NPU's time, and full's memory
+  traffic costs the GPU.
+- **Measure with someone in view too** (2026-11-26): a bench with nobody in front (npubench, autoplay) never shows what
+  only a tracked body draws, like the skeleton mirror's ~34 IMGUI draws a frame (the home screen's render thread +4 ms).
+  Send a body over Wi-Fi (`fake_sender --script idle --host <box>`) for those screens.
+- **After a reboot the box shows its stock launcher** (Tundu isn't the default of its two home apps): PerfLab files and
+  measuring scripts then talk to nobody, and screenshots show the launcher. `adb shell am start -n
+  al.tundu.games/com.unity3d.player.UnityPlayerActivity` first (2026-11-27). The box can also reboot in the middle of a
+  measurement: twice on 2026-12-03 under load (~19:41 during clip runs of `pose_npu_test`, ~22:38 during an A/B at pinned
+  clocks), with no panic log in pstore and only boot-time entries in the dropbox; the scripts went on measuring a paused
+  Tundu behind the launcher. Check `dumpsys activity activities | grep mResumedActivity` (and the uptime) between windows.
+- **IL2CPP compiles the game's C++ with `-Os` in Unity's Release builds for Android**: `BoxBuild` adds `-O2` through
+  `--compiler-flags` (it lands after Unity's own flag: check `Library/Bee/Playerf92aca11.dag.json` after changing it). A
+  change of compiler flags recompiles all ~650 MB of generated C++ (~6 min here); keep other memory hogs closed.
+- **Work per vertex or per edge at runtime costs the box hundreds of milliseconds** (2026-11-25): the chibis' closedness
+  check (a `Dictionary` entry per vertex and per edge, a few pieces' worth) took 0.1-0.65 s a new look; IL2CPP's
+  `Dictionary<TKey,TValue>` fetches `EqualityComparer<T>.Default` on every lookup (3.8 % self time of the main thread
+  in the profile). Work out such things at import (`ChibiArtImport.WriteClosedTable`) or with plain arrays, and profile
+  a first-time path on the box (`box-profile.sh`): the editor on the PC hides it.
+- **A model's pieces and bones can share names** ("Head", "Eyes", "Mouth" on the chibis): a lookup by name over a
+  whole copied model finds whichever comes last, and the chibis' head and face lookups got the pieces, which were then
+  destroyed (2026-11-25: turning heads, faces and blinking had never worked; see the chibi bullet). Look bones up among
+  the armature or a renderer's `bones`, and check what a lookup found.
+- **The PlayMode tests' Game view is wider than the TV** (its screenshots are 1240 x 600, 2.07:1): a shot that fits
+  between side panels there can break on 16:9 (Shpata!'s map, 2026-11-25: on the box the hero stood behind the left panel
+  and the opponent under the climb's). Place such shots by numbers at 16:9 and look at a box screenshot
+  (`adb exec-out screencap -p`) before calling a screen done.
+- **The box's GPU driver compiles a shader the first time something is drawn with it** (Mali, OpenGL ES): the first
+  place with lamps in Shpata! stalled the map 1.3 s (its glows' shader), the first hit's sparks and the see-through
+  hero likewise, while building the place took 2 ms. `SwordWorld.Prewarm` draws each material once off-screen as the scene
+  starts (a tiny quad each, a hidden camera into a 16 px texture: each material's keywords pick its variant). A long
+  "worst" frame in `[Perf]` the first time something appears is this; other games may have the same.
+- **A camera drawing into an MSAA render texture logs an error on the box** (OpenGL ES makes the texture single-sampled,
+  URP's pass asks for two samples: "RenderPass: Attachment 0 was created with 1 samples but 2 samples were requested"):
+  Superboks!'s and Shpata!'s portraits did at every portrait (fixed 2026-11-25: `antiAliasing = 1`). The editor shows
+  nothing: grep the box's `logcat -s Unity:E` after a new render texture.
+- **A PerfLab mode that runs a game with nobody in front must check the game is playing** (2026-11-22): Lunapark!'s
+  `booth=` waited for a player ("Kthehu para kamerës") and its first numbers were of a frozen booth (no moles, fruit or
+  particles). Look at a box screenshot of the measured screen, or the game's log, before trusting such numbers.
+- **The box and the editor draw OnGUI's colours differently: fixed for the batched HUDs in `HudBatch`** (2026-11-20/21).
+  The box (an Android player in linear colour space) draws OnGUI into an sRGB screen that encodes what it's written, and
+  an sRGB texture's sample comes decoded: a picture's own colours come out right, but a colour's numbers (a tint, a
+  word's colour) written as given came out pale (Pikturo!'s red paint dollop salmon pink beside the red stroke it paints,
+  Superboks!'s health segments pastel (120, 228, 251) instead of (48, 199, 245), its navy plates blue-grey, every batched
+  HUD's tints). The editor encodes nothing on the way out but still decodes the sample: colours come out as given,
+  pictures too dark and too saturated (Pikturo!'s wood, (223, 163, 101) in the art and on the box, was (182, 90, 32) in
+  every editor screenshot). `TunduHudBatch` now takes the colour to linear on the box and the texture's sample back to
+  sRGB in the editor (`HudBatch.SrgbScreen`), words included (taken to linear everywhere, they were far too dark in the
+  editor: Pikturo!'s ink (59, 38, 71) as (11, 5, 16)). So editor screenshots of the batched HUDs before 2026-11-21 show
+  their pictures darker than the TV does. Pass colours as designed, never pre-converted (Pikturo!'s own `Tinted` is
+  gone). IMGUI's own pictures (GUI.color, `GameHud.Box`, `SportHud.Panel` / `Rounded`) are still pale on the box (IMGUI
+  converts a label's colour, not a picture's tint): an IMGUI picture beside a batched HUD takes `HudBatch.Tint(colour)` (Pikturo!'s stamp print,
+  Vishu!'s cursors and bars); IMGUI-only screens (menus, results, Sporte!, Tenis!...) wait for P3. **Translucent
+  pieces** blended in linear on the box, in gamma in the editor, so a dark panel over a bright scene was lighter on the
+  box (Gara!'s place panel, Night at 0.8 over the sky: (90, 93, 115) against the editor's (44, 55, 85)), soft shadows
+  fainter, glows wider: **fixed the same evening for the batch**. Unity's `GL.sRGBWrite` does nothing on OpenGL ES (a
+  grey drawn with it off came back encoded all the same), so the camera plugin switches the encode off around the
+  batch's one draw (`srgb_write.cpp` in libtundupose: GL_EXT_sRGB_write_control, which the box's Mali-G52 has; render
+  events in order with the draw) and the shader draws as in the editor. `HudBatch.GammaBlend` checks it once as the app
+  starts by drawing a grey pixel each way (logcat `[HudBatch] The screen's sRGB encode switches off (grey 128 read back
+  188 encoded, 128 not ...)`; a GPU without the extension keeps the linear blend); PerfLab `hudgamma=0` draws the old
+  way. On the box the batch's panels now land on the gamma blend within 0-1 levels (Gara!'s place panel over the sky
+  (54, 58, 88) where the linear blend gave (93, 95, 115)), opaque colours unchanged to the level, and Pikturo!'s soft
+  shadows, glows and anti-aliased edges look as in the editor. IMGUI's own translucent pieces still blend in linear
+  there. And a tint multiplies a picture's own colours: tint only white pictures (Zana!'s gold star tinted with a blue
+  wand's colour came out olive, with a rainbow's blue brown: `star_white` since 2026-11-21). Box against editor:
+  `unity/captures/hudtint/` (before_* / after_* on the box, 2026-11-21; gamma_* the same scene in both blends).
+- **Yjet!'s PlayMode tests start from the editor's saved progress** (2026-11-21): `SpaceGameTests` load the scene with
+  whatever `space.galaxy` the editor's PlayerPrefs hold (`HKCU\Software\Unity\UnityEditor\Tundu\Tundu`,
+  `space.galaxy_h...`; `Saving` false only stops them writing). With the saved system complete ("found 3, in Brelisa (3
+  of 3)" in the log) `Solo_TheBodySteersAndBoosts_...` finds no target and `Autoplay_ASystemFound_...` never sees the
+  map open: both fail, nothing else wrong. Set the value aside (back it up) for the run and put it back after.
 - **A chibi isn't ready in the frame it's made** (2026-11-19): every piece of its model's wardrobe stays alive until the
   frame ends (`Destroy` waits) and its bones stand in the import pose (the head near the floor) until something poses it.
   A camera drawing one that frame (Superboks!'s portraits) drew all the pieces uncoloured, or aimed at the canvas: the
@@ -2606,10 +3301,13 @@ pulled onto its elbow for 1-3, visibility 0.7-0.85) |
   the ring looked through a rope (they run at ±2.2 m), the referee stood between the camera and the winner, heads were
   cut. `tools/boxing/shots.py` projects the boxers' and the referee's points for a candidate shot (keep cameras inside
   the ropes); then check it in a screenshot.
-- **IMGUI writes a label's colour as linear, its pictures' as given** (2026-11-17): a batch that writes words like pictures
-  draws coloured words paler (and laid out by `GetCharacterInfo` at the screen's size, ~10 % narrower: IMGUI lays a line
-  out at the GUI size and its synthesised bold wider). `HudBatch` converts and spreads to `GUIStyle.CalcSize` now; compare
-  any new batched words with IMGUI's in box screenshots (pixel widths and sampled colours, not by eye).
+- **On the box IMGUI writes a label's colour as linear, its pictures' as given** (2026-11-17; in the editor both as
+  given): a batch that writes words like pictures draws coloured words paler there (and laid out by `GetCharacterInfo` at
+  the screen's size, ~10 % narrower: IMGUI lays a line out at the GUI size and its synthesised bold wider). `HudBatch`
+  writes its colours as given with the box's encode switched off, or takes them to linear where it can't be (since
+  2026-11-21: the gotcha on OnGUI's colours), and spreads to
+  `GUIStyle.CalcSize`; compare any new batched words with IMGUI's in box screenshots (pixel widths and sampled colours,
+  not by eye).
 - **A waiting screen is a screen people stand in front of**: Zana!'s ran 22-25 fps on a hot box for minutes because its
   menu was ~40 IMGUI draws, while every measurement was of a wave. Measure menus and waiting screens too (`hud=0` shows
   what the HUD costs).
@@ -2680,8 +3378,10 @@ pulled onto its elbow for 1-3, visibility 0.7-0.85) |
   Repaint, and the whole HUD runs twice a frame (Tenis!, Volejboll!, Gara!, the skeleton mirror since 2026-11-13). With
   it off GUILayout doesn't work: check before adding a GUILayout call there.
 - **IMGUI on the box writes an sRGB texture's decoded sample without converting it**: a batch drawn inside OnGUI that
-  re-encoded the sample to sRGB came out ~5 % brighter; matching IMGUI means sampling and multiplying by GUI.color only
-  (`TunduHudBatch`). Check such a change by sampling the same pixels in box screenshots of both paths.
+  re-encoded the sample to sRGB came out ~5 % brighter while the screen's encode was on; matching IMGUI there means
+  sampling and multiplying by the colour only (`TunduHudBatch` with `_SrgbScreen` 1: the colour taken to linear). With
+  the encode switched off for the batch (`HudBatch.GammaBlend`, 2026-11-21) the sample goes back to sRGB, as in the
+  editor. Check such a change by sampling the same pixels in box screenshots of both paths.
 - **Driving a game's menus with adb keys changes the user's remembered choices** (2026-11-12: Lunapark!'s hall was left on
   "FESTË" and another booth; there ↓ goes into the menu rows and ↑ back to the booths, ← → change the focused row). Note
   the menu's state from a screenshot first, prefer PerfLab's `scene=`/switches, and put back what keys changed.
@@ -2814,7 +3514,9 @@ pulled onto its elbow for 1-3, visibility 0.7-0.85) |
 - **Stopping a background task doesn't stop a script it started** (2026-10-30): TaskStop ended the tool's shell but
   `bash round3.sh` kept driving the box, so two scripts fought over it (overwritten switches, cleared logs, keys) and
   the numbers were wrong. Stop such scripts by PID (`Get-CimInstance Win32_Process -Filter "name='bash.exe'"`, match
-  the command line, `Stop-Process`), and check none is left before measuring again.
+  the command line, `Stop-Process`), and check none is left before measuring again. It happened again on 2026-11-27: a
+  chain script "stopped" while it waited went on afterwards, built, reinstalled the app and started Unity's tests in the
+  middle of another A/B (void numbers, a hung adb). Its leftover `tail -F` monitors outlive the session too.
 - **Profile before guessing, and with the right symbols** (2026-10-31): a profile symbolised with Unity's own
   `libunity.sym.so` from the editor folder (another build than the APK's) named a plausible but wrong culprit
   ("material property-sheet copying") and cost an evening; the real one was the JPEG decode. Use the build's own
@@ -2875,8 +3577,10 @@ pulled onto its elbow for 1-3, visibility 0.7-0.85) |
   the Windows page file to D: (the user must do that).
 - Unity re-added Ads/Analytics/Purchasing from its template once; they were removed with the Mobile Dependency
   Resolver. **Keep them out.**
-- IMGUI colors look washed out on Android (the gray background should be dark). This is fixed by the UI Toolkit
-  rewrite in P3; don't hack around it.
+- IMGUI colors look washed out on Android (the gray background should be dark): the box's sRGB screen takes its
+  pictures' tints as linear and blends in linear (the gotcha on OnGUI's colours). The batched HUDs show their colours right
+  since 2026-11-21; IMGUI-only screens are fixed by the UI Toolkit rewrite in P3 (until then `HudBatch.Tint` only for an
+  IMGUI picture that sits in a batched HUD).
 - Albanian text: the user is a native speaker and should review new strings.
 - **Blender + Unity + IntelliJ don't fit in 16 GB together.** On 2026-10-08 the Unity editor vanished mid-test
   (no crash report, 0.7 GB free): close Blender or IntelliJ before long Unity runs.

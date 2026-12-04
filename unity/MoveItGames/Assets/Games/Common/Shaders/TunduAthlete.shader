@@ -20,6 +20,10 @@ Shader "Tundu/Athlete"
         _FlashColor ("Flash (alpha = amount)", Color) = (1, 1, 1, 0)
         _Fade ("Fade (dither out)", Range(0, 1)) = 1
         [Enum(UnityEngine.Rendering.CullMode)] _Cull ("Cull (Athlete culls the closed pieces' back faces)", Float) = 0
+        // Shpata!'s see-through hero (2026-11-25): its sword and shield mark the stencil where they show, so the ghost's
+        // passes leave them solid (Tundu/AthleteGhost's _StencilComp NotEqual). Keep = nothing written (every other use).
+        [IntRange] _StencilRef ("Stencil Ref", Range(0, 255)) = 0
+        [Enum(UnityEngine.Rendering.StencilOp)] _StencilPass ("Stencil Pass (Replace: mark where drawn)", Float) = 0
     }
 
     SubShader
@@ -60,6 +64,7 @@ Shader "Tundu/Athlete"
         {
             Name "ForwardLit"
             Tags { "LightMode" = "UniversalForward" }
+            Stencil { Ref [_StencilRef] Comp Always Pass [_StencilPass] }
 
             HLSLPROGRAM
             #pragma vertex vert

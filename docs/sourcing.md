@@ -51,6 +51,30 @@ RK3539** (quad A53, weak GPU, no NPU), anything titled "8K, 16 GB" for €20.
 - Use **guest Wi-Fi** for the boxes (cheap boxes have shipped with malware), then follow the Phase 1 checklist in
   `docs/hardware.md`.
 
+## 1b. A stronger box, and a fan (checked 2026-12-04)
+
+Why: the X98K Pro (RK3566) falls off a cliff at ~82-83 °C, where its GPU drops to ~290 MHz and a fifth of the frames
+come late (docs/hardware.md "Where the box's power goes"); the user has no fan. Prices from AliExpress in lek
+(€1 ≈ 92 L as above), before VAT. **No Rockchip RK3576 or RK3588 TV box on AliExpress advertises a built-in fan**:
+the H96 Max V58 (RK3588) has only a small heatsink (owners' reports); fan-cooled TV boxes are Amlogic (our NPU pose
+engine runs only on Rockchip's NPU); RK3588 boards with fans are dev kits and mini PCs. So: a stronger Rockchip box
+plus a USB fan now, and an internal fan or a real heatsink from the ODM for the batch.
+
+| # | Item | Link | Price | Why |
+|---|---|---|---|---|
+| 1 | **RK3576 box: H96 MAX M9S, 4 GB / 32 GB** | [aliexpress.com/item/1005007715971413](https://www.aliexpress.com/item/1005007715971413.html) | 7,655 L (~€83) | 191 sold, 5★, the most sold RK3576 listing, Android 14. 8 nm (the RK3566 is 22 nm), 4× A72 + 4× A53, Mali-G52 MC3 (~2-3x the RK3566's GPU), 6 TOPS NPU with float16 |
+| 1b | RK3576 box: H96 MAX M9 | [aliexpress.com/item/1005012825000963](https://www.aliexpress.com/item/1005012825000963.html) | 4 GB / 32 GB 8,081 L (~€88), 8 GB / 128 GB 10,309 L (~€112) | 58 sold, 5★ (2 reviews); the card's price is the 4 GB one |
+| 2 | **USB fan, 5 V, 12 cm, quiet** (for any box, the X98K Pro too) | [aliexpress.com/item/1005013350445221](https://www.aliexpress.com/item/1005013350445221.html) | 915 L (~€10) | 1,000+ sold, 4.9★; runs from a spare USB port |
+| 2b | alternative USB fan 12 cm, 5 V | [aliexpress.com/item/1005008836132752](https://www.aliexpress.com/item/1005008836132752.html) | 1,043 L (~€11) | 1,000+ sold, 4.6★ |
+| 3 | strongest, dearer: RK3588 box H96 MAX V58 8 GB / 64 GB (no fan) | search "H96 MAX V58" on AliExpress | 16,521 L (~€180) | 52 sold, 3.7★; Mali-G610 MP4 (~5-6x the RK3566's GPU); doesn't fit a €99 retail price |
+| 3b | RK3588 board for development: Orange Pi 5 Plus 6 GB (Android 12 image) | [aliexpress.com/item/1005013261263355](https://www.aliexpress.com/item/1005013261263355.html) | 12,911 L (~€140) | a bare board: needs a case with a fan and a 5 V 4 A USB-C supply |
+
+Not: the Ugoos SK3 (RK3588S2, ~31,800 L + 4,000 shipping, no fan stated), Amlogic boxes with fans (S928X, S905X5M:
+no Rockchip NPU), RK3518 / RK3528 boxes (weak GPU, no NPU). An RK3576 needs the pose models converted for it
+(`tools/npu/convert.py` with the rk3576 target), the engine's NPU input layout checked, the chip added to
+`PoseEngine`'s model choice, and `BoxGraphics` measured again; ~1-2 days once a box is here. Alibaba asked for a
+slider CAPTCHA on 2026-12-04: search it by hand ("RK3576 TV box OEM", ask for a fan or a bigger heatsink).
+
 ## 2. Batch 1 suppliers (Alibaba, after the samples pass)
 
 Alibaba prices shown in lek, per unit, by quantity. Use **Trade Assurance** (pay through Alibaba, not by bank
@@ -99,7 +123,17 @@ RK3566. The RK3576 (~€60–100 in bulk) only fits at €129–149: one more re
    its camera for one minute, pack: box, camera, clip, cables, remote, quick-start card, warranty card.
 9. **Pilot families** (10–20, deposits / cash on delivery), then Batch 1 for **1 June** (Children's Day).
 
-## 4. Later: a real all-in-one console (v2)
+## 4. The all-in-one console (since 2026-12-04: the plan for the product, not v2)
+
+The user, 2026-12-04: "I can't ask clients to put a USB fan and a USB camera in the box". So the product is one device
+on top of the TV: the computer, the camera and the cooling together, HDMI and power the only cables. The request for
+quotes to send to ODMs is **`docs/rfq-tundu-console.md`** (RK3576, a built-in 60 fps 100-120° low-light camera with a
+privacy shutter, under 80 °C for an hour of full load in a 30 °C room, our firmware). The USB fan and the box with a
+separate camera (section 1b) are only for development and for measuring how much cooling the product needs.
+Nex Playground (a ~76 mm cube, ultra-wide camera with a magnetic privacy cover, an NPU; reportedly Amlogic A311D2;
+$249) and the MECOOL Now (2021: an Android TV box made to sit on the TV, 1080p 100° camera with a privacy cover, two
+microphones, a speaker, 200 x 68 x 25 mm, $144, Amlogic S905X4 without an NPU) show the form and that Shenzhen ODMs
+build it.
 
 Nex Playground and Kinect are one bar on top of the TV: camera and computer together, one HDMI cable. Off-the-shelf
 Android "camera bars" exist, but not at our price or chip yet: Videostrong's

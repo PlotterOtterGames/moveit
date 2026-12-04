@@ -19,13 +19,29 @@ namespace MoveIt.Games.Paint
     /// <summary>Easy way: what told the pen that the hand had arrived.</summary>
     public enum PenArrival { None, Stop, Turn, Timeout, Back }
 
-    /// <summary>How Pikturo decides when a hand in the air paints.</summary>
+    /// <summary>How Pikturo decides when a hand in the air paints, and what it paints.</summary>
     public enum PaintWay
     {
-        /// <summary>Raise a hand and it paints, lower it to stop. For children: nothing to learn.</summary>
+        /// <summary>"Free" (the default until 2026-11-20): raise a hand and it paints exactly where it goes, lower it to
+        /// stop.</summary>
         Easy,
         /// <summary>One hand paints while the other is raised (the switch): exact starts and stops.</summary>
         TwoHands,
+        /// <summary>
+        /// The default since 2026-11-20 ("brush strokes"): the brush goes down and lifts as the easy way's does, but
+        /// each movement is a stroke (a rest ends it) that settles clean when it is finished: smoothed, its corners and
+        /// straight parts kept, a line, circle, ellipse, arc or polygon made exactly that (<see cref="StrokeShaper"/>).
+        /// The camera's wobble doesn't reach the picture.
+        /// </summary>
+        Strokes,
+        /// <summary>
+        /// Brush strokes with the switch (2026-11-21, the user: "draw only with the right hand; the left hand up lets it
+        /// draw, below a point on the torso it doesn't"): only the brush hand paints, the brush is down while the other
+        /// hand is raised (exact starts and stops, as two hands), and each stroke settles clean (as brush strokes). The
+        /// painting hand no longer has to "arrive" or be lowered: a hand in front of the body, where the camera is least
+        /// sure of it, never decides when the brush goes down or up.
+        /// </summary>
+        StrokesTwoHands,
     }
 
     /// <summary>One moment of a painting hand, for <see cref="PaintPen.LeavingSince"/>: speeds in HUD pixels a second.</summary>
@@ -92,19 +108,22 @@ namespace MoveIt.Games.Paint
         readonly Vector2[] _trail = new Vector2[TrailSize];
         int _trailCount;
         bool _onPaper;
-        double _entryTime, _anchorTime, _leftAt = double.NegativeInfinity;
+        double _entryTime, _anchorTime, _lastNow, _leftAt = double.NegativeInfinity;
         Vector2 _entry, _anchor;
 
         /// <summary>
         /// The easy way, one frame of a hand. <paramref name="inside"/> = how far inside the paper the cursor is (HUD
         /// pixels, negative outside or over a toolbar); <paramref name="resting"/> = arm hanging at the side;
-        /// <paramref name="unit"/> = HUD pixels per torso length. Returns +1 when the brush goes down this frame, -1
-        /// when it lifts, 0 otherwise.
+        /// <paramref name="unit"/> = HUD pixels per torso length; <paramref name="sure"/> false = the camera isn't sure of
+        /// the hand just now (its cursor stands still because the samples do): that doesn't count as stopping. Returns +1
+        /// when the brush goes down this frame, -1 when it lifts, 0 otherwise.
         /// </summary>
-        public int UpdateEasy(double now, bool tracked, Vector2 position, float inside, bool resting, float unit)
+        public int UpdateEasy(double now, bool tracked, Vector2 position, float inside, bool resting, float unit, bool sure = true)
         {
             Position = position;
             var before = State;
+            if (!sure) _anchorTime += now - _lastNow;   // (the stop's clock stands still)
+            _lastNow = now;
             if (!tracked || resting)
             {
                 if (before == PenState.Painting) LastLift = tracked ? PenLift.Rest : PenLift.Lost;
@@ -143,7 +162,10 @@ namespace MoveIt.Games.Paint
             if (State != PenState.Painting)
             {
                 var arrival = Arrived(now, position, unit);
-                if (arrival != PenArrival.None)
+                // the brush goes down only while the camera is sure of the hand (2026-11-21: on the box a hand the camera
+                // AI was unsure of, at the side of the body, put the brush down and lifted it again a dozen times in 15 s,
+                // leaving dabs)
+                if (arrival != PenArrival.None && sure)
                 {
                     LastArrival = arrival;
                     State = PenState.Painting;

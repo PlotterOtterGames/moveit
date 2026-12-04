@@ -26,8 +26,8 @@ namespace MoveIt.Games.Paint
         public readonly int Width, Height;
         /// <summary>The dried picture (what undo, the bucket and photos use).</summary>
         public RenderTexture Texture { get; }
-        /// <summary>What to show: the picture with the wet stamps on top.</summary>
-        public Texture Shown => _wet.Count > 0 && _shown != null ? _shown : Texture;
+        /// <summary>What to show: the picture with the wet stamps and this frame's live strokes on top.</summary>
+        public Texture Shown => (_wet.Count > 0 || _showsLive) && _shown != null ? _shown : Texture;
         public int UndoCount => _undoCount;
         /// <summary>Seconds; set by the game every frame. Wet stamps dry this long after they were made.</summary>
         public float Clock;
@@ -126,6 +126,9 @@ namespace MoveIt.Games.Paint
         readonly List<StampData> _wet = new List<StampData>();
         readonly List<Batch> _batches = new List<Batch>();
         readonly RenderTexture[] _undo = new RenderTexture[MaxUndo];
+        // strokes being drawn or settling (the stroke mode's ribbons): shown over the picture this frame only
+        readonly List<(Mesh mesh, Material material, int pass)> _live = new List<(Mesh, Material, int)>();
+        bool _showsLive;
         int _undoHead, _undoCount;
         RenderTexture _shown;
         Texture2D _cpu, _regionTex;
@@ -266,13 +269,51 @@ namespace MoveIt.Games.Paint
             _dry.Clear();
         }
 
-        /// <summary>Updates <see cref="Shown"/>: the picture plus the wet stamps. Call once a frame, after <see cref="Flush"/>.</summary>
+        /// <summary>Updates <see cref="Shown"/>: the picture plus the wet stamps and the live strokes. Call once a frame,
+        /// after <see cref="Flush"/>.</summary>
         public void Present()
         {
-            if (_wet.Count == 0) return;
+            _showsLive = _live.Count > 0;
+            if (_wet.Count == 0 && _live.Count == 0) return;
             if (_shown == null) _shown = NewTexture("Paint canvas (shown)");
             Graphics.CopyTexture(Texture, _shown);
-            Draw(_shown, _wet);
+            if (_wet.Count > 0) Draw(_shown, _wet);
+            if (_live.Count > 0) DrawMeshes(_shown, _live);
+            _live.Clear();
+        }
+
+        /// <summary>A stroke being drawn or settling (a ribbon), shown over the picture this frame (<see cref="Present"/>);
+        /// it isn't part of the picture until it is <see cref="Commit"/>ted. <paramref name="pass"/>: 0 paint, 1 erase,
+        /// 2 behind.</summary>
+        public void ShowLive(Mesh mesh, Material material, int pass = 0)
+        {
+            if (mesh != null && material != null) _live.Add((mesh, material, pass));
+        }
+
+        /// <summary>A finished stroke (a ribbon) painted into the picture now, after the stamps waiting to be drawn.</summary>
+        public void Commit(Mesh mesh, Material material, int pass = 0)
+        {
+            if (mesh == null || material == null) return;
+            Flush();
+            _single.Clear();
+            _single.Add((mesh, material, pass));
+            DrawMeshes(Texture, _single);
+        }
+
+        readonly List<(Mesh mesh, Material material, int pass)> _single = new List<(Mesh, Material, int)>(1);
+
+        void DrawMeshes(RenderTexture target, List<(Mesh mesh, Material material, int pass)> meshes)
+        {
+            _cmd.Clear();
+            _cmd.SetRenderTarget(target);
+            _cmd.SetViewProjectionMatrices(Matrix4x4.identity, Matrix4x4.Ortho(0f, Width, 0f, Height, -1f, 1f));
+            foreach (var (mesh, material, pass) in meshes)
+            {
+                material.SetVector(CanvasSizeId, new Vector4(Width, Height, 0f, 0f));
+                material.SetTexture(RegionTexId, Regions != null && _regionTex != null ? _regionTex : Texture2D.blackTexture);
+                _cmd.DrawMesh(mesh, Matrix4x4.identity, material, 0, pass);
+            }
+            Graphics.ExecuteCommandBuffer(_cmd);
         }
 
         /// <summary>One mesh per run of stamps of a kind (paint, erase, behind), drawn in order (erasing a fresh stroke

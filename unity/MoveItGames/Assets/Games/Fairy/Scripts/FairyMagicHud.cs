@@ -146,7 +146,8 @@ namespace MoveIt.Games.Fairy
                 var off = new Vector2(Mathf.Sin(k * 2.3f), Mathf.Cos(k * 1.7f)) * 16f;
                 float size = (10f + 16f * tw) * Mathf.Lerp(0.6f, 1f, i / (float)n);
                 var p = _ribbon[i] + off;
-                Picture(new Rect(p.x - size, p.y - size, size * 2f, size * 2f), "star", A(Color.Lerp(colour, Color.white, 0.5f), alpha * (0.4f + 0.6f * tw)));
+                // the white star: the gold one tinted a blue wand's colour came out olive
+                Picture(new Rect(p.x - size, p.y - size, size * 2f, size * 2f), "star_white", A(Color.Lerp(colour, Color.white, 0.5f), alpha * (0.4f + 0.6f * tw)));
             }
         }
 
@@ -238,7 +239,7 @@ namespace MoveIt.Games.Fairy
                         {
                             var p = centre + Burst8[i] * r * (0.8f + 0.25f * ((i * 37) % 5) / 5f);
                             float s = 26f * (1f - b);
-                            Picture(new Rect(p.x - s, p.y - s, s * 2f, s * 2f), "star", A(rainbow ? Color.HSVToRGB(i / 8f, 0.5f, 1f) : Color.Lerp(sc, Color.white, 0.4f), 1f - b));
+                            Picture(new Rect(p.x - s, p.y - s, s * 2f, s * 2f), "star_white", A(rainbow ? Color.HSVToRGB(i / 8f, 0.5f, 1f) : Color.Lerp(sc, Color.white, 0.4f), 1f - b));
                         }
                     }
                 }
@@ -368,7 +369,7 @@ namespace MoveIt.Games.Fairy
                 {
                     var p = px + Burst8[i] * (40f + 200f * b);
                     float z = 22f * (1f - b);
-                    Picture(new Rect(p.x - z, p.y - z, z * 2f, z * 2f), "star", A(Color.Lerp(col, Color.white, 0.5f), 1f - b));
+                    Picture(new Rect(p.x - z, p.y - z, z * 2f, z * 2f), "star_white", A(Color.Lerp(col, Color.white, 0.5f), 1f - b));
                 }
             }
             return false;

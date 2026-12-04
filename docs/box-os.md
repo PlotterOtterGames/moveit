@@ -122,10 +122,14 @@ Send the ODM `logo.bmp`, `bootanimation.zip`, the release APK and this list. Ask
     ~10 s anywhere between 300 and 600 (`trans_stat`), so a half-busy GPU burns full power. The CPU governor
     (`interactive`: `target_loads` 65, `timer_rate` 20 ms, `min_sample_time` 40 ms) keeps all four cores at 1.8 GHz,
     the top clock and voltage, for any game: one thread busy ~13 ms of a 20 ms window is enough, and a 30 fps game's
-    main thread is (100 % of the time at 1.8 GHz on the home screen at 30 fps, 2026-10-31). Ask for: governors that
-    clock down a half-busy GPU (Linux's default `simple_ondemand` thresholds: up at 90 %) and a CPU that isn't pinned
-    to its top step by bursts (`target_loads` ~85-90, or `schedutil`), a heatsink that touches the SoC and vents in
-    the shell, and a 1-hour test at our heaviest game staying under 75 °C. The app can't change any of this (it needs
+    main thread is (100 % of the time at 1.8 GHz on the home screen at 30 fps, 2026-10-31). Ask for,
+    most important first: **a heatsink that touches the SoC and vents in the shell, and a 1-hour test at our heaviest
+    game staying under 80 °C** (measured 2026-12-03: the X98K Pro falls off a cliff at ~82-83 °C, where the power
+    allocator drops the GPU from ~500 to ~290 MHz and a fifth of Vrapo!'s frames come late; below it the games run as on
+    a cool box: docs/hardware.md "Where the box's power goes"); a GPU governor that clocks down a half-busy GPU (Linux's
+    default `simple_ondemand` thresholds: up at 90 %); and the CPU at its top clocks while the SoC is cool, held to
+    1.4 GHz only near the cliff (Unity's main and render threads need the top clocks: capped at 1.416 GHz all the time,
+    Vrapo! at its 30 fps cap ran 2.2 °C cooler with the GPU at a full 700 MHz but 6.1 % of frames late against 3.7 %). The app can't change any of this (it needs
     root, which the shipped firmware must not have, item 15), and Rockchip's power HAL only knows "interactive" and a
     performance boost, so Android's sustained-performance hint would raise the clocks, not cap them.
 

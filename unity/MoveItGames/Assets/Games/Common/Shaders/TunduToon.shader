@@ -93,17 +93,35 @@ Shader "Tundu/Toon"
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
+            // _TOON_SIMPLE without the main light's real-time shadows (how the TV box draws Sporte!, Tenis!, Volejboll! and
+            // Gara!: BoxGraphics turns their shadows off; 2026-11-26): the light's angle to the surface and the sky light
+            // come from the vertices, the pixel keeps the toon step itself, so the shade's edge stays as crisp as before.
+            // The light is a directional one, so on flat faces (the venues, the stadium's boxes, Gara!'s props: a normal
+            // per face) every pixel gets the very same colour as when it worked the light out itself. Per pixel that
+            // leaves the colour, the step and the fog: no normal to normalise, no light to fetch, fewer values passed down.
+            #if defined(_TOON_SIMPLE) && !defined(_MAIN_LIGHT_SHADOWS) && !defined(_MAIN_LIGHT_SHADOWS_CASCADE) && !defined(_MAIN_LIGHT_SHADOWS_SCREEN)
+                #define TOON_VERTEX_LIGHT
+            #endif
+
             struct Varyings
             {
                 float4 positionCS : SV_POSITION;
                 float2 uv : TEXCOORD0;
+            #if defined(TOON_VERTEX_LIGHT)
+                half4 light : TEXCOORD1;         // rgb = the sky light (as _TOON_SIMPLE's ambient), a = the sun's angle (n.l)
+                #if defined(_WORLD_DETAIL)
+                    float2 detailUV : TEXCOORD2; // the world detail's place: the unbent world's x, z times its tiling
+                    half up : TEXCOORD4;         // how much the surface faces up
+                #endif
+            #else
                 float3 normalWS : TEXCOORD1;
                 float3 positionWS : TEXCOORD2;   // unbent: lighting and shadow maps live in the flat world
-                float fogFactor : TEXCOORD3;
-                half4 color : COLOR;
                 #if defined(_TOON_SIMPLE)
                     half3 ambient : TEXCOORD4;   // sky light worked out per vertex
                 #endif
+            #endif
+                float fogFactor : TEXCOORD3;
+                half4 color : COLOR;
                 UNITY_VERTEX_OUTPUT_STEREO
             };
 
@@ -113,16 +131,25 @@ Shader "Tundu/Toon"
                 UNITY_SETUP_INSTANCE_ID(v);
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
                 float3 ws = TransformObjectToWorld(v.positionOS.xyz);
-                o.positionWS = ws;
+                float3 normalWS = TransformObjectToWorldNormal(v.normalOS);
                 o.positionCS = TransformWorldToHClip(CurveWorld(ws));
-                o.normalWS = TransformObjectToWorldNormal(v.normalOS);
                 o.uv = TRANSFORM_TEX(v.uv, _BaseMap);
                 o.fogFactor = ComputeFogFactor(o.positionCS.z);
                 // meshes without colours read white here only when the option is off
                 o.color = lerp(half4(1.0h, 1.0h, 1.0h, 1.0h), v.color, _UseVertexColor);
+            #if defined(TOON_VERTEX_LIGHT)
+                o.light = half4(SampleSH(normalWS), dot(normalize(normalWS), GetMainLight().direction));
+                #if defined(_WORLD_DETAIL)
+                    o.detailUV = ws.xz * _DetailScale;
+                    o.up = saturate(normalWS.y * 3.0h - 1.5h);
+                #endif
+            #else
+                o.positionWS = ws;
+                o.normalWS = normalWS;
                 #if defined(_TOON_SIMPLE)
                     o.ambient = SampleSH(o.normalWS);
                 #endif
+            #endif
                 return o;
             }
 
@@ -131,13 +158,24 @@ Shader "Tundu/Toon"
             #if defined(_WORLD_DETAIL)
                 // _BaseMap is a one-channel detail tiled over the world's x and z (Tenis!'s grass: soft patches and mowing
                 // streaks), on surfaces facing up only; the same one sample the palette texture costs
-                half detail = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.positionWS.xz * _DetailScale).r;
-                half up = saturate(i.normalWS.y * 3.0h - 1.5h);
+                #if defined(TOON_VERTEX_LIGHT)
+                    half detail = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.detailUV).r;
+                    half up = i.up;
+                #else
+                    half detail = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.positionWS.xz * _DetailScale).r;
+                    half up = saturate(i.normalWS.y * 3.0h - 1.5h);
+                #endif
                 half3 albedo = _BaseColor.rgb * i.color.rgb * (1.0h + (detail - 0.5h) * 2.0h * _DetailStrength * up);
             #else
                 half3 albedo = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).rgb * _BaseColor.rgb * i.color.rgb;
             #endif
                 albedo = lerp(albedo, _FlashColor.rgb, _FlashColor.a);
+            #if defined(TOON_VERTEX_LIGHT)
+                half lit = smoothstep(_ShadeThreshold - _ShadeSoftness, _ShadeThreshold + _ShadeSoftness, i.light.a);
+                half3 color = albedo * (lerp(_ShadeColor.rgb, (half3)_MainLightColor.rgb, lit) + i.light.rgb * _Ambient);
+                color += _EmissionColor.rgb;
+                return half4(MixFog(color, i.fogFactor), 1.0h);
+            #else
                 float3 n = normalize(i.normalWS);
                 Light light = GetMainLight(TransformWorldToShadowCoord(i.positionWS));
                 half ndl = dot(n, light.direction);
@@ -159,6 +197,7 @@ Shader "Tundu/Toon"
             #endif
                 color += _EmissionColor.rgb;
                 return half4(MixFog(color, i.fogFactor), 1.0h);
+            #endif
             }
             ENDHLSL
         }

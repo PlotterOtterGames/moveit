@@ -12,6 +12,12 @@
 //                           plain C): not offered any more
 // So the game gets one of the two cheap sizes (SharedSize). Both go through the picture one row at a time, in order:
 // the box's in-order cores stall on every cache line when a loop reads several camera rows side by side.
+//
+// Since 2026-12-03 the camera hands over YUV (yuv_rgb.h): the picture is converted here, only while a game shows it, the
+// way CameraX converted every frame before, one camera row at a time: straight into its place (the camera's own size),
+// or (half size) each row's colours summed in pairs in registers, then the next row's added and the 2 x 2 averaged
+// (YuvRows::HalfSums, HalfRow; until 2026-12-04 each row was written into a line and read back). The same bytes as the
+// RGBA frame would have given.
 #pragma once
 
 #include <algorithm>
@@ -22,6 +28,8 @@
 #if defined(__aarch64__)
 #include <arm_neon.h>
 #endif
+
+#include "yuv_rgb.h"
 
 namespace tundu {
 
@@ -38,7 +46,29 @@ inline void SharedSize(int width, int height, int wanted, int* w, int* h) {
 class FrameScaler {
 public:
     // false = the plain C path (the reference the ARM path is checked against, byte for byte).
-    void Simd(bool on) { simd_ = on; }
+    void Simd(bool on) {
+        simd_ = on;
+        rows_.Simd(on);
+    }
+
+    // The same from a YUV frame: what Run would make of the frame converted to RGBA, without converting the rest.
+    bool Run(const Yuv& src, uint8_t* dst, int w, int h) {
+        if (w < 1 || h < 1) return false;
+        const int sw = src.width, sh = src.height;
+        if (w == sw && h == sh) {
+            for (int y = 0; y < h; y++) rows_.Row(src, y, 0, w, dst + (size_t)(h - 1 - y) * w * 4);
+            return true;
+        }
+        if (w == sw / 2 && h == sh / 2) {
+            sums_.resize((size_t)w * 3);
+            for (int y = 0; y < h; y++) {
+                rows_.HalfSums(src, 2 * y, w, sums_.data());
+                rows_.HalfRow(src, 2 * y + 1, w, sums_.data(), dst + (size_t)(h - 1 - y) * w * 4);
+            }
+            return true;
+        }
+        return false;
+    }
 
     // An RGBA frame (sw x sh, stride bytes a row) into RGBA w x h, either its own size or half of it (SharedSize): rows
     // bottom-up as Unity textures want them, opaque. False for any other size.
@@ -122,6 +152,7 @@ private:
 
     bool simd_ = true;
     std::vector<uint16_t> sums_;
+    YuvRows rows_;
 };
 
 }  // namespace tundu

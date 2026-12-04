@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using MoveIt.Motion;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -7,37 +6,34 @@ using UnityEngine.InputSystem;
 namespace MoveIt.Games.Arcade
 {
     /// <summary>
-    /// Lunapark! (2026-11-09, the user's choice from the arcade options: "Arcade hall"): a fun fair at night with six
-    /// booths, each a minute of one move the camera reads well. Godit! (moles around you in the mirror), Fruta! (slice the
-    /// fruit), Muri! (make the shape of the hole in the wall), Kap! (step under the sweets with a basket), Zogu! (flap your
-    /// arms to fly), Topi! (keep the ball up). After Nex Playground's Party Fowl (its #2 of 2025), WarioWare, EyeToy Play and
-    /// Carnival Games (docs: the conversation of 2026-11-09).
+    /// Lunapark! (2026-11-09; reworked in 3D on 2026-11-22, the user: "a complete rework of the lunapark game ... very
+    /// stylized graphics in 3D ... production ready ... godit should only be horizontal with the hitting, topi never
+    /// falls, maybe replace it, muri is fine but the animation of the walls is wrong ... like arcade games of production
+    /// ready systems ... designed for production"). A fair at the blue hour, all its bulbs lit, built as code (art/arcade:
+    /// Tundu/Fair lights it at the vertices): six stalls in a row on the midway, the ferris wheel turning behind, the
+    /// carousel, the big top, and the prize counter where the plush toys won sit. The player is their chibi, mirroring
+    /// them.
     /// <list type="bullet">
-    /// <item>The hall: ← → (or a step to a side) chooses a booth, ↑ ↓ reach the rows (one player or two; one booth or a
-    /// party of five), both hands up (or OK) plays. Tickets won add up to plush toys on the shelf.</item>
-    /// <item>A round: how to play, a countdown (each player's stage is fixed where they stand), a minute (40 s in a party),
-    /// the result: points, stars, tickets, a new best. Hands up plays again, an arrow goes back to the hall.</item>
-    /// <item>Two players: side by side in the same picture, each their own moles, fruit, basket, ball, hole or bird; the
-    /// party names a winner after five rounds.</item>
+    /// <item>The hall: the camera glides along the midway to the stall chosen (← → or a step to a side), the chibi walks
+    /// there and waves with the player; ↑ ↓ reach the rows (one player or two; one game or a party of five); both hands
+    /// up (or OK) plays. Past the last stall: the prize counter.</item>
+    /// <item>A round: the camera swoops into the stall, a how-to card, a countdown, a minute (40 s in a party), the
+    /// results (points, stars, tickets, a new best, a plush when the tickets reach one). Hands up again, an arrow back.</item>
+    /// <item>The booths (rules engine-free, <see cref="MachineRules"/>; drawn by <see cref="BoothView"/>): Godit! (the
+    /// whack-a-mole cabinet, a row of five holes), Fruta! (fruit slicing at the fruit stall), Muri! (hole in the wall: the
+    /// walls come down a runway behind the chibi, a pool in front), Kap! (sweets in a basket), Zogu! (flap to fly over
+    /// the fair), Koshi! (the basketball machine, replacing Topi!).</item>
     /// </list>
-    /// The booths' rules are engine-free (<see cref="MachineRules"/>, tested with simulated players); this draws them
-    /// (<see cref="MachineView"/>) over the camera picture with sprites from tools/arcade/art.py in a few draw calls.
     /// </summary>
-    public sealed class ArcadeGame : MonoBehaviour
+    public sealed partial class ArcadeGame : MonoBehaviour
     {
         public enum Phase { Hall, HowTo, Countdown, Playing, RoundEnd, PartyEnd }
 
         [Header("Scene")]
         [SerializeField] Camera cam;
-        [SerializeField, Tooltip("Tundu/Fx, alpha blended: the sprite sheet.")] Material spriteMaterial;
-        [SerializeField, Tooltip("Tundu/Fx, additive: glows, sparks, trails.")] Material glowMaterial;
-        [SerializeField, Tooltip("Tundu/Fx: the camera picture (its vignette).")] Material pictureMaterial;
-        [SerializeField, Tooltip("Tundu/Wall: Muri!'s wall.")] Material wallMaterial;
-
-        [Header("Art (tools/arcade/art.py)")]
-        [SerializeField] TextAsset sheetJson;
-        [SerializeField] Texture2D sheet;
-        [SerializeField] Texture2D wallBoard;
+        [SerializeField] Light sun;
+        [SerializeField] ArcadeWorld world;
+        [SerializeField] ArcadeKit art = new ArcadeKit();
 
         [Header("Flow")]
         [SerializeField] float roundSeconds = 60f;
@@ -45,26 +41,27 @@ namespace MoveIt.Games.Arcade
         [SerializeField] float countdownSeconds = 3f;
 
         public Phase Current { get; private set; } = Phase.Hall;
-        /// <summary>The booth chosen in the hall.</summary>
-        public Machine Selected { get; private set; }
-        /// <summary>The hall's rows: two players, a party.</summary>
+        /// <summary>The stall chosen in the hall (0..5 the booths, 6 the prize counter).</summary>
+        public int Selected { get; private set; }
         public bool TwoPlayers { get; set; }
         public bool PartyMode { get; set; }
-        /// <summary>The booth being played (or the last one).</summary>
         public Machine Playing { get; private set; }
         public int RoundPlayers { get; private set; } = 1;
         public MachineRules Rules => _view?.Rules;
-        public MachineView View => _view;
+        public BoothView View => _view;
         public ArcadeParty Party { get; private set; }
         public ArcadeProgress Progress { get; private set; } = new ArcadeProgress();
         public RoundReward LastReward { get; private set; }
         public int[] LastScores { get; private set; } = new int[2];
         public int LastRoundWinner { get; private set; } = -1;
         public ArcadeStage Stage => _stage;
-        public ArcadeArt Art => _art;
         public PlayerSlots Slots => _slots;
+        public ArcadeWorld World => world;
+        public Camera Cam => cam;
         /// <summary>Tests: skip the how-to card.</summary>
         public bool SkipHowTo { get; set; }
+        /// <summary>Tests: the rounds' seed (null = a new one every round).</summary>
+        public int? Seed { get; set; }
         /// <summary>Every booth event as it happens (tests, logs).</summary>
         public event Action<ArcadeEvent> Events;
 
@@ -73,22 +70,15 @@ namespace MoveIt.Games.Arcade
         static readonly PlayArea HallArea = new PlayArea(BodyPart.Hips, side: 0.7f);
         static readonly PlayArea TwoArea = new PlayArea(BodyPart.Hips, side: 0.5f);
 
-        ArcadeArt _art;
-        SpriteBatch _back, _glow, _front;
         ArcadeFx _fx;
         readonly ArcadeStage _stage = new ArcadeStage();
-        MachineView _view;
-        HallView _hall;
-        CameraFeed _feed;
-        Material _picture, _spriteMat, _glowMat, _frontMat;
-        Transform _pictureQuad;
-        Texture2D _backdrop;
+        BoothView _view;
         BodyInput _input;
         MotionDebugOverlay _mirror;
         bool _mirrorWasVisible;
         float _mirrorCorner;
         readonly PlayerSlots _slots = new PlayerSlots { Area = TwoArea };
-        float _phaseTime, _readySince = -1f, _guiWidth = 1920f;
+        float _phaseTime, _readySince = -1f;
         int _menuRow, _previousLane;
         bool _paused;
         string _toast;
@@ -97,90 +87,51 @@ namespace MoveIt.Games.Arcade
         bool _ticketSound;
         readonly Body[] _bodies = new Body[2];
         readonly KeyBody _keys = new KeyBody();
+        readonly ArcadeAvatar[] _avatars = new ArcadeAvatar[2];
+        readonly Vector3[] _hallFeet = new Vector3[2];
+        Shot _shot, _shotFrom, _shotTo;
+        float _shotT = 1f, _shotTime = 1f, _shake;
+        bool _followView;
 
         // ---------------------------------------------------------------- lifecycle
 
         void Start()
         {
+            useGUILayout = false;   // OnGUI uses no GUILayout: no layout event before every repaint
             _input = BodyInput.Instance != null ? BodyInput.Instance : FindAnyObjectByType<BodyInput>();
             _mirror = MotionSystem.Instance != null ? MotionSystem.Instance.GetComponent<MotionDebugOverlay>() : null;
             if (_mirror != null)
             {
                 _mirrorWasVisible = _mirror.Visible;
                 _mirrorCorner = _mirror.CornerSize;
-                _mirror.CornerSize = 0.2f;
+                _mirror.CornerSize = 0.17f;
             }
-            _art = ArcadeArt.Load(sheetJson, sheet, wallBoard);
-            _spriteMat = new Material(spriteMaterial) { renderQueue = 3000 };
-            _spriteMat.SetTexture("_BaseMap", sheet);
-            _glowMat = new Material(glowMaterial) { renderQueue = 3010 };
-            _glowMat.SetTexture("_BaseMap", sheet);
-            _frontMat = new Material(spriteMaterial) { renderQueue = 3020 };
-            _frontMat.SetTexture("_BaseMap", sheet);
-            _back = new SpriteBatch("Sprites", _spriteMat, transform, 0f);
-            _glow = new SpriteBatch("Glow", _glowMat, transform, -0.1f);
-            _front = new SpriteBatch("HUD sprites", _frontMat, transform, -0.2f);
-            _fx = new ArcadeFx(_art);
-            _hall = new HallView(_art);
-            _picture = new Material(pictureMaterial) { renderQueue = 2990 };
-            _picture.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.One);
-            _picture.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.Zero);
-            _picture.EnableKeyword("_VIGNETTE");
-            _picture.SetColor("_VignetteColor", new Color(16f / 255f, 18f / 255f, 48f / 255f, 1f));
-            _backdrop = MakeBackdrop();
-            _pictureQuad = MakePictureQuad();
-            _feed = CameraFeed.Request();
+            if (world == null) world = new GameObject("World").AddComponent<ArcadeWorld>();
+            world.Init(art, sun, cam);
+            _fx = ArcadeFx.Create(art, cam, world.transform);
+            _avatars[0] = new ArcadeAvatar(world.Things, ChibiLook.CapKid(), "Player 1");
+            _avatars[1] = new ArcadeAvatar(world.Things, ChibiLook.HeadphonesKid(), "Player 2");
             Progress = ArcadeProgress.Load(PlayerPrefs.GetString(ProgressKey, ""));
-            Selected = (Machine)Mathf.Clamp(PlayerPrefs.GetInt(SelectedKey, 0), 0, 5);
+            world.ShowPrizes(Progress);
+            Selected = Mathf.Clamp(PlayerPrefs.GetInt(SelectedKey, 0), 0, 6);
             TwoPlayers = PlayerPrefs.GetInt(PlayersKey, 0) == 1;
             PartyMode = PlayerPrefs.GetInt(PartyKey, 0) == 1;
-            Debug.Log($"[Arcade] Ready: {_art.Count} sprites, tickets {Progress.Tickets}, prizes {Progress.PrizesWon}");
+            _shot = HallShot(Selected);
+            for (int p = 0; p < 2; p++) _hallFeet[p] = HallFeet(Selected, p);
+            ApplyCamera(0f);
+            Debug.Log($"[Arcade] Ready: tickets {Progress.Tickets}, prizes {Progress.PrizesWon}");
             EnterHall();
         }
 
         void OnDestroy()
         {
             _view?.Dispose();
-            if (_feed != null) CameraFeed.Release();
-            _feed = null;
             if (_mirror != null)
             {
                 _mirror.Visible = _mirrorWasVisible;
                 _mirror.CornerSize = _mirrorCorner;
             }
-            foreach (var m in new[] { _picture, _spriteMat, _glowMat, _frontMat })
-                if (m != null) Destroy(m);
-            if (_backdrop != null) Destroy(_backdrop);
-        }
-
-        Transform MakePictureQuad()
-        {
-            var go = GameObject.CreatePrimitive(PrimitiveType.Quad);
-            go.name = "Camera picture";
-            Destroy(go.GetComponent<Collider>());
-            go.transform.SetParent(transform, false);
-            var r = go.GetComponent<MeshRenderer>();
-            r.sharedMaterial = _picture;
-            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            // the vignette reads the quad's own 0..1 coordinates from uv1
-            var mesh = Instantiate(go.GetComponent<MeshFilter>().sharedMesh);
-            mesh.SetUVs(1, new List<Vector2> { new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0f, 1f), new Vector2(1f, 1f) });
-            go.GetComponent<MeshFilter>().sharedMesh = mesh;
-            return go.transform;
-        }
-
-        static Texture2D MakeBackdrop()
-        {
-            // no camera picture yet: a dim room-like gradient
-            var t = new Texture2D(4, 64, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, name = "Arcade backdrop" };
-            for (int y = 0; y < 64; y++)
-            {
-                float k = y / 63f;
-                var c = Color.Lerp(new Color(0.12f, 0.1f, 0.22f), new Color(0.3f, 0.24f, 0.42f), k);
-                for (int x = 0; x < 4; x++) t.SetPixel(x, y, c);
-            }
-            t.Apply();
-            return t;
+            _hud?.Dispose();
         }
 
         // ---------------------------------------------------------------- update
@@ -196,9 +147,6 @@ namespace MoveIt.Games.Arcade
             if (GameNavigation.HandleCommonKeys()) return;
             float dt = Time.deltaTime;
             _phaseTime += dt;
-            _guiWidth = Screen.width / (Screen.height / ArcadeStage.HudHeight);
-            _stage.GuiWidth = _guiWidth;
-            FitCamera();
             var tracker = MotionSystem.Instance != null ? MotionSystem.Instance.Tracker : null;
             bool inRound = Current is Phase.HowTo or Phase.Countdown or Phase.Playing or Phase.RoundEnd;
             _slots.Locked = inRound && RoundPlayers == 2;
@@ -209,14 +157,16 @@ namespace MoveIt.Games.Arcade
             switch (Current)
             {
                 case Phase.Hall:
-                    UpdateHall();
+                    UpdateHall(dt);
                     break;
                 case Phase.HowTo:
-                    FollowPicture(dt);
-                    if (_phaseTime >= howToSeconds || SkipHowTo || _phaseTime > 1f && StartPressed()) EnterCountdown();
+                    TrackBodies(dt, follow: true);
+                    PoseIdle(dt);
+                    if (_phaseTime >= howToSeconds || SkipHowTo || _phaseTime > 1.2f && StartPressed()) EnterCountdown();
                     break;
                 case Phase.Countdown:
                     TrackBodies(dt);
+                    _view.Update(_stage.Bodies, Time.time, dt);
                     if (Mathf.FloorToInt(_phaseTime) != Mathf.FloorToInt(_phaseTime - dt) && _phaseTime < countdownSeconds) GameAudio.Sfx("count", vary: 0f);
                     if (_phaseTime >= countdownSeconds)
                     {
@@ -228,36 +178,56 @@ namespace MoveIt.Games.Arcade
                     TrackBodies(dt);
                     _paused = Paused();
                     if (!_paused) StepRules(dt);
+                    _view.Update(_stage.Bodies, Time.time, dt);
                     if (Rules.Finished) EndRound();
                     break;
                 case Phase.RoundEnd:
+                    TrackBodies(dt, follow: true);
+                    _view.Update(_stage.Bodies, Time.time, dt);
+                    Celebrate(dt);
                     UpdateRoundEnd();
                     break;
                 case Phase.PartyEnd:
+                    UpdateHallAvatars(dt);
                     if (_phaseTime > 2f && StartPressed()) StartParty();
                     else if (_phaseTime > 1f && (RemoteInput.Left || RemoteInput.Right || RemoteInput.Up || RemoteInput.Down)) EnterHall();
                     break;
             }
+            // the chibi is the mirror at the fair: the skeleton only when the camera can't follow the player
             if (_mirror != null)
-                _mirror.Visible = _mirrorWasVisible && (Current is Phase.Hall or Phase.RoundEnd or Phase.PartyEnd || _paused ||
-                                                        Current == Phase.Playing && _view != null && !_view.UsesPicture);
-            Render(dt);
+                _mirror.Visible = _mirrorWasVisible && (_paused || Current == Phase.Hall && !UsingKeys && PlayerGate.State(_input) is GateState.NoPlayer or GateState.Placing);
+            Shadows();
+            PerfBooth();
+            ApplyCamera(dt);
         }
 
-        void FitCamera()
+        /// <summary>PerfLab on the box: booth=0..5 plays that booth (players=2 for two) round after round, nothing saved;
+        /// stall=0..6 chooses a stall in the hall (the camera there).</summary>
+        void PerfBooth()
         {
-            cam.orthographic = true;
-            cam.orthographicSize = ArcadeStage.HudHeight / 2f;
-            cam.transform.position = new Vector3(_guiWidth * 0.5f, ArcadeStage.HudHeight / 2f, -10f);
-            _pictureQuad.position = new Vector3(_guiWidth * 0.5f, ArcadeStage.HudHeight / 2f, 5f);
-            _pictureQuad.localScale = new Vector3(_guiWidth, ArcadeStage.HudHeight, 1f);
+            string stall = PerfSwitches.Get("stall");
+            if (Current == Phase.Hall && int.TryParse(stall, out int st) && st >= 0 && st <= ArcadeWorld.PrizeBooth && st != Selected) Choose(st);
+            if (!int.TryParse(PerfSwitches.Get("booth"), out int b) || b < 0 || b > 5)
+            {
+                _measuring = false;
+                return;
+            }
+            int players = PerfSwitches.Get("players") == "2" ? 2 : 1;
+            if (Current == Phase.Hall || Current == Phase.RoundEnd && _phaseTime > 2f || Current == Phase.Playing && (int)Playing != b)
+            {
+                _measuring = true;
+                SkipHowTo = true;
+                Party = null;
+                StartRound((Machine)b, players);
+            }
         }
 
-        bool UsingKeys => RoundPlayers == 1 && (_input == null || _input.UsingKeyboard || PlayerGate.State(_input) == GateState.NoService);
+        bool _measuring;
+
+        bool UsingKeys => RoundPlayers == 1 && (_measuring || _input == null || _input.UsingKeyboard || PlayerGate.State(_input) == GateState.NoService);
 
         bool StartPressed() => (_input != null && PlayerGate.StartPressed(_input)) || RemoteInput.Confirm;
 
-        /// <summary>The box's pose AI: two people while two play or two are chosen, else one.</summary>
         void AskForPeople()
         {
             bool two = Current == Phase.Hall ? TwoPlayers : RoundPlayers == 2;
@@ -285,12 +255,83 @@ namespace MoveIt.Games.Arcade
 
         bool Paused()
         {
-            if (UsingKeys) return false;
+            if (UsingKeys || _measuring) return false;
             if (RoundPlayers == 1) return PlayerGate.ShouldPause(_input);
             for (int p = 0; p < 2; p++)
                 if (!_slots[p].Present) return true;
             return false;
         }
+
+        // ---------------------------------------------------------------- the camera
+
+        /// <summary>The midway's camera on stall <paramref name="i"/> (the prize counter closer, to see the toys).</summary>
+        static Shot HallShot(int i)
+        {
+            var c = ArcadeWorld.BoothCentre(i);
+            return i == ArcadeWorld.PrizeBooth
+                ? new Shot(c + new Vector3(0f, 2.15f, -6.2f), c + new Vector3(0f, 1.75f, 1.5f), 44f)
+                : new Shot(c + new Vector3(0f, 2.7f, -9.4f), c + new Vector3(0f, 2.35f, 1.5f), 50f);
+        }
+
+        static Shot WideShot => new Shot(new Vector3(3f, 7.5f, -24f), new Vector3(3f, 4f, 6f), 50f);
+
+        /// <summary>Where the chibis stand in the hall: on the midway in front of the stall (all on one line, so they walk
+        /// straight along it, in front of Muri!'s pool), side by side for two; up at the prize counter, a little right of
+        /// its middle (its card is on the left, the hint on the right).</summary>
+        Vector3 HallFeet(int booth, int p)
+        {
+            var c = ArcadeWorld.BoothCentre(booth);
+            float x = TwoPlayers ? (p == 0 ? -0.75f : 0.75f) : 0f;
+            return booth == ArcadeWorld.PrizeBooth ? c + new Vector3(x * 0.75f + 0.45f, 0f, -0.95f) : c + new Vector3(x, 0f, HallZ);
+        }
+
+        const float HallZ = -3.2f;
+
+        /// <summary>The chibis' soft shadows on the floor (where they stand; small and faint while they fly).</summary>
+        void Shadows()
+        {
+            if (_view != null && !_view.ShowsAvatars) return;
+            for (int p = 0; p < 2; p++)
+            {
+                var a = _avatars[p];
+                if (a.Root == null || !a.Root.gameObject.activeInHierarchy) continue;
+                var at = a.Root.position;
+                float floor = a.Held ? Mathf.Max(0f, a.Home.y) : a.Home.y;
+                float up = Mathf.Max(0f, at.y - floor);
+                if (at.y < floor - 0.2f) continue;
+                float k = Mathf.Clamp01(1f - up / 1.2f);
+                _fx.Shadow(new Vector3(at.x, floor, at.z), 0.38f * (0.6f + 0.4f * k), 0.5f * k);
+            }
+        }
+
+        void MoveCamera(Shot to, float seconds)
+        {
+            _shotFrom = _shot;
+            _shotTo = to;
+            _shotT = 0f;
+            _shotTime = Mathf.Max(0.01f, seconds);
+            _followView = false;
+        }
+
+        void ApplyCamera(float dt)
+        {
+            if (cam == null) return;
+            Shot target = _followView && _view != null ? _view.Camera : _shotTo;
+            if (_shotT < 1f)
+            {
+                _shotT = Mathf.Min(1f, _shotT + dt / _shotTime);
+                float k = _shotT * _shotT * (3f - 2f * _shotT);
+                _shot = Shot.Lerp(_shotFrom, _followView && _view != null ? _view.Camera : _shotTo, k);
+            }
+            else _shot = target;
+            _shake = Mathf.Max(0f, _shake - dt * 2.5f);
+            var jolt = _shake > 0f ? UnityEngine.Random.insideUnitSphere * (_shake * _shake * 0.12f) : Vector3.zero;
+            cam.transform.position = _shot.Position + jolt;
+            cam.transform.LookAt(_shot.Target + jolt * 0.5f);
+            cam.fieldOfView = _shot.Fov;
+        }
+
+        void Shake(float amount) => _shake = Mathf.Max(_shake, amount);
 
         // ---------------------------------------------------------------- the hall
 
@@ -305,16 +346,29 @@ namespace MoveIt.Games.Arcade
             _previousLane = _input != null ? _input.Lane : 0;
             _slots.ClearReady();
             _readySince = -1f;
+            for (int p = 0; p < 2; p++)
+            {
+                _avatars[p].Front = true;
+                _avatars[p].Held = false;
+            }
+            MoveCamera(HallShot(Selected), 1.0f);
+            SetChases();
+            for (int i = 0; i <= ArcadeWorld.PrizeBooth; i++) world.ShowStall(i, true);
             GameAudio.PlayMusic("arcade");
             SetPhase(Phase.Hall);
         }
 
-        void UpdateHall()
+        void SetChases()
+        {
+            for (int i = 0; i <= ArcadeWorld.PrizeBooth; i++) world.SetChase(i, i == Selected ? 7f : 1.6f, i == Selected ? 0.2f : 0.55f);
+        }
+
+        void UpdateHall(float dt)
         {
             int lane = _input != null ? _input.Lane : 0;
             if (lane != _previousLane)
             {
-                if (lane != 0 && !TwoPlayers && _input != null && !_input.UsingKeyboard) Choose((int)Selected + lane);
+                if (lane != 0 && !TwoPlayers && _input != null && !_input.UsingKeyboard) Choose(Selected + lane);
                 _previousLane = lane;
             }
             if (RemoteInput.Up) MoveRow(-1);
@@ -322,7 +376,7 @@ namespace MoveIt.Games.Arcade
             int step = RemoteInput.Right ? 1 : RemoteInput.Left ? -1 : 0;
             if (step != 0)
             {
-                if (_menuRow == 0) Choose((int)Selected + step);
+                if (_menuRow == 0) Choose(Selected + step);
                 else if (_menuRow == 1)
                 {
                     bool camera = PlayerGate.State(_input) != GateState.NoService;
@@ -341,11 +395,43 @@ namespace MoveIt.Games.Arcade
                     GameAudio.Sfx("ui_select", 0.5f);
                 }
             }
+            UpdateHallAvatars(dt);
             if (ReadyToStart(out bool alone))
             {
                 if (alone) TwoPlayers = false;
                 if (PartyMode) StartParty();
-                else StartRound(Selected, TwoPlayers ? 2 : 1);
+                else if (Selected < ArcadeWorld.PrizeBooth) StartRound((Machine)Selected, TwoPlayers ? 2 : 1);
+                else
+                {
+                    // the prize counter: back to the first stall
+                    Choose(0);
+                }
+            }
+        }
+
+        /// <summary>The chibis on the midway: walking to the chosen stall, mirroring the players there.</summary>
+        void UpdateHallAvatars(float dt)
+        {
+            int count = TwoPlayers ? 2 : 1;
+            for (int p = 0; p < 2; p++)
+            {
+                var a = _avatars[p];
+                a.Show(p < count);
+                if (p >= count) continue;
+                var target = HallFeet(Selected, p);
+                _hallFeet[p] = Vector3.MoveTowards(_hallFeet[p], target, dt * 9f);
+                a.Chibi.Low = true;   // small on the screen out on the midway (the hall's GPU time on a hot box, 2026-11-22)
+                a.Front = true;
+                a.Home = _hallFeet[p];
+                a.SideScale = 0f;
+                var body = _bodies[p];
+                if (body != null && body.IsTracking)
+                {
+                    _stage.Follow(p, body, dt);
+                    _stage.Track(p, body, Time.unscaledTimeAsDouble, dt);
+                    a.Mirror(_stage.Bodies[p], dt, moveWithHips: false);
+                }
+                else a.Mirror(null, dt);
             }
         }
 
@@ -358,11 +444,13 @@ namespace MoveIt.Games.Arcade
 
         void Choose(int index)
         {
-            int next = (index % 6 + 6) % 6;
-            if (next == (int)Selected) return;
-            Selected = (Machine)next;
-            PlayerPrefs.SetInt(SelectedKey, next);
+            int next = Mathf.Clamp(index, 0, ArcadeWorld.PrizeBooth);
+            if (next == Selected) return;
+            Selected = next;
+            PlayerPrefs.SetInt(SelectedKey, Mathf.Min(next, 5));
             GameAudio.Sfx("ui_move");
+            MoveCamera(HallShot(Selected), 0.75f);
+            SetChases();
         }
 
         bool ReadyToStart(out bool alone)
@@ -403,9 +491,10 @@ namespace MoveIt.Games.Arcade
             _view?.Dispose();
             Playing = m;
             RoundPlayers = Mathf.Clamp(players, 1, 2);
+            GatherBodies();   // the bodies for this many players (the stage is locked on them below)
             if (_input != null && PlayerGate.State(_input) != GateState.NoService) _input.PreferBody();
             float seconds = Party != null ? ArcadeParty.RoundSeconds : roundSeconds;
-            int seed = UnityEngine.Random.Range(1, 1 << 30);
+            int seed = Seed ?? UnityEngine.Random.Range(1, 1 << 30);
             bool two = RoundPlayers == 2;
             MachineRules rules = m switch
             {
@@ -414,27 +503,40 @@ namespace MoveIt.Games.Arcade
                 Machine.Wall => new WallRules(RoundPlayers, seconds, seed, steps: !two),
                 Machine.Catch => new CatchRules(RoundPlayers, seconds, seed, two ? 1.35f : 2.25f),
                 Machine.Flap => new FlapRules(RoundPlayers, seconds, seed),
-                _ => new KeepUpRules(RoundPlayers, seconds, seed, two ? 1.6f : 2.7f),
+                _ => new HoopRules(RoundPlayers, seconds, seed),
             };
             _view = rules switch
             {
-                WhackRules r => new WhackView(r, _art, _stage, _fx),
-                SliceRules r => new SliceView(r, _art, _stage, _fx),
-                WallRules r => new WallView(r, _art, _stage, _fx, wallMaterial, transform),
-                CatchRules r => new CatchView(r, _art, _stage, _fx),
-                FlapRules r => new FlapView(r, _art, _stage, _fx),
-                KeepUpRules r => new KeepUpView(r, _art, _stage, _fx),
+                WhackRules r => new WhackBooth(r, world, _fx, _avatars),
+                SliceRules r => new SliceBooth(r, world, _fx, _avatars),
+                WallRules r => new WallBooth(r, world, _fx, _avatars),
+                CatchRules r => new CatchBooth(r, world, _fx, _avatars),
+                FlapRules r => new FlapBooth(r, world, _fx, _avatars),
+                HoopRules r => new HoopBooth(r, world, _fx, _avatars),
                 _ => null,
             };
+            for (int p = 0; p < 2; p++)
+            {
+                _avatars[p].Show(_view.ShowsAvatars && p < RoundPlayers);
+                if (_avatars[p].Chibi.OverrideMaterials == null) _avatars[p].Chibi.Low = false;
+            }
+            for (int i = 0; i <= ArcadeWorld.PrizeBooth; i++) world.ShowStall(i, i != (int)m);
+            Selected = (int)m;
+            SetChases();
+            world.SetChase((int)m, 3f);
             _fx.Clear();
             _keys.Reset();
             if (RoundPlayers == 1) PlayerGate.Use(_input, AreaFor(m));
             _slots.Area = TwoArea;
             _slots.ClearReady();
             _prizeShown = -1;
+            // the swoop into the stall (Zogu!'s up into the sky above the fair)
+            MoveCamera(_view.Camera, m == Machine.Flap ? 1.2f : 1.0f);
+            _followView = true;
             GameAudio.PlayMusic("arcade_play");
             GameAudio.Sfx("ui_select", vary: 0f);
             Debug.Log($"[Arcade] {m} for {RoundPlayers} player(s), {seconds:0} s{(Party != null ? $", party round {Party.Round + 1}" : "")}");
+            _stage.Lock(_bodies, RoundPlayers);
             SetPhase(SkipHowTo ? Phase.Countdown : Phase.HowTo);
             if (SkipHowTo) LockStage();
         }
@@ -442,23 +544,12 @@ namespace MoveIt.Games.Arcade
         /// <summary>Where a booth needs the player (one player; two only need room beside each other).</summary>
         static PlayArea AreaFor(Machine m) => m switch
         {
-            Machine.Whack => new PlayArea(BodyPart.Hips, side: 1.4f, above: 1.0f),
+            Machine.Whack => new PlayArea(BodyPart.Hips, side: 1.4f, above: 0.6f),
             Machine.Slice => new PlayArea(BodyPart.Hips, side: 1.4f, above: 0.8f),
             Machine.Wall => new PlayArea(BodyPart.Knees, side: 1.2f, above: 0.8f),
             Machine.Catch => new PlayArea(BodyPart.Hips, side: 1.6f, above: 0.4f),
             Machine.Flap => new PlayArea(BodyPart.Hips, side: 1.0f, above: 0.6f),
-            _ => new PlayArea(BodyPart.Knees, side: 1.5f, above: 0.8f),
-        };
-
-        /// <summary>The framing a booth needs around each stage: torso lengths above and below the hips, to each side.</summary>
-        static (float above, float below, float side) FrameFor(Machine m) => m switch
-        {
-            Machine.Whack => (2.85f, 0.7f, 2.0f),
-            Machine.Slice => (2.75f, 1.0f, 2.4f),
-            Machine.Wall => (3.0f, 2.15f, 2.4f),
-            Machine.Catch => (3.0f, 1.0f, 2.6f),
-            Machine.Flap => (2.6f, 1.0f, 2.0f),
-            _ => (3.45f, 1.95f, 2.8f),
+            _ => new PlayArea(BodyPart.Hips, side: 0.8f, above: 0.9f),
         };
 
         void EnterCountdown()
@@ -469,31 +560,35 @@ namespace MoveIt.Games.Arcade
 
         void LockStage()
         {
-            float imageAspect = _bodies[0] != null ? _bodies[0].Aspect : _feed != null && _feed.HasFrame ? _feed.Aspect : 16f / 9f;
-            var (above, below, side) = FrameFor(Playing);
-            _stage.Lock(_bodies, RoundPlayers, imageAspect, _guiWidth / ArcadeStage.HudHeight, above, below, side);
+            _stage.Lock(_bodies, RoundPlayers);
             if (RoundPlayers == 1) _input?.Gestures?.Recenter();
             else _slots.Recenter();
-            Debug.Log($"[Arcade] Stage: crop {_stage.Crop}, torso {_stage.Torso[0]:0.000}{(RoundPlayers == 2 ? $" / {_stage.Torso[1]:0.000}" : "")} " +
-                      $"({_stage.UnitPx(0):0} px)");
+            Debug.Log($"[Arcade] Stage: torso {_stage.Torso[0]:0.000}{(RoundPlayers == 2 ? $" / {_stage.Torso[1]:0.000}" : "")}");
         }
 
-        void FollowPicture(float dt)
-        {
-            float imageAspect = _bodies[0] != null ? _bodies[0].Aspect : _feed != null && _feed.HasFrame ? _feed.Aspect : 16f / 9f;
-            _stage.Follow(_bodies, RoundPlayers, imageAspect, _guiWidth / ArcadeStage.HudHeight, dt);
-        }
-
-        void TrackBodies(float dt)
+        void TrackBodies(float dt, bool follow = false)
         {
             double now = Time.unscaledTimeAsDouble;
             if (UsingKeys)
             {
+                _keys.Auto = _measuring;
                 _keys.Update(this, dt);
                 _stage.Bodies[0].CopyFrom(_keys.Body);
                 return;
             }
-            for (int p = 0; p < RoundPlayers; p++) _stage.Track(p, _bodies[p], now, dt);
+            for (int p = 0; p < RoundPlayers; p++)
+            {
+                if (follow) _stage.Follow(p, _bodies[p], dt);
+                _stage.Track(p, _bodies[p], now, dt);
+            }
+        }
+
+        /// <summary>The how-to: the chibis at their places, mirroring (the booth's things wait).</summary>
+        void PoseIdle(float dt)
+        {
+            if (_view == null) return;
+            for (int p = 0; p < RoundPlayers; p++)
+                if (_view.ShowsAvatars) _avatars[p].Mirror(_stage.Bodies[p], dt, moveWithHips: false);
         }
 
         void StepRules(float dt)
@@ -501,11 +596,15 @@ namespace MoveIt.Games.Arcade
             var rules = Rules;
             rules.Events.Clear();
             if (UsingKeys && rules is FlapRules flap && _keys.Flapped) flap.Flap(0);
+            if (UsingKeys && rules is HoopRules hoops && _keys.Shot) hoops.Shoot(0, _keys.Aim);
             rules.Step(dt, _stage.Bodies);
             foreach (var e in rules.Events)
             {
                 _view.OnEvent(e);
                 Events?.Invoke(e);
+                if (e.Kind is EventKind.Boom or EventKind.Bad or EventKind.Bump) Shake(0.7f);
+                else if (e.Kind == EventKind.Fail) Shake(0.5f);
+                if (e.Kind is EventKind.Frenzy or EventKind.Fire or EventKind.Stage) Announce(e);
             }
             rules.Events.Clear();
         }
@@ -515,21 +614,30 @@ namespace MoveIt.Games.Arcade
             var rules = Rules;
             for (int p = 0; p < 2; p++) LastScores[p] = p < rules.Players ? rules.Score[p] : 0;
             int best = RoundPlayers == 2 ? Mathf.Max(LastScores[0], LastScores[1]) : LastScores[0];
+            // (PerfLab's booth= measures: a copy of the progress, nothing saved)
+            if (_measuring) Progress = ArcadeProgress.Load(Progress.Save());
             LastReward = Progress.Record(Playing, best, RoundPlayers == 1 && Party == null);
             LastRoundWinner = Party != null ? Party.Record(LastScores) : RoundPlayers == 2 ? (LastScores[0] == LastScores[1] ? -1 : LastScores[0] > LastScores[1] ? 0 : 1) : -1;
-            PlayerPrefs.SetString(ProgressKey, Progress.Save());
-            PlayerPrefs.Save();
+            if (!_measuring)
+            {
+                PlayerPrefs.SetString(ProgressKey, Progress.Save());
+                PlayerPrefs.Save();
+            }
             bool good = LastReward.Stars >= 2 || LastReward.NewBest;
             GameAudio.Jingle(good ? "jingle_win" : "jingle_gameover");
+            GameAudio.Sfx("box_bell", 0.6f);
             _ticketSound = LastReward.Tickets > 0;
-            if (good) _fx.ConfettiRain(_guiWidth, 70);
+            if (good) _fx.ConfettiRain(80);
             if (LastReward.Prizes.Count > 0)
             {
                 _prizeShown = LastReward.Prizes[LastReward.Prizes.Count - 1];
                 _toast = ArcadeStrings.WonPrize(_prizeShown);
                 _toastUntil = Time.time + 5f;
                 GameAudio.Sfx("dress_surprise", 0.9f);
+                world.ShowPrizes(Progress);
             }
+            for (int p = 0; p < RoundPlayers; p++)
+                _avatars[p].Feel(good || LastRoundWinner == p ? Chibi.Face.Happy : Chibi.Face.Smile, 4f);
             string scores = RoundPlayers == 2 ? LastScores[0] + " / " + LastScores[1] : LastScores[0].ToString();
             Debug.Log($"[Arcade] {Playing} over: {scores} points, {LastReward.Stars} stars, " +
                       $"+{LastReward.Tickets} tickets ({Progress.Tickets}){(LastReward.NewBest ? ", a new best" : "")}" +
@@ -538,9 +646,17 @@ namespace MoveIt.Games.Arcade
             SetPhase(Phase.RoundEnd);
         }
 
+        /// <summary>The results: the chibis cheer when it went well.</summary>
+        void Celebrate(float dt)
+        {
+            if (_view == null || !_view.ShowsAvatars) return;
+            bool good = LastReward.Stars >= 2 || LastReward.NewBest;
+            for (int p = 0; p < RoundPlayers; p++)
+                if (good || LastRoundWinner == p) _avatars[p].ArmsUp(Time.time * 6f + p);
+        }
+
         void UpdateRoundEnd()
         {
-            // the ticket machine, once the jingle has had its moment
             if (_ticketSound && _phaseTime > 0.9f)
             {
                 _ticketSound = false;
@@ -549,7 +665,7 @@ namespace MoveIt.Games.Arcade
             if (Party != null)
             {
                 if (_phaseTime < 2f) return;
-                if (_phaseTime > 6f || StartPressed())
+                if (_phaseTime > 6.5f || StartPressed())
                 {
                     if (Party.Over) EnterPartyEnd();
                     else StartRound(Party.Current, Party.Players);
@@ -572,7 +688,11 @@ namespace MoveIt.Games.Arcade
                 PlayerPrefs.SetString(ProgressKey, Progress.Save());
                 PlayerPrefs.Save();
             }
-            _fx.ConfettiRain(_guiWidth, 120);
+            _view?.Dispose();
+            _view = null;
+            for (int i = 0; i <= ArcadeWorld.PrizeBooth; i++) world.ShowStall(i, true);
+            MoveCamera(WideShot, 1.4f);
+            _fx.ConfettiRain(120);
             GameAudio.Jingle("jingle_win");
             Debug.Log($"[Arcade] Party over: totals {string.Join(" / ", Party.Total)}, wins {string.Join("-", Party.Wins)}, winner {Party.Winner}");
             SetPhase(Phase.PartyEnd);
@@ -585,7 +705,7 @@ namespace MoveIt.Games.Arcade
             {
                 case Phase.Hall:
                     if (PartyMode) StartParty();
-                    else StartRound(Selected, TwoPlayers ? 2 : 1);
+                    else StartRound((Machine)Mathf.Min(Selected, 5), TwoPlayers ? 2 : 1);
                     break;
                 case Phase.HowTo:
                     EnterCountdown();
@@ -613,6 +733,12 @@ namespace MoveIt.Games.Arcade
             EndRound();
         }
 
+        /// <summary>Tests and the hall: chooses stall <paramref name="i"/> (6 = the prize counter).</summary>
+        public void Select(int i) => Choose(i);
+
+        /// <summary>Tests: the keys' stand-in strikes Godit!'s hole <paramref name="hole"/> (a hand up over it and down).</summary>
+        public void PressStrike(int hole) => _keys.Pending = hole;
+
         void SetPhase(Phase phase)
         {
             Current = phase;
@@ -623,461 +749,101 @@ namespace MoveIt.Games.Arcade
             Debug.Log($"[Arcade] {phase}");
         }
 
-        // ---------------------------------------------------------------- drawing
-
-        void Render(float dt)
-        {
-            _back.Clear();
-            _glow.Clear();
-            _front.Clear();
-            bool picture = Current is Phase.HowTo or Phase.Countdown or Phase.Playing or Phase.RoundEnd && _view != null && _view.UsesPicture;
-            _pictureQuad.gameObject.SetActive(picture);
-            if (picture) UpdatePicture();
-            float time = Time.time;
-            if (Current == Phase.Hall || Current == Phase.PartyEnd || _view == null)
-                _hall.Draw(_back, _glow, _guiWidth, time, dt, (int)Selected, _menuRow == 0, Progress);
-            else
-            {
-                if (Current != Phase.HowTo) _view.Draw(_back, _glow, time, dt);
-                DrawBulbFrame(time);
-            }
-            _fx.Step(dt);
-            _fx.Draw(_back, _glow);
-            DrawHudSprites(time);
-            _back.Apply();
-            _glow.Apply();
-            _front.Apply();
-        }
-
-        void UpdatePicture()
-        {
-            bool live = _feed != null && _feed.IsLive;
-            var crop = _stage.Crop;
-            if (live)
-            {
-                float aspect = _bodies[0] != null ? _bodies[0].Aspect : _feed.Aspect;
-                _picture.SetTexture("_BaseMap", _feed.Texture);
-                _picture.SetTextureScale("_BaseMap", new Vector2(-crop.width / aspect, crop.height));
-                _picture.SetTextureOffset("_BaseMap", new Vector2(1f - crop.xMin / aspect, crop.yMin));
-            }
-            else
-            {
-                _picture.SetTexture("_BaseMap", _backdrop);
-                _picture.SetTextureScale("_BaseMap", Vector2.one);
-                _picture.SetTextureOffset("_BaseMap", Vector2.zero);
-            }
-        }
-
-        /// <summary>Light bulbs all round the screen, chasing: the booth's frame.</summary>
-        void DrawBulbFrame(float time)
-        {
-            float w = _guiWidth, h = ArcadeStage.HudHeight;
-            int across = 26, down = 14, n = 0;
-            for (int k = 0; k <= across; k++)
-            {
-                Bulb(new Vector2(w * k / across, 14f), time, n++);
-                Bulb(new Vector2(w * k / across, h - 14f), time, n++);
-            }
-            for (int k = 1; k < down; k++)
-            {
-                Bulb(new Vector2(14f, h * k / down), time, n++);
-                Bulb(new Vector2(w - 14f, h * k / down), time, n++);
-            }
-        }
-
-        void Bulb(Vector2 at, float time, int k)
-        {
-            bool on = ((int)(time * 6f) + k / 2) % 3 != 0;
-            if (on) _glow.Draw(_art["glow"], at, 18f, 0f, new Color(1f, 0.82f, 0.4f, 0.55f));
-            _back.Draw(_art[on ? "bulb_on" : "bulb_off"], at, 13f);
-        }
-
-        /// <summary>The HUD's panels and icons (the words are IMGUI on top, in OnGUI).</summary>
-        void DrawHudSprites(float time)
-        {
-            var panel = _art["panel"];
-            var night = new Color(0.08f, 0.1f, 0.22f, 0.88f);
-            float w = _guiWidth;
-            switch (Current)
-            {
-                case Phase.Hall:
-                {
-                    var menu = MenuRect();
-                    _front.Nine(panel, Flip(menu), 36f, night);
-                    float rowH = menu.height / 2f;
-                    if (_menuRow > 0) _front.Nine(panel, Flip(new Rect(menu.x + 10f, menu.y + 8f + (_menuRow - 1) * rowH, menu.width - 20f, rowH - 16f)), 26f, new Color(1f, 1f, 1f, 0.12f));
-                    for (int row = 0; row < 2; row++)
-                        for (int k = 0; k < 2; k++)
-                        {
-                            bool on = row == 0 ? TwoPlayers == (k == 1) : PartyMode == (k == 1);
-                            if (on) _front.Nine(panel, Flip(OptionRect(menu, row, k)), 26f, MachineView.Sun);
-                        }
-                    // the tickets above the shelf
-                    var shelf = _hall.Shelf;
-                    _front.Draw(_art["ticket"], new Vector2(shelf.xMin + 40f, shelf.yMax + 46f), 22f);
-                    break;
-                }
-                case Phase.HowTo:
-                {
-                    var card = HowToRect();
-                    var colour = HallView.BoothColours[(int)Playing];
-                    _front.Nine(panel, Flip(card), 50f, Color.white);
-                    _front.Nine(panel, Flip(new Rect(card.x + 14f, card.y + 14f, card.width - 28f, 130f)), 40f, colour);
-                    _front.Draw(_art[HallView.Icons[(int)Playing]], new Vector2(card.x + 220f, 1080f - (card.y + 295f)), 95f);
-                    // how long until the countdown (raised hands skip it)
-                    var track = new Rect(card.x + 90f, card.yMax - 58f, card.width - 180f, 18f);
-                    _front.Nine(panel, Flip(track), 9f, new Color(0.08f, 0.1f, 0.22f, 0.1f));
-                    float fill = Mathf.Clamp01(_phaseTime / howToSeconds);
-                    _front.Nine(panel, Flip(new Rect(track.x, track.y, Mathf.Max(track.height, track.width * fill), track.height)), 9f, colour);
-                    break;
-                }
-                case Phase.Playing:
-                case Phase.Countdown:
-                {
-                    _front.Nine(panel, Flip(new Rect(w / 2f - 95f, 26f, 190f, 92f)), 36f, night);
-                    for (int p = 0; p < RoundPlayers; p++)
-                    {
-                        var r = ScoreRect(p);
-                        _front.Nine(panel, Flip(r), 36f, night);
-                        _front.Nine(panel, Flip(new Rect(p == 0 ? r.x + 12f : r.xMax - 22f, r.y + 14f, 10f, r.height - 28f)), 5f,
-                                    RoundPlayers == 2 ? MachineView.PlayerColour(p) : HallView.BoothColours[(int)Playing]);
-                    }
-                    if (RoundPlayers == 1 && Progress.Best[(int)Playing] >= 0) _front.Nine(panel, Flip(BestRect()), 30f, night);
-                    break;
-                }
-                case Phase.RoundEnd:
-                {
-                    var card = ResultsRect();
-                    _front.Nine(panel, Flip(card), 50f, Color.white);
-                    _front.Nine(panel, Flip(new Rect(card.x + 14f, card.y + 14f, card.width - 28f, 110f)), 40f, HallView.BoothColours[(int)Playing]);
-                    float pop = Mathf.Clamp01((_phaseTime - 0.3f) / 0.25f);
-                    for (int s = 0; s < 3; s++)
-                    {
-                        bool earned = s < LastReward.Stars;
-                        float delay = 0.4f + s * 0.25f;
-                        float k = earned ? Mathf.Clamp01((_phaseTime - delay) / 0.2f) : pop;
-                        float bounce = earned && _phaseTime > delay ? 1f + 0.3f * Mathf.Exp(-(_phaseTime - delay) * 6f) * Mathf.Cos((_phaseTime - delay) * 14f) : 1f;
-                        var at = new Vector2(w / 2f + (s - 1) * 150f, 1080f - (card.y + 330f) + (s == 1 ? 24f : 0f));
-                        _front.Draw(_art[earned ? "star" : "star_white"], at, 62f * Mathf.Max(0.05f, k) * bounce, 0f,
-                                    earned ? Color.white : new Color(0.1f, 0.1f, 0.25f, 0.16f));
-                    }
-                    _front.Draw(_art["ticket"], new Vector2(TicketLineX(w) + TicketIcon / 2f, 1080f - (card.y + 470f)), 30f);
-                    if (_prizeShown >= 0)
-                    {
-                        float k = Mathf.Clamp01((_phaseTime - 1.2f) / 0.3f);
-                        var at = new Vector2(card.xMax + 150f, 1080f - (card.y + 280f));
-                        _glow.Draw(_art["glow"], at, 140f * k, 0f, new Color(1f, 0.9f, 0.5f, 0.6f));
-                        _front.Draw(_art["plush" + _prizeShown], at, 95f * Mathf.Max(0.05f, k), Mathf.Sin(time * 3f) * 8f);
-                    }
-                    break;
-                }
-                case Phase.PartyEnd:
-                {
-                    var card = PartyEndRect();
-                    _front.Nine(panel, Flip(card), 50f, Color.white);
-                    _front.Nine(panel, Flip(new Rect(card.x + 14f, card.y + 14f, card.width - 28f, 110f)), 40f, MachineView.Grape);
-                    // the five rounds: each booth's icon (its points under it are the words')
-                    for (int i = 0; i < Party.Scores.Count && i < Party.Order.Length; i++)
-                    {
-                        var at = PartyRoundAt(card, i);
-                        _front.Draw(_art[HallView.Icons[(int)Party.Order[i]]], new Vector2(at.x, 1080f - at.y), 38f);
-                    }
-                    break;
-                }
-            }
-        }
-
-        /// <summary>An IMGUI rectangle (y down) as a world rectangle (y up).</summary>
-        static Rect Flip(Rect gui) => new Rect(gui.x, ArcadeStage.HudHeight - gui.yMax, gui.width, gui.height);
-
-        Rect MenuRect() => new Rect(_guiWidth / 2f - 430f, 168f, 860f, 128f);
-
-        static Rect OptionRect(Rect menu, int row, int k)
-        {
-            float rowH = menu.height / 2f, x0 = menu.x + 250f, span = menu.width - 280f;
-            float w = (span - 16f) / 2f;
-            return new Rect(x0 + k * (w + 16f), menu.y + row * rowH + 10f, w, rowH - 20f);
-        }
-
-        Rect ScoreRect(int p) => p == 0 ? new Rect(36f, 26f, 380f, 92f) : new Rect(_guiWidth - 416f, 26f, 380f, 92f);
-        Rect BestRect() => new Rect(_guiWidth - 356f, 26f, 320f, 72f);
-        Rect ResultsRect() => new Rect(_guiWidth / 2f - 620f, 160f, 1240f, 640f);
-        Rect HowToRect() => new Rect(_guiWidth / 2f - 640f, 230f, 1280f, 560f);
-        Rect PartyEndRect() => new Rect(_guiWidth / 2f - 640f, 200f, 1280f, 600f);
-
-        /// <summary>The centre (IMGUI, y down) of round <paramref name="i"/>'s icon on the party's results.</summary>
-        static Vector2 PartyRoundAt(Rect card, int i) => new Vector2(card.x + 190f + i * (card.width - 380f) / (ArcadeParty.Rounds - 1), card.y + 455f);
-
-        /// <summary>The results' tickets line, the icon and its words centred together (the words measured by IMGUI).</summary>
-        const float TicketIcon = 96f, TicketGap = 16f;
-        float _ticketTextWidth = 330f;
-        float TicketLineX(float w) => w / 2f - (TicketIcon + TicketGap + _ticketTextWidth) / 2f;
-
-        // ---------------------------------------------------------------- IMGUI (the words)
-
-        void OnGUI()
-        {
-            float w = GameHud.Begin();
-            switch (Current)
-            {
-                case Phase.Hall:
-                    DrawHallText(w);
-                    break;
-                case Phase.HowTo:
-                    DrawHowTo(w);
-                    break;
-                case Phase.Countdown:
-                    DrawPlayingText(w);
-                    int n = Mathf.CeilToInt(countdownSeconds - _phaseTime);
-                    SportHud.Banner(w, 470f, n > 0 ? n.ToString() : CommonStrings.Go, n > 0 ? SportHud.Sky : SportHud.Leaf, _phaseTime - Mathf.Floor(_phaseTime), 1f, 180);
-                    break;
-                case Phase.Playing:
-                    DrawPlayingText(w);
-                    if (_paused)
-                    {
-                        if (RoundPlayers == 1) PlayerGate.DrawPaused(w, _input);
-                        else
-                            for (int p = 0; p < 2; p++)
-                                if (!_slots[p].Present) SportHud.Text(new Rect(0f, 500f + p * 70f, w, 60f), ArcadeStrings.ComeBack(p), 44, Color.white);
-                    }
-                    else if (RoundPlayers == 1 && !UsingKeys) PlayerGate.DrawEdgeWarning(w, _input);
-                    break;
-                case Phase.RoundEnd:
-                    DrawResults(w);
-                    break;
-                case Phase.PartyEnd:
-                    DrawPartyEnd(w);
-                    break;
-            }
-            if (!string.IsNullOrEmpty(_toast) && Time.time < _toastUntil && Current != Phase.RoundEnd)
-                SportHud.Pill(w / 2f, 960f, _toast, SportHud.Sun, 34);
-        }
-
-        void DrawHallText(float w)
-        {
-            SportHud.Text(new Rect(0f, 30f, w, 130f), ArcadeStrings.Title, 112, SportHud.Sun, TextAnchor.MiddleCenter, 5f);
-            var menu = MenuRect();
-            float rowH = menu.height / 2f;
-            bool camera = PlayerGate.State(_input) != GateState.NoService;
-            for (int row = 0; row < 2; row++)
-            {
-                var label = new Rect(menu.x + 34f, menu.y + row * rowH, 220f, rowH);
-                Label(label, row == 0 ? ArcadeStrings.PlayersRow : ArcadeStrings.GameRow, 30, _menuRow == row + 1 ? SportHud.Sun : new Color(1f, 1f, 1f, 0.85f), TextAnchor.MiddleLeft);
-                for (int k = 0; k < 2; k++)
-                {
-                    bool on = row == 0 ? TwoPlayers == (k == 1) : PartyMode == (k == 1);
-                    string text = row == 0 ? (k == 0 ? ArcadeStrings.OnePlayer : ArcadeStrings.TwoPlayers) : (k == 0 ? ArcadeStrings.OneGame : ArcadeStrings.Party);
-                    bool usable = row == 1 || k == 0 || camera;
-                    Label(OptionRect(menu, row, k), text, 26, on ? SportHud.Night : new Color(1f, 1f, 1f, usable ? 0.8f : 0.35f), TextAnchor.MiddleCenter);
-                }
-            }
-            // the booths' names and bests
-            for (int i = 0; i < 6; i++)
-            {
-                var b = _hall.Booths[i];
-                var r = new Rect(b.x, ArcadeStage.HudHeight - b.y - 125f, b.width, 50f);
-                Label(r, ArcadeStrings.Name((Machine)i), b.width > 240f ? 38 : 32, i == (int)Selected ? SportHud.Night : new Color(0.08f, 0.1f, 0.22f, 0.85f), TextAnchor.MiddleCenter);
-                int best = Progress.Best[i];
-                if (best >= 0) Label(new Rect(b.x, ArcadeStage.HudHeight - b.y - 79f, b.width, 30f), ArcadeStrings.Best(best), 20, new Color(0.08f, 0.1f, 0.22f, 0.6f), TextAnchor.MiddleCenter, false);
-            }
-            // tickets and the next plush, above the shelf
-            var shelf = _hall.Shelf;
-            float ty = ArcadeStage.HudHeight - shelf.yMax - 71f;
-            SportHud.Text(new Rect(shelf.xMin + 76f, ty, 120f, 50f), Progress.Tickets.ToString(), 40, SportHud.Sun, TextAnchor.MiddleLeft, 3f);
-            Label(new Rect(shelf.xMin + 168f, ty, shelf.width - 168f, 50f), Progress.ToNextPrize > 0 ? ArcadeStrings.ToNextPrize(Progress.ToNextPrize) : ArcadeStrings.AllPrizes,
-                  22, new Color(1f, 1f, 1f, 0.85f), TextAnchor.MiddleLeft, false);
-            string hint = TwoPlayers
-                ? !camera ? ArcadeStrings.ChooseKeys : _slots.Present < 2 ? ArcadeStrings.BothStepIn : _slots.TooClose ? ArcadeStrings.StandApart : ArcadeStrings.BothRaise
-                : PlayerGate.State(_input) switch
-                {
-                    GateState.NoService => ArcadeStrings.ChooseKeys,
-                    GateState.NoPlayer => CommonStrings.StepIn,
-                    GateState.Placing => PlayerGate.PlacementHint(_input),
-                    GateState.Calibrating => CommonStrings.HoldStill,
-                    _ => PlayerGate.PlacementHint(_input) ?? ArcadeStrings.ChooseHint,
-                };
-            SportHud.Text(new Rect(0f, 1010f, w, 56f), hint, 32, Color.white, TextAnchor.MiddleCenter, 3f);
-            if (TwoPlayers && camera)
-                for (int p = 0; p < 2; p++)
-                {
-                    var s = _slots[p];
-                    string state = !s.Present ? "—" : s.Ready ? "✔" : s.Calibrated ? "↑↑" : "…";
-                    SportHud.Text(new Rect(p == 0 ? 40f : w - 340f, 330f, 300f, 50f), $"{ArcadeStrings.Player(p)} {state}", 30, MachineView.PlayerColour(p),
-                                  p == 0 ? TextAnchor.MiddleLeft : TextAnchor.MiddleRight, 3f);
-                }
-        }
-
-        void DrawHowTo(float w)
-        {
-            var card = HowToRect();
-            SportHud.Text(new Rect(card.x, card.y + 14f, card.width, 130f), ArcadeStrings.Name(Playing).ToUpperInvariant(), 84, Color.white, TextAnchor.MiddleCenter, 4f);
-            if (Party != null)
-                Label(new Rect(card.xMax - 380f, card.y + 14f, 330f, 130f), ArcadeStrings.GameOf(Party.Round + 1), 30, new Color(1f, 1f, 1f, 0.9f), TextAnchor.MiddleRight);
-            var s = SportHud.Style(42, false);
-            s.wordWrap = true;
-            s.alignment = TextAnchor.MiddleLeft;
-            s.normal.textColor = SportHud.Night;
-            GUI.Label(new Rect(card.x + 400f, card.y + 165f, card.width - 460f, 260f), ArcadeStrings.HowTo(Playing), s);
-            // over the bar that runs out: what starts it sooner (or the keys)
-            string under = UsingKeys ? ArcadeStrings.KeyHelp(Playing) : RoundPlayers == 2 ? ArcadeStrings.BothRaise : CommonStrings.RaiseHands;
-            Label(new Rect(card.x, card.yMax - 118f, card.width, 50f), under, 30, new Color(0.08f, 0.1f, 0.22f, 0.65f), TextAnchor.MiddleCenter, false);
-        }
-
-        void DrawPlayingText(float w)
-        {
-            var rules = Rules;
-            if (rules == null) return;
-            int left = Mathf.CeilToInt(rules.Left);
-            Label(new Rect(w / 2f - 95f, 22f, 190f, 64f), left.ToString(), 54, left <= 5 && Current == Phase.Playing ? SportHud.Coral : Color.white, TextAnchor.MiddleCenter);
-            Label(new Rect(w / 2f - 95f, 76f, 190f, 34f), ArcadeStrings.Time, 20, new Color(1f, 1f, 1f, 0.6f), TextAnchor.MiddleCenter, false);
-            for (int p = 0; p < RoundPlayers; p++)
-            {
-                var r = ScoreRect(p);
-                string label = RoundPlayers == 2 ? ArcadeStrings.Player(p).ToUpperInvariant() : ArcadeStrings.Points;
-                var anchor = p == 0 ? TextAnchor.MiddleLeft : TextAnchor.MiddleRight;
-                float inset = 40f;
-                Label(new Rect(r.x + inset, r.y + 4f, r.width - inset * 2f, 36f), label, 22, new Color(1f, 1f, 1f, 0.65f), anchor, false);
-                Label(new Rect(r.x + inset, r.y + 30f, r.width - inset * 2f, 60f), rules.Score[p].ToString(), 50, Color.white, anchor);
-                int streak = Streak(rules, p);
-                if (streak >= 3)
-                    SportHud.Text(new Rect(r.x + inset, r.yMax + 2f, r.width - inset * 2f, 44f), ArcadeStrings.Streak(streak), 30, SportHud.Sun, anchor, 2f);
-            }
-            if (RoundPlayers == 1 && Progress.Best[(int)Playing] >= 0)
-            {
-                var b = BestRect();
-                Label(b, ArcadeStrings.Best(Progress.Best[(int)Playing]), 28, new Color(1f, 1f, 1f, 0.85f), TextAnchor.MiddleCenter);
-            }
-            if (Current == Phase.Playing && _phaseTime < 5f || Current == Phase.Countdown)
-                SportHud.Pill(w / 2f, 960f, UsingKeys ? ArcadeStrings.KeyHelp(Playing) : ArcadeStrings.Hint(Playing), Color.white, 34);
-        }
-
-        static int Streak(MachineRules rules, int p) => rules switch
-        {
-            WhackRules r => r.Boards[p].Combo,
-            SliceRules r => r.Boards[p].Streak,
-            WallRules r => r.Boards[p].Streak,
-            CatchRules r => r.Boards[p].Combo,
-            KeepUpRules r => r.Balls[p].Streak,
-            _ => 0,
-        };
-
-        void DrawResults(float w)
-        {
-            var card = ResultsRect();
-            SportHud.Text(new Rect(card.x, card.y + 14f, card.width, 110f), ArcadeStrings.Name(Playing).ToUpperInvariant(), 64, Color.white, TextAnchor.MiddleCenter, 3f);
-            if (RoundPlayers == 1)
-                Label(new Rect(card.x, card.y + 140f, card.width, 110f), LastScores[0].ToString(), 96, SportHud.Night, TextAnchor.MiddleCenter);
-            else
-                for (int p = 0; p < 2; p++)
-                {
-                    var r = new Rect(card.x + (p == 0 ? 60f : card.width / 2f), card.y + 140f, card.width / 2f - 60f, 110f);
-                    Label(r, $"{ArcadeStrings.Player(p)}: {LastScores[p]}", 52, LastRoundWinner == p ? MachineView.PlayerColour(p) : SportHud.Night, TextAnchor.MiddleCenter);
-                }
-            Label(new Rect(card.x, card.y + 245f, card.width, 40f), ArcadeStrings.Points, 24, new Color(0.08f, 0.1f, 0.22f, 0.55f), TextAnchor.MiddleCenter, false);
-            string tickets = $"{ArcadeStrings.TicketsWon(LastReward.Tickets)}  ·  {ArcadeStrings.TicketsInAll(Progress.Tickets)}";
-            _ticketTextWidth = SportHud.Style(30, true).CalcSize(new GUIContent(tickets)).x;
-            Label(new Rect(TicketLineX(w) + TicketIcon + TicketGap, card.y + 445f, _ticketTextWidth + 20f, 50f), tickets, 30, SportHud.Night, TextAnchor.MiddleLeft);
-            if (LastReward.NewBest) SportHud.Pill(w / 2f, card.y + 520f, CommonStrings.NewBest, SportHud.Sun, 32);
-            else if (RoundPlayers == 2 || Party != null)
-                Label(new Rect(card.x, card.y + 515f, card.width, 50f),
-                      LastRoundWinner >= 0 ? ArcadeStrings.RoundWinner(LastRoundWinner) : RoundPlayers == 2 ? ArcadeStrings.Draw : ArcadeStrings.GameOf(Party.Round),
-                      36, LastRoundWinner >= 0 ? MachineView.PlayerColour(LastRoundWinner) : SportHud.Night, TextAnchor.MiddleCenter);
-            if (_prizeShown >= 0 && _phaseTime > 1.3f)
-                SportHud.Text(new Rect(card.xMax - 40f, card.y + 400f, 380f, 80f), ArcadeStrings.WonPrize(_prizeShown), 28, SportHud.Sun, TextAnchor.MiddleCenter, 3f);
-            string next = Party != null
-                ? Party.Over ? ArcadeStrings.GameOf(ArcadeParty.Rounds) : ArcadeStrings.NextGame(Party.Current)
-                : UsingKeys ? ArcadeStrings.AgainKeys : PlayerGate.PlacementHint(_input) ?? ArcadeStrings.AgainOrBack;
-            if (_phaseTime > 1.5f) SportHud.Text(new Rect(0f, card.yMax + 26f, w, 56f), next, 34, Color.white, TextAnchor.MiddleCenter, 3f);
-        }
-
-        void DrawPartyEnd(float w)
-        {
-            var card = PartyEndRect();
-            SportHud.Text(new Rect(card.x, card.y + 14f, card.width, 110f), ArcadeStrings.Party, 60, Color.white, TextAnchor.MiddleCenter, 3f);
-            if (Party.Players == 1)
-            {
-                Label(new Rect(card.x, card.y + 135f, card.width, 120f), Party.Total[0].ToString(), 110, SportHud.Night, TextAnchor.MiddleCenter);
-                Label(new Rect(card.x, card.y + 250f, card.width, 50f), ArcadeStrings.PartyTotal(Party.Total[0]), 32, new Color(0.08f, 0.1f, 0.22f, 0.7f), TextAnchor.MiddleCenter, false);
-                if (Party.Total[0] > 0 && Progress.PartyBest == Party.Total[0]) SportHud.Pill(w / 2f, card.y + 315f, CommonStrings.NewBest, SportHud.Sun, 34);
-            }
-            else
-            {
-                int winner = Party.Winner;
-                Label(new Rect(card.x, card.y + 135f, card.width, 100f), winner >= 0 ? ArcadeStrings.PartyWinner(winner) : ArcadeStrings.Draw, 58,
-                      winner >= 0 ? MachineView.PlayerColour(winner) : SportHud.Night, TextAnchor.MiddleCenter);
-                for (int p = 0; p < 2; p++)
-                    Label(new Rect(card.x + (p == 0 ? 80f : card.width / 2f), card.y + 240f, card.width / 2f - 80f, 120f),
-                          $"{ArcadeStrings.Player(p)}\n{ArcadeStrings.Wins(Party.Wins[p])} · {Party.Total[p]}", 36, MachineView.PlayerColour(p), TextAnchor.MiddleCenter);
-            }
-            // each round's points under its booth's icon (two players: in the round winner's colour)
-            for (int i = 0; i < Party.Scores.Count && i < Party.Order.Length; i++)
-            {
-                var at = PartyRoundAt(card, i);
-                var sc = Party.Scores[i];
-                bool two = Party.Players == 2;
-                string points = two ? $"{sc[0]} : {sc[1]}" : sc[0].ToString();
-                var colour = !two || sc[0] == sc[1] ? SportHud.Night : MachineView.PlayerColour(sc[0] > sc[1] ? 0 : 1);
-                Label(new Rect(at.x - 130f, at.y + 46f, 260f, 46f), points, 32, colour, TextAnchor.MiddleCenter);
-            }
-            if (_phaseTime > 2f) SportHud.Text(new Rect(0f, card.yMax + 26f, w, 56f), UsingKeys ? ArcadeStrings.AgainKeys : ArcadeStrings.AgainOrBack, 34, Color.white, TextAnchor.MiddleCenter, 3f);
-        }
-
-        /// <summary>A label without an outline (one draw: the box pays for every copy of a text).</summary>
-        static void Label(Rect r, string text, int size, Color colour, TextAnchor anchor, bool bold = true)
-        {
-            var s = SportHud.Style(size, bold);
-            s.alignment = anchor;
-            s.normal.textColor = colour;
-            GUI.Label(r, text, s);
-        }
-
         // ---------------------------------------------------------------- the keys (no camera)
 
         /// <summary>A body moved by the keys, for playing without a camera (development, the remote).</summary>
         sealed class KeyBody
         {
             public readonly StageBody Body = StageBody.Standing();
-            public bool Flapped;
-            float _x, _handFor;
+            public bool Flapped, Shot;
+            public float Aim;
+            /// <summary>Presses its own keys (PerfLab's booth=: a booth measured while it plays, nobody in front).</summary>
+            public bool Auto;
+            float _autoT, _autoLast;
+            int _autoN;
+            float _x;
             int _hole = -1;
-            float _swipe = -1f;
+            /// <summary>A strike asked for by a test (-1: none).</summary>
+            public int Pending = -1;
+            float _strike = -1f, _swipe = -1f;
             Vector2 _swipeFrom, _swipeTo;
 
             public void Reset()
             {
                 _x = 0f;
                 _hole = -1;
+                _strike = -1f;
                 _swipe = -1f;
+                Aim = 0f;
                 Body.SetStanding(Vector2.zero);
             }
 
             public void Update(ArcadeGame game, float dt)
             {
-                var kb = Keyboard.current;
+                var kb = Auto ? null : Keyboard.current;
                 Flapped = false;
+                Shot = false;
                 float move = 0f;
                 if (kb != null) move = (kb.rightArrowKey.isPressed ? 1f : 0f) - (kb.leftArrowKey.isPressed ? 1f : 0f);
+                bool space = kb != null && kb.spaceKey.wasPressedThisFrame || !Auto && RemoteInput.Confirm;
+                bool hold = kb != null && kb.spaceKey.isPressed;
+                int strike = -1;
+                if (Auto)
+                {
+                    // a steady player: a press every so often, sliding to and fro, holding Muri!'s shapes
+                    _autoT += dt;
+                    float period = game.Rules is WhackRules ? 0.4f : game.Rules is HoopRules ? 0.7f : 0.45f;
+                    space = _autoT - _autoLast >= period;
+                    if (space)
+                    {
+                        _autoLast = _autoT;
+                        _autoN++;
+                    }
+                    move = Mathf.Sin(_autoT * 0.8f);
+                    hold = true;
+                    if (space && game.Rules is WhackRules auto)
+                    {
+                        strike = _autoN % WhackRules.Holes.Length;
+                        foreach (var c in auto.Boards[0].Critters)
+                            if (c.State == WhackRules.State.Up && c.Kind != WhackRules.Kind.Hedgehog) strike = c.Hole;
+                    }
+                }
+                if (game.Rules is HoopRules)
+                {
+                    Aim = Mathf.Clamp(Aim + move * 1.6f * dt, -1f, 1f);
+                    Body.SetStanding(Vector2.zero);
+                    Shot = space;
+                    return;
+                }
                 _x = Mathf.Clamp(_x + move * 3f * dt, -2.2f, 2.2f);
                 Body.SetStanding(new Vector2(_x, 0f));
-                bool space = kb != null && kb.spaceKey.wasPressedThisFrame || RemoteInput.Confirm;
                 switch (game.Rules)
                 {
                     case WhackRules whack:
+                        if (Pending >= 0)
+                        {
+                            strike = Pending;
+                            Pending = -1;
+                        }
                         if (kb != null)
                         {
-                            Key[] keys = { Key.Q, Key.W, Key.E, Key.A, Key.D, Key.Z, Key.C };
+                            Key[] keys = { Key.A, Key.S, Key.D, Key.F, Key.G };
                             for (int i = 0; i < keys.Length; i++)
-                                if (kb[keys[i]].wasPressedThisFrame)
-                                {
-                                    _hole = i;
-                                    _handFor = 0.3f;
-                                }
+                                if (kb[keys[i]].wasPressedThisFrame) strike = i;
                         }
-                        _handFor -= dt;
-                        if (_hole >= 0 && _handFor > 0f)
+                        if (strike >= 0)
                         {
-                            var at = whack.HoleAt(_hole);
-                            Body[at.x < 0f || at.x == 0f ? Part.LeftHand : Part.RightHand] = at;
+                            _hole = strike;
+                            _strike = 0f;
+                        }
+                        if (_strike >= 0f)
+                        {
+                            // up over the hole, then down past the line: a strike
+                            _strike += dt;
+                            float y = _strike < 0.1f ? WhackRules.TableY + 0.4f : WhackRules.TableY - 0.25f;
+                            var hand = _hole <= 2 ? Part.LeftHand : Part.RightHand;
+                            Body[hand] = new Vector2(whack.HoleX(_hole), y);
+                            if (_strike > 0.3f) _strike = -1f;
                         }
                         break;
                     case SliceRules slice:
@@ -1102,7 +868,7 @@ namespace MoveIt.Games.Arcade
                         break;
                     case WallRules wall:
                         var coming = wall.Coming;
-                        if (coming != null && kb != null && kb.spaceKey.isPressed)
+                        if (coming != null && hold)
                         {
                             var pose = coming.Pose;
                             var hips = new Vector2(pose.Step, pose.Squat ? -0.45f : 0f);

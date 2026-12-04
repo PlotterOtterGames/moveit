@@ -1,7 +1,7 @@
 """Sporte!'s athletes: one stylised toy athlete in kit pieces, rigged (run inside Blender 5.1; `build.py` runs it all
 headless).
 
-    build()      every piece as its own mesh object, skinned to the armature "AthleteRig" (in "Athlete")
+    build()      every piece as its own mesh object, skinned to the armature "AthleteRig" (in "Athlete"), at DETAIL
     bake_ao()    ambient occlusion baked per vertex (Cycles) into each piece's second UV map
     preview()    renders kits on a line-up to art/sports/previews/
 
@@ -43,6 +43,18 @@ PREVIEW = {
     "eyes": "#1C1830", "eye_shine": "#FFFFFF", "mouth": "#7A2E2E", "mouth_open": "#5A1E28", "eyes_closed": "#1C1830",
     "blush": "#F59C8F", "gloves": "#FFC93C", "gloves_accent": "#141938", "headband": "#FF5A4E", "tongue": "#F07A7A",
 }
+
+# Mesh detail: 1 = the full athlete (Athlete.fbx). build.py --low sets LOW_DETAIL and exports Athlete_Low.fbx: the same
+# pieces, rig, bone names and colour regions with fewer segments round every loft, shell and ellipsoid, fewer rings along
+# them and rounded ends in one step instead of two, for athletes far from the camera on the TV box (Athlete.cs: beyond
+# Athlete.LowBeyond, where they are lit per vertex too). At 1 nothing changes (the counts below are lod()'s full ones).
+DETAIL = 1.0
+LOW_DETAIL = 0.45
+
+
+def lod(n, lo=3):
+    """A segment or ring count at the current DETAIL (never below lo)."""
+    return n if DETAIL >= 0.999 else max(lo, int(round(n * DETAIL)))
 
 # ---------------------------------------------------------------------------------------------------- proportions
 
@@ -212,7 +224,8 @@ class Part:
             self.face([ring[i], ring[(i + 1) % n], tip], inside)
 
     def ellipsoid(self, centre, radii, axes, region, weights, segs=16, rings=10):
-        """axes: three unit vectors (radii along each)."""
+        """axes: three unit vectors (radii along each). segs and rings at full detail."""
+        segs, rings = lod(segs, 6), lod(rings, 4)
         centre = Vector(centre)
         ax = [Vector(a).normalized() for a in axes]
         rows = []
@@ -249,8 +262,8 @@ class Part:
             rx, ry = rings[0 if end == 0 else -1][3], rings[0 if end == 0 else -1][4]
             r = (rx + ry) / 2
             prev, prev_c = ring, c
-            for k, f in ((1, 0.75), (2, 0.4)):
-                cc = c + out * r * (0.5 if k == 1 else 0.85)
+            for along, f in (CAP if DETAIL >= 0.999 else CAP_LOW):
+                cc = c + out * r * along
                 pts = [cc + (self.co[i] - c) * f for i in ring]
                 nxt = self.ring(pts, weight_fn, region)
                 self.bridge(prev, nxt, prev_c - out * 0.01, cc - out * 0.01)
@@ -262,7 +275,8 @@ class Part:
     _n = 20
 
     def segments(self, n):
-        self._n = n
+        """Points round each of the tubes' rings from now on (n at full detail)."""
+        self._n = lod(n, 4)
         return self
 
     def merge(self, other):
@@ -303,6 +317,12 @@ class Part:
         mod.object = arm
         obj.data.materials.append(preview_material())
         return obj
+
+
+# A tube's rounded end: rings (how far out along the end's direction, how big) in units of the end ring's radius, then
+# the tip; the low-detail athlete rounds its ends in one ring.
+CAP = ((0.5, 0.75), (0.85, 0.4))
+CAP_LOW = ((0.62, 0.72),)
 
 
 def superellipse(c, xa, ya, rx, ry, power, n):
@@ -369,7 +389,8 @@ def leg_weights(side, s):
 # ---------------------------------------------------------------------------------------------------- pieces
 
 def torso_rings(z0, z1, offset, flare_bottom=0.0, flare_top=0.0, steps=26):
-    """offset: metres outside the body, or a function of z."""
+    """offset: metres outside the body, or a function of z. steps at full detail."""
+    steps = lod(steps, 6)
     rings = []
     for i in range(steps + 1):
         z = tr.lerp(z0, z1, i / steps)
@@ -395,11 +416,12 @@ def shirt():
     # the collar: a soft rolled ring around the neck opening
     collar = Part("Collar")
     cy, rx, ry, pw = torso_section(1.44)
-    ring_pts = superellipse(Vector((0, cy, 1.442)), Vector((1, 0, 0)), Vector((0, -1, 0)), rx + 0.012, ry + 0.012, pw, 32)
+    around, round_n = lod(32, 12), lod(10, 4)
+    ring_pts = superellipse(Vector((0, cy, 1.442)), Vector((1, 0, 0)), Vector((0, -1, 0)), rx + 0.012, ry + 0.012, pw, around)
     centre = Vector((0, cy, 1.442))
     rows = []
-    for k in range(10):
-        a = 2 * math.pi * k / 10
+    for k in range(round_n):
+        a = 2 * math.pi * k / round_n
         row = []
         for p in ring_pts:
             radial = (p - centre)
@@ -408,11 +430,11 @@ def shirt():
             q = p + radial * (math.cos(a) * 0.014) + Vector((0, 0, math.sin(a) * 0.012))
             row.append(collar.v(q, torso_weights(q), "shirt_accent"))
         rows.append((row, p))
-    for i in range(10):
-        a, b = rows[i][0], rows[(i + 1) % 10][0]
+    for i in range(round_n):
+        a, b = rows[i][0], rows[(i + 1) % round_n][0]
         # the tube's own axis is the ring of points: orient by the local ring point
-        for j in range(32):
-            jn = (j + 1) % 32
+        for j in range(around):
+            jn = (j + 1) % around
             mid = ring_pts[j]
             collar.face([a[j], a[jn], b[jn], b[j]], mid)
     part.merge(collar)
@@ -420,6 +442,7 @@ def shirt():
 
 
 def arm_rings(side, s0, s1, extra=0.0, flare_end=0.0, steps=14, r_table=ARM_R):
+    steps = lod(steps, 2)
     sh = mirror(SHOULDER, side)
     d = Vector((ARM_DIR.x * side, ARM_DIR.y, ARM_DIR.z))
     xa, fa = frame(d)
@@ -477,6 +500,7 @@ def fist(side, scale=1.0, region="skin", cuff=None):
 
 
 def leg_rings(side, s0, s1, extra=0.0, steps=24, flare_end=0.0):
+    steps = lod(steps, 2)
     rings = []
     for i in range(steps + 1):
         s = tr.lerp(s0, s1, i / steps)
@@ -528,7 +552,7 @@ def shorts(hem_z, loose=0.010):
         d = (hem - top).normalized()
         xa, fa = frame(d)
         legp = Part("leg").segments(18)
-        steps = 6
+        steps = lod(6, 3)
         rr = []
         for i in range(steps + 1):
             k = i / steps
@@ -553,7 +577,7 @@ def shoe(side, region="shoes", sole="soles", bare=False):
     heel_y, toe_y = 0.085, -0.195 if not bare else -0.17
     w = {f"Foot.{n}": 1.0}
     wf = lambda c: blend({f"Foot.{n}": 1.0, f"Shin.{n}": 0.3 * tr.smoothstep(0.09, 0.12, c.z)})
-    steps = 14
+    steps = lod(14, 6)
     rings = []
     base = 0.028 if not bare else 0.0
     for i in range(steps + 1):
@@ -569,8 +593,9 @@ def shoe(side, region="shoes", sole="soles", bare=False):
         # the sole: a thick rounded slab under the upper, a little bigger
         sole_p = Part("sole").segments(24)
         outline = []
-        for i in range(24):
-            a = 2 * math.pi * i / 24
+        around = lod(24, 8)
+        for i in range(around):
+            a = 2 * math.pi * i / around
             ca, sa = math.cos(a), math.sin(a)
             # a stretched superellipse: long along Y
             u = 0.5 - 0.5 * math.copysign(abs(sa) ** 0.8, sa)
@@ -599,8 +624,9 @@ def shoe(side, region="shoes", sole="soles", bare=False):
 def neck():
     part = Part("Neck").segments(16)
     rings = []
-    for i in range(7):
-        k = i / 6
+    n = lod(7, 3)
+    for i in range(n):
+        k = i / (n - 1)
         c = Vector((0, 0.012 * (1 - k), tr.lerp(1.38, 1.56, k)))
         rings.append((c, Vector((1, 0, 0)), Vector((0, -1, 0)), 0.058, 0.055, 2.0))
     part.tube(rings, "skin", lambda c: blend({"Chest": 0.5 * (1 - tr.smoothstep(1.39, 1.45, c.z)), "Neck": 1.0,
@@ -611,7 +637,7 @@ def neck():
 def head():
     part = Part("Head")
     w = {"Head": 1.0}
-    segs, rows_n = 36, 26
+    segs, rows_n = lod(36, 12), lod(26, 8)
     rows = []
     bottom = part.v(head_point(Vector((0, 0, -1))), w, "skin")
     for j in range(1, rows_n):
@@ -697,7 +723,7 @@ def face():
 def headband():
     part = Part("Headband").segments(8)
     rings = []
-    n = 40
+    n, around = lod(40, 12), lod(8, 6)
     pts = []
     for i in range(n):
         az = 2 * math.pi * i / n
@@ -707,7 +733,7 @@ def headband():
     for i, (p, nrm) in enumerate(pts):
         d = (pts[(i + 1) % n][0] - pts[i - 1][0]).normalized()
         side = d.cross(nrm).normalized()
-        ring = superellipse(p + nrm * 0.004, side, nrm, 0.017, 0.007, 3.0, 8)
+        ring = superellipse(p + nrm * 0.004, side, nrm, 0.017, 0.007, 3.0, around)
         made.append((part.ring(ring, {"Head": 1.0}, "headband"), p - nrm * 0.02))
     for i in range(n):
         a, ca = made[i]
@@ -729,7 +755,9 @@ def hairline(az, front, temple, side, back):
 
 
 def hair_cap(name, line, thick, segs=56, rows=14):
-    """A shell over the head from the hairline to the crown, `thick(az, el)` metres thick, with a rounded edge."""
+    """A shell over the head from the hairline to the crown, `thick(az, el)` metres thick, with a rounded edge (segs and
+    rows at full detail)."""
+    segs, rows = lod(segs, 12), lod(rows, 5)
     part = Part(name)
     w = {"Head": 1.0}
     grid, inner = [], []

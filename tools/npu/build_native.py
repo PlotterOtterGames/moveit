@@ -1,6 +1,6 @@
 """Builds the NPU pose engine for the box (Android arm64) with Unity's NDK: libtundupose.so into the camera plugin's
 jniLibs (the APK picks it up from there, next to Rockchip's librknnrt.so; it also holds the camera's V4L2 controls for
-CameraTuner), and pose_npu_test, a shell tool for trying
+CameraTuner, and the HUD batch's sRGB switch: srgb_write.cpp), and pose_npu_test, a shell tool for trying
 the engine on the box without the app, into tools/npu/out/. Run after changing anything in
 MoveItMotion.androidlib/src/main/cpp (the built library is committed, so APK builds don't need this step):
     motion-service-py/.venv/Scripts/python tools/npu/build_native.py
@@ -33,9 +33,10 @@ def build(sources, output, extra, api=28):
 
 def main():
     os.makedirs(OUT, exist_ok=True)
-    build(['pose_npu.cpp', 'pose_npu_jni.cpp', 'camera_controls.cpp', 'frame_share.cpp'], os.path.join(JNI, 'libtundupose.so'),
+    build(['pose_npu.cpp', 'pose_npu_jni.cpp', 'camera_controls.cpp', 'frame_share.cpp', 'srgb_write.cpp'],
+          os.path.join(JNI, 'libtundupose.so'),
           ['-shared', '-Wl,-soname,libtundupose.so', '-Wl,--no-undefined', '-ljnigraphics',
-           '-lGLESv3'])   # frame_share.cpp uploads the camera picture on Unity's render thread
+           '-lGLESv3'])   # frame_share.cpp and srgb_write.cpp work on Unity's render thread
     # the test tool decodes camera clips with Android 11's AImageDecoder (the box runs Android 11; the app stays at 28)
     build(['pose_npu.cpp', 'pose_npu_test.cpp'], os.path.join(OUT, 'pose_npu_test'), ['-ljnigraphics', '-pthread'],
           api=30)

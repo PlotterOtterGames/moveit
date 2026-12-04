@@ -3,9 +3,9 @@ using UnityEngine;
 
 namespace MoveIt.Games.Arcade
 {
-    /// <summary>Lunapark!'s six booths (2026-11-09): quick score games of a minute, each on one move the camera reads
-    /// well.</summary>
-    public enum Machine { Whack, Slice, Wall, Catch, Flap, KeepUp }
+    /// <summary>Lunapark!'s six booths (2026-11-09; Koshi!, arcade basketball, replaced Topi!'s keep-ups on 2026-11-22):
+    /// quick score games of a minute, each on one move the camera reads well.</summary>
+    public enum Machine { Whack, Slice, Wall, Catch, Flap, Hoops }
 
     /// <summary>The body parts the booths read, by the player's own sides. The picture is a mirror, so the player's left
     /// hand is on the screen's left.</summary>
@@ -88,6 +88,11 @@ namespace MoveIt.Games.Arcade
         /// <summary>Something new came out (a mole, a fruit, a wall, a ball).</summary>
         Spawn,
         Hit, Gold, Bad, Escape, Slice, Combo, Pass, Perfect, Fail, Catch, Drop, Flap, Touch, Pop, Bump, Star, Ring, NewBall, Boom,
+        /// <summary>Godit!: a mallet on the table (no mole there); the frenzy begins.</summary>
+        Thunk, Frenzy,
+        /// <summary>Koshi!: a shot leaves the hands; a basket (variant: 0 swish, 1 clean, 2 off the rim); a miss (variant:
+        /// 0 off the rim, 1 an air ball); the streak catches fire, goes out; the hoop starts moving (variant = the stage).</summary>
+        Shot, Basket, Miss, Fire, FireOut, Stage,
     }
 
     /// <summary>Something that happened in a booth this frame, for the sounds, the effects and the popups.</summary>
@@ -104,6 +109,8 @@ namespace MoveIt.Games.Arcade
         /// <summary>A booth's own detail (the fruit's kind, the part a ball touched...).</summary>
         public int Variant;
         public Vector2 Direction;
+        /// <summary>Which hand did it (0 = the left), or -1.</summary>
+        public int Hand;
     }
 
     /// <summary>
@@ -150,8 +157,12 @@ namespace MoveIt.Games.Arcade
         protected void Add(int player, int points) => Score[player] = Mathf.Max(0, Score[player] + points);
 
         protected void Emit(EventKind kind, int player, Vector2 at, int points = 0, int combo = 0, int item = -1, int variant = 0,
-                            Vector2 direction = default) =>
-            Events.Add(new ArcadeEvent { Kind = kind, Player = player, At = at, Points = points, Combo = combo, Item = item, Variant = variant, Direction = direction });
+                            Vector2 direction = default, int hand = -1) =>
+            Events.Add(new ArcadeEvent
+            {
+                Kind = kind, Player = player, At = at, Points = points, Combo = combo, Item = item, Variant = variant, Direction = direction,
+                Hand = hand,
+            });
 
         protected static float Range(System.Random rng, float min, float max) => min + (float)rng.NextDouble() * (max - min);
     }

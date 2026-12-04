@@ -6,25 +6,22 @@ using Joint = MoveIt.Motion.Joint;
 namespace MoveIt.Games.Arcade
 {
     /// <summary>
-    /// Where the booth is on the screen and where each player's body is in it. The camera picture is framed on the
-    /// player(s) (<see cref="Crop"/>, in the camera's view units) and held still while a booth plays, so the moles, the
-    /// basket's strip and the wall stay where they were put. Each player's stage is fixed when the countdown starts: its
-    /// origin where their hips were, its unit their torso length then (<see cref="Lock"/>). Their parts are followed on
-    /// the camera's clock (a <see cref="HandInterpolator"/> each, on the raw samples, like Vishu!'s cursors: ~75 ms from
-    /// the picture), in HUD pixels through the framing, and handed to the rules in stage units
-    /// (<see cref="Bodies"/>). The booths' rules filter the pose model's glitches themselves.
+    /// Where each player's body is, for the booths' rules: in their own torso lengths from where their hips stood when the
+    /// booth started (<see cref="Lock"/>), x to the screen's right (the camera's view is a mirror: the player's left hand
+    /// is on the screen's left), y up. Their parts are followed on the camera's clock (a <see cref="HandInterpolator"/>
+    /// each, on the raw samples: ~75 ms from the picture), in virtual pixels (<see cref="PxPerTorso"/> to a torso length,
+    /// the scale the filters were tuned at over the camera picture until 2026-11-22), and handed to the rules in stage
+    /// units (<see cref="Bodies"/>). The booths' rules filter the pose model's glitches themselves. Before the rework the
+    /// booths were drawn over the camera picture framed on the player; the 3D booths need no picture.
     /// </summary>
     public sealed class ArcadeStage
     {
-        public const float HudHeight = 1080f;
+        public const float PxPerTorso = 300f;
 
-        public Rect Crop { get; private set; } = new Rect(0f, 0f, 16f / 9f, 1f);
-        public float GuiWidth = 1920f;
         public readonly Vector2[] Origin = { new Vector2(0.89f, 0.35f), new Vector2(0.89f, 0.35f) };
         public readonly float[] Torso = { 0.2f, 0.2f };
         public readonly StageBody[] Bodies = { new StageBody(), new StageBody() };
         readonly PartTrack[] _tracks = { new PartTrack(), new PartTrack() };
-        bool _cropValid;
 
         sealed class PartTrack
         {
@@ -49,19 +46,9 @@ namespace MoveIt.Games.Arcade
             }
         }
 
-        public Vector2 ViewToWorld(Vector2 v) => new Vector2((v.x - Crop.xMin) / Crop.width * GuiWidth, (v.y - Crop.yMin) / Crop.height * HudHeight);
-        public Vector2 WorldToView(Vector2 w) => new Vector2(Crop.xMin + w.x / GuiWidth * Crop.width, Crop.yMin + w.y / HudHeight * Crop.height);
-        /// <summary>HUD pixels a torso length of player <paramref name="p"/> spans.</summary>
-        public float UnitPx(int p) => Torso[p] / Crop.height * HudHeight;
-        public Vector2 StageToWorld(int p, Vector2 s) => ViewToWorld(Origin[p] + s * Torso[p]);
-        public Vector2 WorldToStage(int p, Vector2 w) => (WorldToView(w) - Origin[p]) / Torso[p];
-
-        /// <summary>
-        /// Fixes each player's stage where they stand now and frames the picture around the stages: from
-        /// <paramref name="below"/> torso lengths below the hips to <paramref name="above"/> above, <paramref name="side"/>
-        /// to each side. A player not in view gets a stage in the middle of the picture.
-        /// </summary>
-        public void Lock(IList<Body> bodies, int players, float imageAspect, float screenAspect, float above, float below, float side)
+        /// <summary>Fixes each player's stage where they stand now: its origin their hips, its unit their torso length. A
+        /// player not in view gets one in the middle of the picture (side by side for two).</summary>
+        public void Lock(IList<Body> bodies, int players)
         {
             for (int p = 0; p < 2; p++)
             {
@@ -73,64 +60,25 @@ namespace MoveIt.Games.Arcade
                 }
                 else
                 {
+                    float aspect = b != null ? b.Aspect : 16f / 9f;
                     Torso[p] = 0.2f;
-                    float x = players == 2 ? imageAspect * (p == 0 ? 0.33f : 0.67f) : imageAspect * 0.5f;
-                    Origin[p] = new Vector2(x, 0.38f);
+                    Origin[p] = new Vector2(players == 2 ? aspect * (p == 0 ? 0.33f : 0.67f) : aspect * 0.5f, 0.38f);
                 }
+                _tracks[p].Reset();
             }
-            float xMin = float.MaxValue, xMax = float.MinValue, yMin = float.MaxValue, yMax = float.MinValue;
-            for (int p = 0; p < players; p++)
-            {
-                xMin = Mathf.Min(xMin, Origin[p].x - side * Torso[p]);
-                xMax = Mathf.Max(xMax, Origin[p].x + side * Torso[p]);
-                yMin = Mathf.Min(yMin, Origin[p].y - below * Torso[p]);
-                yMax = Mathf.Max(yMax, Origin[p].y + above * Torso[p]);
-            }
-            float height = Mathf.Max(yMax - yMin, (xMax - xMin) / screenAspect);
-            Crop = Fit((xMin + xMax) * 0.5f, (yMin + yMax) * 0.5f, height, imageAspect, screenAspect);
-            _cropValid = true;
-            for (int p = 0; p < 2; p++) _tracks[p].Reset();
         }
 
-        /// <summary>Between booths: the picture follows the player(s) smoothly (from the knees to above the head).</summary>
-        public void Follow(IList<Body> bodies, int players, float imageAspect, float screenAspect, float dt)
+        /// <summary>Between booths (the hall): the stage follows the player, so the chibi mirrors them wherever they
+        /// stand.</summary>
+        public void Follow(int p, Body body, float dt)
         {
-            float xMin = float.MaxValue, xMax = float.MinValue, yMin = float.MaxValue, yMax = float.MinValue;
-            int seen = 0;
-            for (int p = 0; p < players && bodies != null && p < bodies.Count; p++)
-            {
-                var b = bodies[p];
-                if (b == null || !b.IsTracking || !b.ShouldersVisible) continue;
-                float t = b.TorsoLength;
-                seen++;
-                xMin = Mathf.Min(xMin, b.HipCenter.x - 1.8f * t);
-                xMax = Mathf.Max(xMax, b.HipCenter.x + 1.8f * t);
-                yMin = Mathf.Min(yMin, b.HipCenter.y - 1.1f * t);
-                yMax = Mathf.Max(yMax, b.HipCenter.y + 2.3f * t);
-            }
-            var target = seen == 0
-                ? Fit(imageAspect * 0.5f, 0.5f, 1f, imageAspect, screenAspect)
-                : Fit((xMin + xMax) * 0.5f, (yMin + yMax) * 0.5f, Mathf.Max(yMax - yMin, (xMax - xMin) / screenAspect), imageAspect, screenAspect);
-            if (!_cropValid)
-            {
-                Crop = target;
-                _cropValid = true;
-                return;
-            }
-            float k = 1f - Mathf.Exp(-dt / 0.6f);
-            Crop = new Rect(Vector2.Lerp(Crop.position, target.position, k), Vector2.Lerp(Crop.size, target.size, k));
+            if (body == null || !body.IsTracking || body.TorsoLength < 0.02f) return;
+            float k = 1f - Mathf.Exp(-dt / 0.5f);
+            Origin[p] = Vector2.Lerp(Origin[p], body.HipCenter, k);
+            Torso[p] = Mathf.Lerp(Torso[p], body.TorsoLength, k);
         }
 
-        static Rect Fit(float cx, float cy, float height, float imageAspect, float screenAspect)
-        {
-            float h = Mathf.Min(height, 1f), w = h * screenAspect;
-            if (w > imageAspect)
-            {
-                w = imageAspect;
-                h = w / screenAspect;
-            }
-            return new Rect(Mathf.Clamp(cx - w * 0.5f, 0f, Mathf.Max(0f, imageAspect - w)), Mathf.Clamp(cy - h * 0.5f, 0f, Mathf.Max(0f, 1f - h)), w, h);
-        }
+        Vector2 ToPx(int p, Vector2 view) => (view - Origin[p]) / Torso[p] * PxPerTorso;
 
         /// <summary>Player <paramref name="p"/>'s body this frame (null = nobody): their parts in stage units.</summary>
         public void Track(int p, Body body, double now, float dt)
@@ -152,21 +100,20 @@ namespace MoveIt.Games.Arcade
                 t.LastSample = body.SampleTime;
                 var raw = body.Raw;
                 float torso = body.FastTorsoLength;
-                Sample(t, Part.Head, (Vector2)raw[(int)Joint.Nose] + new Vector2(0f, 0.1f * torso), body, now);
-                Sample(t, Part.LeftShoulder, raw[(int)Joint.LeftShoulder], body, now);
-                Sample(t, Part.RightShoulder, raw[(int)Joint.RightShoulder], body, now);
-                Sample(t, Part.LeftElbow, raw[(int)Joint.LeftElbow], body, now);
-                Sample(t, Part.RightElbow, raw[(int)Joint.RightElbow], body, now);
-                // (Body.HandPoint: the wrist carried on along the arm from the steady shoulder; pushed along the forearm
-                // until 2026-11-17, which brought in the elbow's errors: the hammer and the blade jumped a third more)
-                Sample(t, Part.LeftHand, body.HandPoint(raw, Joint.LeftShoulder, Joint.LeftWrist), body, now);
-                Sample(t, Part.RightHand, body.HandPoint(raw, Joint.RightShoulder, Joint.RightWrist), body, now);
-                Sample(t, Part.LeftHip, raw[(int)Joint.LeftHip], body, now);
-                Sample(t, Part.RightHip, raw[(int)Joint.RightHip], body, now);
-                Sample(t, Part.LeftKnee, raw[(int)Joint.LeftKnee], body, now);
-                Sample(t, Part.RightKnee, raw[(int)Joint.RightKnee], body, now);
-                Sample(t, Part.LeftFoot, raw[(int)Joint.LeftAnkle], body, now);
-                Sample(t, Part.RightFoot, raw[(int)Joint.RightAnkle], body, now);
+                Sample(p, t, Part.Head, (Vector2)raw[(int)Joint.Nose] + new Vector2(0f, 0.1f * torso), body, now);
+                Sample(p, t, Part.LeftShoulder, raw[(int)Joint.LeftShoulder], body, now);
+                Sample(p, t, Part.RightShoulder, raw[(int)Joint.RightShoulder], body, now);
+                Sample(p, t, Part.LeftElbow, raw[(int)Joint.LeftElbow], body, now);
+                Sample(p, t, Part.RightElbow, raw[(int)Joint.RightElbow], body, now);
+                // (Body.HandPoint: the wrist carried on along the arm from the steady shoulder, 2026-11-17)
+                Sample(p, t, Part.LeftHand, body.HandPoint(raw, Joint.LeftShoulder, Joint.LeftWrist), body, now);
+                Sample(p, t, Part.RightHand, body.HandPoint(raw, Joint.RightShoulder, Joint.RightWrist), body, now);
+                Sample(p, t, Part.LeftHip, raw[(int)Joint.LeftHip], body, now);
+                Sample(p, t, Part.RightHip, raw[(int)Joint.RightHip], body, now);
+                Sample(p, t, Part.LeftKnee, raw[(int)Joint.LeftKnee], body, now);
+                Sample(p, t, Part.RightKnee, raw[(int)Joint.RightKnee], body, now);
+                Sample(p, t, Part.LeftFoot, raw[(int)Joint.LeftAnkle], body, now);
+                Sample(p, t, Part.RightFoot, raw[(int)Joint.RightAnkle], body, now);
             }
             var vis = body.Visibility;
             stage.Seen[(int)Part.Head] = vis[(int)Joint.Nose];
@@ -192,63 +139,89 @@ namespace MoveIt.Games.Arcade
                     continue;
                 }
                 any = true;
-                stage.At[i] = WorldToStage(p, interp.Evaluate(now, dt, out _));
+                stage.At[i] = (Vector2)interp.Evaluate(now, dt, out _) / PxPerTorso;
             }
             stage.Present = any;
         }
 
-        void Sample(PartTrack t, Part part, Vector2 view, Body body, double now) =>
-            t.Parts[(int)part].Sample(body.SampleTime, ViewToWorld(view), false, now);
+        void Sample(int p, PartTrack t, Part part, Vector2 view, Body body, double now) =>
+            t.Parts[(int)part].Sample(body.SampleTime, ToPx(p, view), false, now);
     }
 
     /// <summary>
-    /// Muri!'s hole as a distance field (R8: 0.5 on the edge, toward 1 inside the shape, toward 0 outside, over
-    /// <see cref="Range"/> torso lengths either way), rastered on the CPU when a wall appears (128 x 128, ~2-4 ms on the
-    /// box), from the pose's shape built of capsules on each player's own proportions in HUD pixels.
+    /// Muri!'s holes as a distance field (RG8: R 0.5 on a hole's edge, toward 1 inside, toward 0 outside, over
+    /// <see cref="Range"/> metres either way; G the player whose hole is nearest, 0 or 1), rastered on the CPU when a wall
+    /// appears from the poses' shapes built of capsules (in the wall's metres), each capsule only over the pixels within its
+    /// reach of the field (~1-2 ms on the box).
     /// </summary>
     public sealed class WallMask
     {
-        public const float Range = 0.3f;
+        /// <summary>Metres the field covers either way from an edge (Tundu/WallPanel's RANGE: keep the two in step).</summary>
+        public const float Range = 0.12f;
 
         public struct Capsule
         {
             public Vector2 A, B;
             public float Radius;
+            /// <summary>Whose hole (0 or 1).</summary>
+            public int Owner;
         }
 
         public Texture2D Texture { get; private set; }
         byte[] _data;
+        float[] _dist;
+        byte[] _owner;
         int _w, _h;
 
-        public void Draw(Rect wall, List<Capsule> shape, float unitPx, int width, int height)
+        public void Draw(Rect wall, List<Capsule> shape, int width, int height)
         {
             if (Texture == null || _w != width || _h != height)
             {
                 if (Texture != null) Object.Destroy(Texture);
                 _w = width;
                 _h = height;
-                Texture = new Texture2D(width, height, TextureFormat.R8, false, true)
+                Texture = new Texture2D(width, height, TextureFormat.RG16, false, true)
                 {
-                    name = "Wall hole", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear,
+                    name = "Wall holes", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear,
                 };
-                _data = new byte[width * height];
+                _data = new byte[width * height * 2];
+                _dist = new float[width * height];
+                _owner = new byte[width * height];
             }
-            float scale = 1f / Mathf.Max(1f, unitPx) / (2f * Range);
-            for (int y = 0; y < _h; y++)
+            for (int i = 0; i < _dist.Length; i++)
             {
-                float wy = wall.yMin + (y + 0.5f) / _h * wall.height;
-                for (int x = 0; x < _w; x++)
+                _dist[i] = Range;
+                _owner[i] = 0;
+            }
+            float px = wall.width / _w, py = wall.height / _h;
+            foreach (var cap in shape)
+            {
+                float reach = cap.Radius + Range;
+                int x0 = Mathf.Clamp(Mathf.FloorToInt((Mathf.Min(cap.A.x, cap.B.x) - reach - wall.xMin) / px), 0, _w - 1);
+                int x1 = Mathf.Clamp(Mathf.CeilToInt((Mathf.Max(cap.A.x, cap.B.x) + reach - wall.xMin) / px), 0, _w - 1);
+                int y0 = Mathf.Clamp(Mathf.FloorToInt((Mathf.Min(cap.A.y, cap.B.y) - reach - wall.yMin) / py), 0, _h - 1);
+                int y1 = Mathf.Clamp(Mathf.CeilToInt((Mathf.Max(cap.A.y, cap.B.y) + reach - wall.yMin) / py), 0, _h - 1);
+                byte owner = (byte)(cap.Owner > 0 ? 1 : 0);
+                for (int y = y0; y <= y1; y++)
                 {
-                    var pt = new Vector2(wall.xMin + (x + 0.5f) / _w * wall.width, wy);
-                    float d = float.MaxValue;
-                    for (int c = 0; c < shape.Count; c++)
+                    float wy = wall.yMin + (y + 0.5f) * py;
+                    int row = y * _w;
+                    for (int x = x0; x <= x1; x++)
                     {
-                        var cap = shape[c];
-                        float dist = Geo.SegmentDistance(pt, cap.A, cap.B) - cap.Radius;
-                        if (dist < d) d = dist;
+                        float d = Geo.SegmentDistance(new Vector2(wall.xMin + (x + 0.5f) * px, wy), cap.A, cap.B) - cap.Radius;
+                        if (d < _dist[row + x])
+                        {
+                            _dist[row + x] = d;
+                            _owner[row + x] = owner;
+                        }
                     }
-                    _data[y * _w + x] = (byte)(Mathf.Clamp01(0.5f - d * scale) * 255f);
                 }
+            }
+            float scale = 1f / (2f * Range);
+            for (int i = 0; i < _dist.Length; i++)
+            {
+                _data[i * 2] = (byte)(Mathf.Clamp01(0.5f - _dist[i] * scale) * 255f);
+                _data[i * 2 + 1] = (byte)(_owner[i] * 255);
             }
             Texture.SetPixelData(_data, 0);
             Texture.Apply(false);
@@ -258,40 +231,6 @@ namespace MoveIt.Games.Arcade
         {
             if (Texture != null) Object.Destroy(Texture);
             Texture = null;
-        }
-
-        /// <summary>
-        /// The capsules of a person making <paramref name="pose"/> (stage units through <paramref name="toWorld"/>, HUD
-        /// pixels out), roomy by <paramref name="pad"/> torso lengths: the head, the neck, a wide torso, the arms by the
-        /// pose's angles, the legs straight down (or apart), the hips lower for a squat and at the pose's spot.
-        /// </summary>
-        public static void PoseShape(WallPose pose, System.Func<Vector2, Vector2> toWorld, float unitPx, List<Capsule> into, float pad = 0.1f)
-        {
-            float hipY = pose.Squat ? -0.42f : 0f;
-            var hips = new Vector2(pose.Step, hipY);
-            var shoulders = hips + new Vector2(0f, 1f);
-            var head = shoulders + new Vector2(0f, 0.47f);
-            void Add(Vector2 a, Vector2 b, float r) => into.Add(new Capsule { A = toWorld(a), B = toWorld(b), Radius = (r + pad) * unitPx });
-            Add(head, head, 0.33f);
-            Add(head, shoulders, 0.18f);
-            Add(hips + new Vector2(-0.12f, 0.12f), shoulders + new Vector2(-0.12f, -0.08f), 0.32f);
-            Add(hips + new Vector2(0.12f, 0.12f), shoulders + new Vector2(0.12f, -0.08f), 0.32f);
-            for (int side = 0; side < 2; side++)
-            {
-                bool left = side == 0;
-                var shoulder = shoulders + new Vector2(left ? -0.42f : 0.42f, 0f);
-                var elbow = shoulder + Geo.Limb(left, left ? pose.LeftUpper : pose.RightUpper) * 0.6f;
-                var hand = elbow + Geo.Limb(left, left ? pose.LeftFore : pose.RightFore) * 0.62f;
-                Add(shoulder, elbow, 0.16f);
-                Add(elbow, hand, 0.14f);
-                Add(hand, hand, 0.18f);
-                var hip = hips + new Vector2(left ? -0.2f : 0.2f, 0f);
-                float thigh = left ? pose.LeftThigh : pose.RightThigh;
-                var knee = hip + Geo.Limb(left, pose.Legs ? thigh : 6f) * 0.92f;
-                var foot = knee + Geo.Limb(left, pose.Legs ? thigh : 4f) * (pose.Squat ? 0.55f : 0.92f);
-                Add(hip, knee, 0.19f);
-                Add(knee, foot, 0.17f);
-            }
         }
     }
 }

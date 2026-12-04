@@ -54,6 +54,8 @@ public final class MotionService implements LifecycleOwner {
     private final float[] inference = new float[1];
     private final Pose pose = new Pose();  // analysis thread only
     private Bitmap reusedFrame;  // analysis thread only
+    private final CameraFrame buffers = new CameraFrame();   // the frame's buffers read in place (analysis thread)
+    private long checkedLayout = -1;                          // the YUV layout last checked against CameraX's conversion
     private volatile boolean snapshotRequested;
 
     // Stutter diagnostics, counted between stats lines (synchronized: results also come from the NPU thread when
@@ -145,6 +147,33 @@ public final class MotionService implements LifecycleOwner {
     }
 
     private static volatile android.util.Size cameraSize = CameraSource.DEFAULT_SIZE;
+
+    /**
+     * The camera frames' format: "1" = the camera's own YUV, read in place by the native code (only the pixels it needs
+     * converted), "0" = RGBA converted by CameraX on its own thread first (as until 2026-12-03), "" = the default
+     * ({@link #YUV_BY_DEFAULT}). PerfLab's yuv=, for comparing the two in one build on the box. YUV only where the native
+     * code loads. Rebinds the camera when it changes; a request before the service exists is used when it starts.
+     */
+    public static void setCameraFrames(String frames) {
+        framesRequest = frames == null ? "" : frames;
+        MotionService s = instance;
+        if (s != null) s.activity.runOnUiThread(() -> s.camera.frames(yuvFrames()));
+    }
+
+    /**
+     * YUV frames unless asked otherwise ({@link #setCameraFrames}): since 2026-12-03, checked on the box (the same poses
+     * and pictures; CameraX's thread 15 % -> 2.6 % of a core; docs/hardware.md "The camera frames as YUV").
+     */
+    private static final boolean YUV_BY_DEFAULT = true;
+    private static volatile String framesRequest = "";
+
+    /** A YUV layout converted here differed from CameraX's conversion: RGBA frames from then on, whatever is asked. */
+    private static volatile boolean conversionDiffers;
+
+    private static boolean yuvFrames() {
+        String f = framesRequest;
+        return !conversionDiffers && (f.isEmpty() ? YUV_BY_DEFAULT : !"0".equals(f)) && FrameShare.available();
+    }
 
     /** Switches the pose model ("auto", "full" or "lite") while running; the engine re-opens on the analysis thread. */
     public static void setModel(String model) {
@@ -238,6 +267,7 @@ public final class MotionService implements LifecycleOwner {
             activity.runOnUiThread(() -> {
                 lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_CREATE);
                 camera.request(cameraSize);   // not bound yet: only remembered for start()
+                camera.frames(yuvFrames());
                 camera.start(activity, this, analysisThread, this::analyze, new CameraSource.Callback() {
                     @Override
                     public void onStarted(String description) {
@@ -299,15 +329,16 @@ public final class MotionService implements LifecycleOwner {
                 }
             }
             boolean runAi = !idle || now - lastAiAt >= IDLE_INTERVAL_MS;
-            ImageProxy.PlaneProxy plane = image.getPlanes()[0];
-            ByteBuffer rgba = plane.getBuffer();
             int rotation = image.getImageInfo().getRotationDegrees();
-            // the camera's buffer as it is, when nothing needs it turned or as a Bitmap
-            boolean direct = rotation == 0 && plane.getPixelStride() == 4 && rgba.isDirect() && FrameShare.available();
+            // the camera's buffers as they are (its YUV planes since 2026-12-03, else CameraX's RGBA), when nothing needs
+            // them turned or as a Bitmap
+            boolean readable = buffers.set(image) && FrameShare.available();
+            if (readable && buffers.yuv) checkConversion(image);
+            boolean direct = rotation == 0 && readable;
             boolean needBitmap = snapshotRequested || (!direct && (videoOn || runAi)) || (runAi && !engine.usesNpu());
             Bitmap frame = null;
             if (needBitmap) {
-                frame = toBitmap(image);
+                frame = toBitmap(image, readable);
                 if (rotation != 0) {
                     Matrix m = new Matrix();
                     m.postRotate(rotation);
@@ -324,18 +355,13 @@ public final class MotionService implements LifecycleOwner {
             }
             long captureWall = captureWallTime(image);
             if (videoOn) {
-                rgba.rewind();
-                if (direct) FrameShare.offer(rgba, image.getWidth(), image.getHeight(), plane.getRowStride(),
-                        video.width(), captureWall, ++videoFrame);
+                if (direct) FrameShare.offer(buffers, video.width(), captureWall, ++videoFrame);
                 else video.offer(frame, captureWall, videoFrame++);  // copies the frame; encoded on its own thread
             }
             if (!runAi) {
                 // idle: the frames just before the next look, for the detector's running average
-                if (direct && engine.usesNpu() && now - lastAiAt >= IDLE_INTERVAL_MS - IDLE_WATCH_MS) {
-                    rgba.rewind();
-                    engine.watch(rgba, image.getWidth(), image.getHeight(), plane.getRowStride(),
-                            image.getImageInfo().getTimestamp());
-                }
+                if (direct && engine.usesNpu() && now - lastAiAt >= IDLE_INTERVAL_MS - IDLE_WATCH_MS)
+                    engine.watch(buffers, image.getImageInfo().getTimestamp());
                 return;
             }
             lastAiAt = now;
@@ -344,14 +370,13 @@ public final class MotionService implements LifecycleOwner {
             boolean ok;
             int width, height;
             if (frame == null) {
-                rgba.rewind();
                 width = image.getWidth();
                 height = image.getHeight();
                 // someone followed on the NPU: the crop here, the rest on the NPU's thread, which sends the pose itself
                 final int w = width, h = height;
-                if (engine.submit(rgba, w, h, plane.getRowStride(), captureNs,
+                if (engine.submit(buffers, captureNs,
                         (result, ms) -> onPipelinedResult(result, ms, captureNs, idle, now, captureWall, w, h))) return;
-                ok = engine.detect(rgba, width, height, plane.getRowStride(), inference, captureNs, pose);
+                ok = engine.detect(buffers, inference, captureNs, pose);
             } else {
                 width = frame.getWidth();
                 height = frame.getHeight();
@@ -380,16 +405,62 @@ public final class MotionService implements LifecycleOwner {
      * box's garbage collector has ~36 MB/s less to clean up. Safe because detection is synchronous: the Bitmap is free
      * again before the next frame. Rows with padding fall back to CameraX's own copy.
      */
-    private Bitmap toBitmap(ImageProxy image) {
-        ImageProxy.PlaneProxy plane = image.getPlanes()[0];
+    private Bitmap toBitmap(ImageProxy image, boolean readable) {
         int width = image.getWidth(), height = image.getHeight();
+        if (buffers.yuv) {   // YUV: the native rows (CameraX's colours), or CameraX itself for a layout they don't read
+            if (!readable) return image.toBitmap();
+            Bitmap b = reusedFrame(width, height);
+            return FrameShare.toBitmap(buffers, b) ? b : image.toBitmap();
+        }
+        ImageProxy.PlaneProxy plane = image.getPlanes()[0];
         if (plane.getPixelStride() != 4 || plane.getRowStride() != width * 4) return image.toBitmap();
+        Bitmap b = reusedFrame(width, height);
+        ByteBuffer pixels = plane.getBuffer();
+        pixels.rewind();
+        b.copyPixelsFromBuffer(pixels);
+        return b;
+    }
+
+    private Bitmap reusedFrame(int width, int height) {
         if (reusedFrame == null || reusedFrame.getWidth() != width || reusedFrame.getHeight() != height)
             reusedFrame = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-        java.nio.ByteBuffer pixels = plane.getBuffer();
-        pixels.rewind();
-        reusedFrame.copyPixelsFromBuffer(pixels);
         return reusedFrame;
+    }
+
+    /**
+     * Each time the camera's YUV layout (size, strides) starts: this frame as the native rows convert it against
+     * CameraX's own conversion of it (ImageProxy.toBitmap: libyuv, what its RGBA frames get), byte for byte, in the log.
+     * Should they ever differ, the camera goes back to CameraX's RGBA frames: the pose AI must see what it saw before.
+     */
+    private void checkConversion(ImageProxy image) {
+        long key = ((long) buffers.width << 48) ^ ((long) buffers.height << 32) ^ ((long) buffers.yStride << 16)
+                ^ ((long) buffers.uvStride << 2) ^ buffers.uvPixelStride;
+        if (key == checkedLayout) return;
+        checkedLayout = key;
+        String layout = FrameShare.layout(buffers);
+        long start = SystemClock.elapsedRealtime();
+        Bitmap theirs;
+        try {
+            theirs = image.toBitmap();
+        } catch (Throwable e) {
+            Log.w(TAG, "YUV frames: " + layout + "; CameraX can't convert them to compare: " + e);
+            return;
+        }
+        long result = FrameShare.check(buffers, theirs);
+        theirs.recycle();
+        long ms = SystemClock.elapsedRealtime() - start;
+        long bytes = 4L * buffers.width * buffers.height;
+        if (result < 0) {
+            Log.w(TAG, "YUV frames: " + layout + "; couldn't compare them with CameraX's conversion");
+        } else if (result == 0) {
+            Log.i(TAG, "YUV frames: " + layout + "; converted here = CameraX's own conversion, all " + bytes
+                    + " bytes of a frame (checked in " + ms + " ms)");
+        } else {
+            Log.w(TAG, "YUV frames: " + layout + "; converted here DIFFERS from CameraX's own conversion: "
+                    + (result >> 8) + " bytes of " + bytes + ", by up to " + (result & 255) + ": back to RGBA frames");
+            conversionDiffers = true;
+            activity.runOnUiThread(() -> camera.frames(false));
+        }
     }
 
     /** A pipelined frame's pose (PoseEngine.submit), on the NPU's thread: handled like a synchronous one. */

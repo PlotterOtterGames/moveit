@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
@@ -28,7 +29,8 @@ namespace MoveIt.Games.Paint.Tests
         [UnitySetUp]
         public IEnumerator SetUp()
         {
-            PlayerPrefs.DeleteKey("paint.way");          // every test starts the easy way, right-handed
+            PlayerPrefs.DeleteKey("paint.way");          // every test starts with brush strokes, right-handed
+            PlayerPrefs.DeleteKey("paint.way2");
             PlayerPrefs.DeleteKey("paint.rightHanded");
             CameraFeed.VideoPort = VideoPort;
             CameraFeed.ControlPort = ControlPort;
@@ -56,15 +58,128 @@ namespace MoveIt.Games.Paint.Tests
             CameraFeed.VideoPort = 5006;
             CameraFeed.ControlPort = 5007;
             PlayerPrefs.DeleteKey("paint.way");
+            PlayerPrefs.DeleteKey("paint.way2");
             PlayerPrefs.DeleteKey("paint.rightHanded");
             yield return null;
+        }
+
+        [UnityTest, Timeout(90000)]
+        public IEnumerator BrushStrokes_TheDefault_TheCircleSettlesRound_TheLineStraight()
+        {
+            Assert.AreEqual(PaintGame.Mode.Paper, _game.CurrentMode);
+            Assert.AreEqual(PaintWay.Strokes, _game.Way, "brush strokes are the default");
+            yield return Screenshot("paint_howto_strokes.png", waitForFigure: true);
+            yield return RunFakePlayer("paint");
+            yield return Screenshot("paint_strokes.png");
+
+            Assert.AreEqual(Blue, _game.ColorIndex, "holding the right hand on the blue pot picks it");
+            UnityEngine.Debug.Log($"[Test] settled as: {string.Join(", ", _game.SettledKinds)}");
+            CollectionAssert.AreEqual(new[] { StrokeKind.Circle, StrokeKind.Line }, _game.SettledKinds,
+                "the scripted circle settles as a circle, its line as a line (and the stops before them are no dabs)");
+            var px = _game.Canvas.ReadPixels();
+            AssertCircleAndLine(px);
+            // the ways up and down leave nothing, as the easy way
+            Assert.IsFalse(PaintedNear(px, 1214, 800, 14), "raising the hand to the circle's start must not paint");
+            Assert.IsFalse(PaintedNear(px, 1424, 838, 14), "moving to the colour pot must not paint");
+            Assert.IsFalse(PaintedNear(px, 933, 700, 14), "raising the hand to the line's start must not paint");
+            Assert.IsFalse(PaintedNear(px, 924, 900, 14), "dropping the arm after the line must not leave a tail");
+
+            // round: along rays from its middle the paint's middle is on one circle (the scripted hand wobbles 10-20 px)
+            var ring = new List<Vector2>();
+            for (int a = 0; a < 360; a += 10)
+            {
+                var dir = new Vector2(Mathf.Cos(a * Mathf.Deg2Rad), Mathf.Sin(a * Mathf.Deg2Rad));
+                float first = -1f, last = -1f;
+                for (float r = 70f; r <= 240f; r += 1f)
+                {
+                    var hud = new Vector2(1050f, 520f) + dir * r;
+                    if (!PaintedAt(px, hud.x, hud.y)) continue;
+                    if (first < 0f) first = r;
+                    last = r;
+                }
+                if (first > 0f) ring.Add(new Vector2(1050f, 520f) + dir * ((first + last) * 0.5f));
+            }
+            Assert.GreaterOrEqual(ring.Count, 34, "the circle is painted all the way round");
+            float roundness = CircleResidual(ring);
+            UnityEngine.Debug.Log($"[Test] the settled circle's paint is {roundness:0.0} px (RMS) off a perfect circle");
+            Assert.Less(roundness, 3f, "the circle came out round");
+
+            // straight: the line's middle at each height is on one straight line
+            var line = new List<Vector2>();
+            for (float y = 380f; y <= 660f; y += 10f)
+            {
+                float first = -1f, last = -1f;
+                for (float x = 620f; x <= 780f; x += 1f)
+                {
+                    if (!PaintedAt(px, x, y)) continue;
+                    if (first < 0f) first = x;
+                    last = x;
+                }
+                if (first > 0f) line.Add(new Vector2((first + last) * 0.5f, y));
+            }
+            Assert.GreaterOrEqual(line.Count, 26, "the line is painted all the way down");
+            float straightness = LineResidual(line);
+            UnityEngine.Debug.Log($"[Test] the settled line's paint is {straightness:0.0} px (RMS) off a straight line");
+            Assert.Less(straightness, 2f, "the line came out straight");
+        }
+
+        bool PaintedAt(Color32[] px, float hudX, float hudY)
+        {
+            var c = _game.Canvas;
+            var at = C(hudX, hudY);
+            int x = Mathf.Clamp((int)at.x, 0, c.Width - 1), y = Mathf.Clamp((int)at.y, 0, c.Height - 1);
+            return px[y * c.Width + x].a > 128;
+        }
+
+        /// <summary>How far points are from the best circle through them (RMS, their units): Kasa's fit.</summary>
+        static float CircleResidual(List<Vector2> pts)
+        {
+            Vector2 m = Vector2.zero;
+            foreach (var p in pts) m += p;
+            m /= pts.Count;
+            double sxx = 0, sxy = 0, syy = 0, sxz = 0, syz = 0, sz = 0;
+            foreach (var p in pts)
+            {
+                double x = p.x - m.x, y = p.y - m.y, z = x * x + y * y;
+                sxx += x * x; sxy += x * y; syy += y * y; sxz += x * z; syz += y * z; sz += z;
+            }
+            // 2 cx x + 2 cy y + k = z, with the sums about the mean (sx = sy = 0)
+            double det = sxx * syy - sxy * sxy;
+            double cx = (sxz * syy - syz * sxy) / det / 2, cy = (sxx * syz - sxy * sxz) / det / 2;
+            double r = System.Math.Sqrt(sz / pts.Count + cx * cx + cy * cy);
+            double sum = 0;
+            foreach (var p in pts)
+            {
+                double d = System.Math.Sqrt((p.x - m.x - cx) * (p.x - m.x - cx) + (p.y - m.y - cy) * (p.y - m.y - cy)) - r;
+                sum += d * d;
+            }
+            return (float)System.Math.Sqrt(sum / pts.Count);
+        }
+
+        /// <summary>How far points are from the best line x = a + b y through them (RMS).</summary>
+        static float LineResidual(List<Vector2> pts)
+        {
+            double my = 0, mx = 0;
+            foreach (var p in pts) { mx += p.x; my += p.y; }
+            mx /= pts.Count;
+            my /= pts.Count;
+            double syy = 0, sxy = 0;
+            foreach (var p in pts) { syy += (p.y - my) * (p.y - my); sxy += (p.x - mx) * (p.y - my); }
+            double b = sxy / syy, sum = 0;
+            foreach (var p in pts)
+            {
+                double d = p.x - (mx + b * (p.y - my));
+                sum += d * d;
+            }
+            return (float)System.Math.Sqrt(sum / pts.Count);
         }
 
         [UnityTest, Timeout(90000)]
         public IEnumerator TheEasyWay_RaiseAHandAndItPaints_LowerItAndItStops()
         {
             Assert.AreEqual(PaintGame.Mode.Paper, _game.CurrentMode);
-            Assert.AreEqual(PaintWay.Easy, _game.Way, "the easy way is the default");
+            _game.SetWay(PaintWay.Easy);
+            Assert.AreEqual(PaintWay.Easy, _game.Way, "the easy way (free: exactly where the hand goes) is still there");
             Assert.AreEqual(0, _game.ColorIndex);
             yield return Screenshot("paint_howto_easy.png", waitForFigure: true);
             yield return RunFakePlayer("paint");
@@ -98,6 +213,30 @@ namespace MoveIt.Games.Paint.Tests
             var px = _game.Canvas.ReadPixels();
             AssertCircleAndLine(px);
             Assert.AreEqual(2, _game.StrokeCount, "two strokes: one per time the switch went up");
+            Assert.IsFalse(PaintedNear(px, 1214, 800, 14), "raising the hand to its start point must not paint");
+            Assert.IsFalse(PaintedNear(px, 1424, 838, 14), "moving to the colour pot must not paint");
+            Assert.IsFalse(PaintedNear(px, 933, 700, 14), "moving to the line's start with the switch down must not paint");
+            Assert.IsFalse(PaintedNear(px, 524, 527, 14), "the switch hand itself never paints");
+        }
+
+        [UnityTest, Timeout(90000)]
+        public IEnumerator BrushStrokesTwoHands_TheRightHandDraws_TheLeftIsTheSwitch_TheStrokesSettleClean()
+        {
+            // the user's way (2026-11-21): only the right hand draws, the left hand raised lets it, lowered stops it; each
+            // stroke settles like brush strokes'
+            _game.SetWay(PaintWay.StrokesTwoHands);
+            Assert.IsTrue(_game.Shaped && _game.Switched);
+            Assert.IsTrue(_game.RightHanded, "the script paints with the right hand");
+            yield return Screenshot("paint_howto_strokes_two.png", waitForFigure: true);
+            yield return RunFakePlayer("paint2");
+            yield return Screenshot("paint_strokes_two_hands.png");
+
+            Assert.AreEqual(Blue, _game.ColorIndex);
+            UnityEngine.Debug.Log($"[Test] settled as: {string.Join(", ", _game.SettledKinds)}");
+            CollectionAssert.AreEqual(new[] { StrokeKind.Circle, StrokeKind.Line }, _game.SettledKinds,
+                "one stroke per time the switch went up: the circle settles as a circle, the line as a line");
+            var px = _game.Canvas.ReadPixels();
+            AssertCircleAndLine(px);
             Assert.IsFalse(PaintedNear(px, 1214, 800, 14), "raising the hand to its start point must not paint");
             Assert.IsFalse(PaintedNear(px, 1424, 838, 14), "moving to the colour pot must not paint");
             Assert.IsFalse(PaintedNear(px, 933, 700, 14), "moving to the line's start with the switch down must not paint");

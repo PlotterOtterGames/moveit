@@ -1,5 +1,6 @@
 package al.moveit.motion;
 
+import android.graphics.ImageFormat;
 import android.util.Log;
 
 import androidx.camera.core.ImageProxy;
@@ -140,24 +141,54 @@ final class CameraTuner {
         return Math.max(range[0], Math.min(range[1], v));
     }
 
-    /** Mean brightness of the picture's middle (x 15-85 %, y 10-90 %): where the player stands. */
+    /**
+     * Mean brightness of the picture's middle (x 15-85 %, y 10-90 %): where the player stands. The luma of the RGB the
+     * AI sees: from YUV frames each sample is converted to RGB first, exactly as CameraX converts (yuv_rgb.h), so the
+     * levels above mean what they meant when CameraX handed over RGBA (until 2026-12-03).
+     */
     private static float brightness(ImageProxy image) {
-        ImageProxy.PlaneProxy plane = image.getPlanes()[0];
+        ImageProxy.PlaneProxy[] planes = image.getPlanes();
+        boolean yuv = image.getFormat() == ImageFormat.YUV_420_888 && planes.length >= 3;
+        ImageProxy.PlaneProxy plane = planes[0];
         ByteBuffer b = plane.getBuffer();
+        ByteBuffer bu = yuv ? planes[1].getBuffer() : null, bv = yuv ? planes[2].getBuffer() : null;
         int w = image.getWidth(), h = image.getHeight(), rs = plane.getRowStride(), ps = plane.getPixelStride();
+        int crs = yuv ? planes[1].getRowStride() : 0, cps = yuv ? planes[1].getPixelStride() : 0;
         long sum = 0;
         int n = 0;
+        int[] rgb = new int[3];
         for (int j = 0; j < 24; j++) {
             int y = h * (10 + 80 * j / 23) / 100;
             for (int i = 0; i < 32; i++) {
                 int x = w * (15 + 70 * i / 31) / 100;
                 int o = y * rs + x * ps;
-                if (o + 2 >= b.limit()) continue;
-                sum += (77 * (b.get(o) & 255) + 150 * (b.get(o + 1) & 255) + 29 * (b.get(o + 2) & 255)) >> 8;
+                if (yuv) {
+                    int c = (y >> 1) * crs + (x >> 1) * cps;
+                    if (o >= b.limit() || c >= bu.limit() || c >= bv.limit()) continue;
+                    toRgb(b.get(o) & 255, bu.get(c) & 255, bv.get(c) & 255, rgb);
+                } else {
+                    if (o + 2 >= b.limit()) continue;
+                    rgb[0] = b.get(o) & 255;
+                    rgb[1] = b.get(o + 1) & 255;
+                    rgb[2] = b.get(o + 2) & 255;
+                }
+                sum += (77 * rgb[0] + 150 * rgb[1] + 29 * rgb[2]) >> 8;
                 n++;
             }
         }
         return n > 0 ? (float) sum / n : 0f;
+    }
+
+    /** One pixel's RGB as CameraX makes it of Y, U, V (libyuv, full range: src/main/cpp/yuv_rgb.h YuvPixel). */
+    private static void toRgb(int y, int u, int v, int[] rgb) {
+        int y1 = (int) (((long) y * 0x0101 * 16320) >> 16) + 32;
+        rgb[0] = clamp255((y1 + 90 * (v - 128)) >> 6);
+        rgb[1] = clamp255((y1 - 22 * (u - 128) - 46 * (v - 128)) >> 6);
+        rgb[2] = clamp255((y1 + 113 * (u - 128)) >> 6);
+    }
+
+    private static int clamp255(int v) {
+        return v < 0 ? 0 : Math.min(v, 255);
     }
 
     /**

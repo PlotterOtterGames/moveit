@@ -1942,6 +1942,774 @@ and the gate's prompt in IMGUI) is what it was in the first-person build (18.9 m
 `box_boxing_map.png`, `box_boxing_intro.png` (the opponent close up over the see-through hero's shoulder),
 `box_boxing_intro2.png` (the bell). Levers left: the gym's cones (~3 ms) and crowd (~1.5 ms), the map's IMGUI.
 
+### Pikturo!'s hands over the body (2026-11-21)
+
+The user, after playing Pikturo!'s brush strokes on the box: drawing works great standing to one side and drawing beside
+the body, not where the hand is in front of the body; "see if we can fix the model". **The box's log of that session**
+(saved before another install): Pikturo! ran the **lite** model all along (`NPU lite` on every stats line), though it
+asks for "auto". `PoseEngine.setModel("auto")` returned early when "auto" was already set, so once any "auto" scene had
+fallen back to lite (the NPU's part over 31 ms for ~3 s), the home screen and every "auto" scene after it stayed on lite
+until a scene asked for "lite" or "full" (Zana!'s measurement noted it: "`model=auto` after lite stays on lite"); and the Unity side never re-asked
+(`AndroidMotionService.SetModel` skipped a request equal to the last one: the home screen asks "auto" too). **Fixed**:
+"auto" is sent on every scene load and re-opens full if it had fallen back. **Pikturo! asks for "full"**: on the hot box
+(81 °C), at its 60 fps, with the NPU loaded like one followed person (`box-cpu-ab.sh -g 0 -t 40 -x
+'fps=60
+people=1
+npubench=1
+'`), full's NPU part was 22-31 ms, right at auto's fallback line (31 ms), and auto fell back
+to lite in one of two tries; full itself kept up:
+
+| model | game fps (of 60) | late | main ms | NPU part ms | poses/s | camera frames skipped |
+|---|---|---|---|---|---|---|
+| full | 57.6-58.2 | 3.1-4.2 % | 9.5 | 22-31 | 30.0-30.6 | 0 |
+| lite | 58.9-59.1 | 1.5-1.9 % | 8.8 | 15-16 | 30.0-30.4 | 0 | The same log shows the left hand, held at the body's
+side, putting the brush down and lifting it again a dozen times in 15 s (dabs).
+
+**On the recordings** (`tools/motion/paint_body.py`: hand_replay.py's mirror of the brush, each game frame classed by
+the heavy teacher's wrist: in front of the torso or the head, or beside; the spells clip of 2026-11-17, the user drawing
+in the air at 3-4 m, and the routine of 2026-11-01):
+
+| run | where | jumps > 40 px a minute | error median, p90 (px) | > 120 px |
+|---|---|---|---|---|
+| spells, lite | beside / body | 23.5 / 13.7 | 38, 73 / 34, 65 | 1.1 / 0.3 % |
+| spells, full | beside / body | 7.8 / 11.0 | 39, 65 / 36, 59 | 0.0 / 0.2 % |
+| routine, lite | beside / body | 110 / 75 | 58, 89 / 47, 86 | 4.0 / 4.5 % |
+| routine, full | beside / body | 70 / 35 | 56, 83 / 42, 75 | 1.9 / 2.4 % |
+
+In these clips (evening light, a tracksuit) the wrist in front of the body is no worse than beside it, and the trust and
+hold rarely act there (trust under 0.5 in 0.3-1.2 % of those frames); the teacher is as sure of it there (spread). Full
+halves the jumps over the body on the routine. So the model fix is full; what else differs in a real session (other
+clothes, daylight, a pose these clips don't have) needs a recording of exactly that (`tools/motion/box_clip.py`).
+**In the game** two things could still break a stroke where the camera AI doubts the hand: a hand without a usable
+sample for 0.3 s was lost (the brush lifted), and the samples stopping froze the cursor, which the stroke recorder took
+for a rest after 0.3 s (the stroke settled there, cut in two). Now: a painting hand is kept 0.6 s; only samples the AI is
+sure of (visibility >= 0.6: the engine caps it by its trust) count toward a rest or a stop, and the brush goes down only
+while the hand is sure (the phantom dabs).
+
+**A precise way, two experiments.** (1) **The pose model on a zoomed crop** (`tools/npu/zoomlab.py`: the same landmark
+model on a square of the upper body only, a quarter of the way from the shoulders to the hips, against the engine's
+whole-body crop, 4.5 torso lengths wide; the spells clip, full, every third frame, against the teacher):
+
+| crop | wrist error median | > 0.15 torso | > 0.25 torso | shake median |
+|---|---|---|---|---|
+| the engine's (4.5 torso lengths) | 0.055 | 1.4 % | 0.1 % | 0.027 |
+| 3.4 torso lengths | 0.047 | 5.0 % | 2.6 % | 0.024 |
+| 3.0 | 0.051 | 7.6 % | 5.3 % | 0.027 |
+| 2.6 | 0.065 | 22.3 % | 16.4 % | 0.040 |
+
+A bigger hand in the model's input is a little more exact when it works, but the model needs to see the whole body: the
+big errors grow fast. No precise way from cropping. (2) **MediaPipe's hand landmark model** (lite and full, from The
+Link's folder, converted to RKNN float16 for the RK3566: `D:/rknn/work/hand/rknn`) was already found unable to read a
+hand at 3-4 m (its hand flag ~0, "Zana!'s wand jumps"); it is made for a hand ~100 px across, i.e. someone sitting ~1.2 m
+from this camera. On the NPU (`pose_npu_test --bench`, the app paused, the run alone / with a uint8 input and float
+outputs): hand lite 10.0 / 15.2 ms, hand full 16.1 / 23.4 ms, against the pose model's lite 11.9 / 22.8 and full 18.6 /
+31.5 (the engine writes the NPU's own input, so in the app the run alone is what counts): pose lite and hand full ~28 ms a
+frame, a close-up way would fit at 30 fps. Not built: a close-up recording first (does the hand model read this camera's
+hands at ~1.2 m, in the family's light).
+
+**The user's own drawing in front of the body, recorded (the same evening, with the user's OK).** Two clips with
+`tools/motion/box_clip.py` (60 s each, 1024 x 768 at 29.8 fps, the room's ceiling light, camera at light levels 4 and 5;
+`motion-service-py/sessions/clips/paint-front-20261121` and `paint-close-20261121`, gitignored): (1) standing ~4 m away for
+~35 s, then ~2 m, a light jacket, the right hand drawing loops, houses and zig-zags over the chest and face and now and
+then beside the body, the left hand raised to the chest at times; (2) ~2.5 m away in a black T-shirt (torso ~300 px), the
+forearms crossing in front of the shirt, big strokes from the hip up and back down. The box's engine on them
+(`pose_npu_test --clip`, `D:/rknn/bench/paint/box`), the heavy teacher (`D:/rknn/bench/paint`), scored by
+`paint_body.py`:
+
+| clip | model | where | jumps > 40 px a minute (teacher's floor) | error median, p90 (px) | > 120 px |
+|---|---|---|---|---|---|
+| 1 | full | beside / body | 24.3 / 35.5 (11.2 / 13.1) | 28, 60 / 39, 67 | 0.4 / 1.0 % |
+| 1 | lite | beside / body | 44.5 / 55.4 | 33, 75 / 43, 81 | 1.9 / 2.9 % |
+| 2 | full | beside / body | 43.3 / 58.9 (11.7 / 6.8) | 52, 78 / 45, 80 | 0.9 / 0.9 % |
+| 2 | lite | beside / body | 74.9 / 113.4 | 57, 95 / 48, 95 | 3.0 / 3.3 % |
+
+Here, unlike the earlier clips, the hand over the body does jump more (1.3-1.5x), and **lite (what the user's play test
+ran) doubles it again**: on clip 2 lite's brush jumps 113 times a minute over the body, full's 59. Big misses (a wrist more
+than a quarter torso from the teacher's) are rare with full, 0.2-1.4 % of the frames (a few hands swapped while the arms
+crossed, a few wrists pulled to their elbow); what's left is wobble of 0.08-0.25 torso lengths. Nothing lost while
+drawing (full had no pose for 33 frames of clip 2, all in its last 5 s, the user walking up to the camera, head out of the
+picture); the wrists' visibility over 0.5 in ~97 % of the frames. **The strokes** (`stroke_shaper.py` on each run, the
+teacher's poses made into a box-style recording; `D:/rknn/bench/paint/strokes`): full's settled strokes look like the
+teacher's, lite's have stray streaks wherever the hand crosses the chest. One stretch of clip 2 (30-45 s) the teacher
+paints a big X that full and lite miss, with full's wrist within 0.02-0.08 torso lengths of the teacher's there: the
+strokes swing down to the hip, where the arm hanging straight lifts the brush ("lower the hand, it stops"), and which dips
+count as that is decided by a few pixels either way: the rule, not the model.
+
+**MediaPipe's hand model on these clips** (`tools/npu/handlab.py`: Holistic's hand ROI from the teacher's pose, the
+re-crop model, the hand landmark model full; LiteRT): unlike at 3-4 m on 2026-11-17 it does read hands here, but the
+still ones: the left hand (mostly held at the chest) found in 64-78 % of the frames, the drawing right hand in 31-42 %.
+By the hand's speed (torso lengths a second): under 0.7 found 80-90 %, 0.7-1.5 35-79 %, 1.5-3 (drawing) 24-54 %, over 3
+17-23 % (the moving hand is a blur). Where it is found, its points are no steadier than the full pose model's wrist (the
+second difference per frame, the hand under 1 torso length a second: hand-model wrist 1.2-2.3 %, its index tip 1.1-3.8 %
+with a p90 of 5-15 %, the box's full wrist 0.9-1.8 %, the teacher's 1.2-2.0 %). **So no precise way at play distance**:
+the hand model misses a drawing hand most of the time and is no steadier when it doesn't. Only someone sitting ~1 m from
+the camera could still change that (not recorded).
+
+### Lunapark! in 3D on the box (2026-11-22)
+
+The rework: the fair as code (`art/arcade/fair.py`, `Lunapark.fbx`; in the game 65,211 vertices in 79 pieces), lit at the
+vertices by Tundu/Fair, the player's chibi instead of the camera picture (no camera picture is asked for any more), each
+booth's things from `LunaparkItems.fbx`, the HUD in one `HudBatch` draw. Measured with `box-cpu-ab.sh` and PerfLab
+`scene=Arcade` + `booth=0..5` (that booth, round after round, nothing saved; `players=2`) or `stall=0..6` (the hall's
+camera on that stall; 2 = the ferris wheel behind, 6 = the prize counter).
+
+**PerfLab's booth mode measured a paused round at first**: with nobody in view the round waited ("Kthehu para
+kamerës"), so no moles, fruit, walls or particles were drawn. Since the same day the keyboard's stand-in plays it
+(`KeyBody.Auto`: a press every 0.4-0.7 s, Godit! striking the hole with a mole up, Muri!'s shapes held, Kap! sliding to
+and fro): Godit! scored 2620 in its round on the box, Koshi! 445. The numbers below are of rounds being played.
+
+**The hall** was the heaviest screen at first (the ferris wheel's 16 cabins and ~1,500 bulbs, string lights, trees, the
+shelves of plush): 27.6-28.9 fps as it ran on a hot box. Cut: the trees' crowns one subdivision less, the wheel's rim and
+spokes with fewer bulbs and thinner tubes, 12 cabins, the string lights' bulbs lighter and sparser, the marquees' bulbs
+0.21 m apart, the plush on the prize shelves lighter, the walking chibis the low-detail model in the hall (the full one
+only in the booths). Then 29.5-30.0 as it ran at 77-82 °C.
+
+Uncapped, the GPU pinned at 300 MHz, the NPU loaded like one followed person (73-79 °C, the CPU at 1.8 GHz):
+
+| screen | fps | main / render ms |
+|---|---|---|
+| Godit! | 55.6 | 9.8 / 5.5 |
+| Fruta! | 42.6 | 11.5 / 7.1 |
+| Muri! | 43.9 | 11.2 / 6.5 |
+| Kap! | 43.1 | 10.3 / 6.1 |
+| Zogu! | 56.4 | 10.4 / 5.2 |
+| Koshi! | 47.0 | 10.3 / 6.0 |
+| the hall (the wheel's side) | 46.1 | 10.9 / 6.7 |
+
+As it runs (the 30 fps cap, clocks free, the real camera AI with nobody in view, 73-76 °C): every booth, the hall and the
+prize counter 30.0 fps with 0-0.1 % of frames late (main 8-10 ms, render 4-6 ms, the app 79-87 % of a core, the GPU at
+200-267 MHz), Godit! for two 29.8 (1 % late). Earlier the same day, the booths as it ran on the hot box (77-82 °C, the NPU
+loaded like one person): 29.5-30.0. No errors in `logcat Unity:E`. Box screenshots in `unity/captures`:
+`arcade_box_hall.png`, `arcade_box_godit.png` (a dizzy mole, "+60", the streak), `arcade_box_koshi.png` (a basket, the
+ball rolling back), `arcade_box_muri_1..6.png` (the walls coming, the hole's outline over the see-through chibi).
+
+Two fixes from the box's screenshots: Muri!'s hole was hidden behind the see-through chibi while the wall came (only its
+head showed): the hole's outline is now drawn over the chibi (Tundu/WallPanel's second pass, a second material in a later
+queue); and the chibi's raised arms stayed inside its head's outline (an arm straight up, a Y): raised arms are drawn
+splayed out on the chibi and in the holes alike (`ArcadeAvatar.Splay`), the heart pose replaced by the teapot.
+
+### Lunapark!'s polish on the box (2026-11-23)
+
+The polish round (CLAUDE.md, Lunapark!'s "polish round") measured as the day before (`box-cpu-ab.sh`, PerfLab
+`scene=Arcade` + `booth=0..5`, the keys' stand-in playing; the box quiet after the install). The box was hot (81-84 °C):
+the GPU at 200-275 MHz despite the 300 MHz pin and the CPU at 1.4-1.8 GHz, so the numbers don't compare one to one with
+the day before's (73-79 °C, 300 MHz). Uncapped, the NPU loaded like one followed person:
+
+| screen | fps | main / render ms |
+|---|---|---|
+| Godit! | 56.4 | 9.9 / 5.6 |
+| Fruta! | 40.8 | 12.5 / 7.8 |
+| Muri! | 38.6 | 10.5 / 6.6 |
+| Kap! | 39.7 | 10.5 / 6.4 |
+| Zogu! | 57.9 | 9.9 / 5.0 |
+| Koshi! | 41.9 | 10.5 / 6.2 |
+| the hall | 36.1 | 15.1 / 7.1 |
+| the prize counter | 36.1 | 14.9 / 7.4 |
+| Godit! for two | 42.0 | 11.2 / 6.8 |
+| Muri! for two | 34.5 | 11.7 / 7.4 |
+| Zogu! for two | 56.2 | 10.3 / 5.3 |
+
+As it runs (the 30 fps cap, clocks free, the real camera AI with nobody in view, 79-83 °C): the hall, Godit!, Muri!,
+Zogu!, Muri! and Zogu! for two 29.9-30.0 fps with 0-0.6 % of frames late (main 8-12 ms). No errors in `logcat Unity:E`
+over a walk through every booth, one and two players. **A PerfLab trap**: `booth=` holds a round only while it's set; a
+configuration without it right after a booth's (the hall, `stall=0`) measured that booth's round paused, not the hall:
+measure the hall first in a run (the script starts from the home screen).
+
+The box's screenshots (`unity/captures/arcade_box2_*.png`) showed three things, fixed after (compiled, the fair
+re-exported; **not built, tested or seen on the box yet**): Muri!'s chibi stayed where its player stood while a wall with a
+centred hole passed (the rules ask where a player stands only for a shape with a side step), so the wall went through it:
+`WallBooth.Shape` takes the hips to the hole's middle for every shape now; the hall's hint panel covered the skeleton
+mirror's box (and, with two players, the second chibi): it goes right of where the chibis stand on the screen
+(`ArcadeGame.ChibisRight`) and above the mirror (`MotionDebugOverlay.CornerRect`, new); Kap!'s gumball machine at the back
+sat right behind the chibi's head whenever it stepped left and read as a hat: it stands by the left wall now, 0.8x.
+
+### Vishu!'s console polish on the box (2026-11-24)
+
+The polish (CLAUDE.md, Vishu!'s "Console polish"). The box was cool (it had just been switched on: 52-75 °C), so it was
+held at a hot box's clocks: the CPU capped at 1.416 GHz by hand (`su 0 sh -c 'echo 1416000 >
+/sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq'`, 1800000 after), the GPU pinned at 200 MHz, uncapped, the NPU
+loaded like one followed person. The player in the mirror and on the stage was fake_sender's `idle` script over Wi-Fi
+(a copy of `box-cpu-ab.sh` started it for chosen configurations only, after the scene had loaded: on the home screen the
+scripted player can start a game). The camera saw an empty room, so the player's picture was the room inside a body's
+outline: the same work as a real player. PerfLab's new `show=walk|judges` holds that part of the show on the screen (it
+loops and never reaches the results: nothing saved; a configuration after a held runway must hold the show too, or the
+runway runs on to the judges and the results, which are saved).
+
+**The build before the polish against the new one** (the same clocks, the same afternoon):
+
+| Vishu! | before | after |
+|---|---|---|
+| nobody in front: the doll | 13.2 fps | 23.9 |
+| the mirror with a player | 13.8 | 14.0-14.1 |
+| the mirror with the room kept behind the player (`boutique=0`) | | 12.5 |
+| the runway, a player on it (`show=walk`) | | 12.6 |
+| the judges (`show=judges`) | | 11.4 |
+
+Before, the doll stood in the camera's picture of the room, with the mirror's passes running for it; now nobody in front
+means the painted boutique alone and the camera picture isn't read.
+
+**What costs** (at these clocks, from configurations with a piece left out): the mirror's HUD (frame, jewels, cameos,
+charms) ~9 ms with the doll and with a player alike (the doll 23.9 -> 30.5 fps without it, the mirror 14.1 -> 16.2); a
+player against the doll ~29 ms (the camera picture's upload, the denoise, the blur, the player map, the clothes on the
+player: the mirror's cost as before the polish); on the stage (PerfLab `stagehide=spots,audience,curtains,valance`) the
+two beams 7.5 ms, the curtains and the valance 7.0, the audience 4.6; the 3D judges (`judges3d=0`) 7.9 ms, their full
+chibis 3.3 ms more than the low-detail ones (`judges=full`). Changed after: the beams drawn as their cone only
+(`HudBatch.Corners`, 45 % of the rectangle; the runway 12.1 -> 12.6 fps) and the judges on the low-detail chibis (10.9 ->
+11.4). **No measurable change** (taken back): the batch shader without its per-pixel way back to sRGB (`hudgamma=0`, the
+same as importing the sheets as data: the doll 24.1 / 23.9, the runway 11.6 / 11.7, the judges 10.7 / 10.7), the HUD's
+sheets bilinear instead of trilinear (the mirror 14.1 / 14.0, the runway 12.5 / 12.6).
+
+**As it runs** (the 30 fps cap, clocks free, the box warming 76 -> 82 °C during the run): the doll 29.9 fps (0.3 % of
+frames late, main 12.6 ms, GPU 300 MHz), the mirror with a player 29.1 (5.7 %, main 17.6 ms), the runway 27.2 (15 %,
+main 16.1 ms, GPU 350 MHz), the judges 26.9 (18 %, main 24.9 ms, CPU 1.66 GHz). The judges' main thread (simpleperf,
+`builds/profiles/vishu_judges.txt`): URP renders two cameras (the main one and the judges' overlay camera in its stack),
+~34 % of the thread, the culls 7 %, the render graphs ~20 %; the judges' own posing 1.5 %, skinning 1 %. The lever left
+there: the judges drawn by the main (orthographic) camera instead of a second one (done 2026-12-03: "Vishu!'s judges
+through the mirror's camera"). A hot box (81-84 °C, the GPU at
+200-400 MHz) wasn't measured as it runs: at 200 MHz the mirror with a player is 14 fps uncapped, before and after.
+
+Also seen on the TV: the frame's straight edges are a 64 px tile stretched ~25 times, and their cut ends with the
+sheet's gap beside them were smeared into a faded 25 px stripe at each corner (`DressGameHud.Stretched` samples only the
+middle quarter of a stretched piece now, and the edges reach 8 px under the corners).
+
+### Shpata!'s overhaul on the box (2026-11-25)
+
+The overhaul (CLAUDE.md, Shpata!): Superboks!'s pattern as a Wii Swordplay duel on a platform over water, four places
+built as code (`art/sword/places.py`, lit at the vertices by Tundu/Place), the chibis as knights, the HUD from
+`tools/sword/art.py`'s sheet in one `HudBatch` draw, the fighters' portraits, a split screen for two. Measured with
+`box-cpu-ab.sh` and PerfLab `scene=Sword`, `autoplay=1` (the hero duels by itself), `stage=0-3` (that place's champion),
+`mode=versus`; the box quiet after each install (no `dex2oat`, load under 3).
+
+| screen | uncapped, GPU pinned 300 MHz (fps) | main / render ms | as it runs (fps, frames late) |
+|---|---|---|---|
+| the map | 38.6 | 15.7-16.0 / 8.1 | 30.0, 0-0.3 % |
+| the lake (Gjergji) | 45.8 | 11.2 / 6.9 | 30.0, 0 % |
+| the bay (Mjekërkuqi) | 42.9 | 12.0 / 7.6 | |
+| the castle (Mbretëresha) | 44.4 | 12.0 / 7.5 | 30.0, 0 % |
+| the clouds (Kalorësi i Dragoit) | 50.7 | 11.9 / 7.4 | 29.7-29.9, 0.3-2 % |
+| the split screen (versus) | 32.0 (two people's NPU load) | 24.5 / 19.2 | 29.9-30.0, 0.3-0.7 % |
+
+Uncapped: the NPU loaded like one followed person (`npubench`), 73-78 °C (the split screen like two, 79-80 °C). As it
+runs: the 30 fps cap, clocks free, 78-80.5 °C with the GPU at 200-300 MHz (a hot box's clocks). The map's main thread is
+its HUD (the menu, the climb, the eight move figures); the split screen is limited by its CPU threads (two cameras, two
+views of the HUD), as Tenis!'s and Gara!'s are, but holds 30 as it runs.
+
+**Found on the TV, not in the editor**: (1) the map's face-off from the side put the hero behind the left panel and the
+opponent under the climb's on 16:9 (the PlayMode tests' window is 2.07:1): now over the hero's right shoulder, the
+opponent whole in the gap between the panels (narrowed to 630 and 500 px); (2) the castle's torches and its gate glowed
+like fog round each lamp: smaller balls (0.3 m, the gate 1.5) and the glow material softer (`_Strength` 0.5,
+`_EdgePower` 2.4; Superboks!'s keeps 0.6 / 1.6); (3) every portrait logged "RenderPass: Attachment 0 was created with 1
+samples but 2 samples were requested" (an MSAA render texture on OpenGL ES): `antiAliasing = 1`, and Superboks!'s
+identical code had the same two errors (gone now).
+
+**The first draw of a shader stalls**: the first visit to the castle froze the map 1.83 s while building the place took
+3 ms and its opponent 496 ms: the glows' shader (Tundu/ArenaGlow, first drawn there since the lake has no lamps lit)
+compiled at its first draw. `SwordWorld.Prewarm` draws each of the game's materials once off-screen as the scene starts;
+from a fresh process the castle's first visit then stalled 517 ms (SurfaceFlinger's frame times, `dumpsys SurfaceFlinger
+--latency`): its opponent's build. Opponents built the first time in a process: Mjekërkuqi 664 ms, Mbretëresha 499 ms,
+Bardhi 167 ms; looks already merged 46-83 ms (`Chibi`'s cache). `Chibi.Create` instantiates the whole wardrobe model for
+every character and destroys all but the merged mesh: the lever for every game's chibis (not changed here).
+
+The box restarted itself once, ~9 minutes after the third APK install within an hour (probably the package manager's
+watchdog over a background compile, as on 2026-11-19); it came back by itself with Tundu behind the stock launcher
+(`am start` brought it forward).
+
+### Shpata!'s console polish on the box (2026-11-25 evening / 11-26)
+
+The polish (CLAUDE.md, Shpata!'s "Console polish"): our own lettering and a storybook HUD in the same one `HudBatch`
+draw, the portraits in an atlas, the see-through hero's glassy hair and stencilled kit, the clouds rebuilt and the
+castle's light baked at the vertices, each place's crowd, hit-stops and shockwaves, faces that change.
+
+**Frame rate** (the 2026-11-26 02:40 build, `box-cpu-ab.sh`, `unity/captures/box-sword/polish-fix`, the box quiet:
+no `dex2oat`, load 3.3). Uncapped at a pinned 300 MHz with a person's NPU load (the split screen two people's), 58-69 °C,
+against the overhaul's numbers above:
+
+| screen | fps (overhaul) | main / render ms (overhaul) |
+|---|---|---|
+| the map | 38.0 (38.6) | 15.6 / 8.9 (15.7-16.0 / 8.1) |
+| the lake (Gjergji) | 42.6 (45.8) | 12.0 / 7.6 (11.2 / 6.9) |
+| the lake, PerfLab `hud=off` | 48.8 | 11.0 / 7.1 |
+| the bay (Mjekërkuqi) | 40.7 (42.9) | 11.8 / 8.0 (12.0 / 7.6) |
+| the castle (Mbretëresha) | 41.8 (44.4) | 12.4 / 8.6 (12.0 / 7.5) |
+| the clouds (Kalorësi i Dragoit) | 45.6 (50.7) | 12.4 / 8.3 (11.9 / 7.4) |
+| the split screen (versus) | 32.3-36.8 in the duel's 10 s windows (32.0) | 20.7-24.4 / 16.8-19.6 (24.5 / 19.2) |
+
+As it runs (the 30 fps cap, clocks free, a person's NPU load, 69-75 °C, the GPU at 200-350 MHz): the map 29.9 fps (0.7 %
+of frames late), the lake 29.9 (0.7 %), the castle 29.9 (0.6 %), the clouds 30.0 (0 %); the split screen 29.2 over 40 s:
+29.9 between rounds, but two 10 s windows of the duel at 27.2 and 28.0 (11-20 % late, main 22.8-25.6 ms, render
+18.3-21.1, the GPU at 200-300 MHz; the overhaul measured it at 29.9-30.0 as it ran). So the polish took 2-5 fps of the
+uncapped headroom; every one-player screen still holds 30, the split screen dips in a duel. **The HUD is ~3 ms of a
+frame at a pinned 300 MHz** (the lake 42.6 → 48.8 fps without it; main 1 ms): its pictures are bigger now (crests,
+ribbons, a board under 24 planks drawn one by one, the sword gauge), and on the gamma-blend path `TunduHudBatch` turns
+every sample back to sRGB with a `pow()` per channel per pixel (a sheet imported linear wouldn't need it). The levers,
+not taken yet: that conversion, the planks baked into the board while none falls, or the split screen's resolution.
+
+**Seen on the TV in the 19:07 build's screenshots** (`unity/captures/box-sword/polish-final`) and fixed in the 02:40
+build: (1) the crowds' quads in a row lay in one plane, and where the chibis' big heads overlap their neighbours' the two
+fought over the depth: blocks of speckles across faces (Sporte!'s athletes were narrow enough to hide it). `Fans` steps
+neighbours 3 cm apart in depth by their place in the seats file (sorted through their indices, so the same people sit on
+the same seats in every game). (2) At a duel's end the camera glided from behind the hero to the winner's front, past
+the hero's head, with the hero already solid: a cut now. (3) Long names on the ribbons read as one word ("KALORËSII
+DRAGOIT"): the word space 0.3 → 0.45 em. Checked on the TV in the 02:40 build (`polish-fix`, 32 screenshots over the four
+places): the people on the castle's walls and along the pirate ship's rail overlap cleanly, a duel's end stays behind the
+hero until the cut to the winner's front, the long name reads as three words; no errors in the log.
+
+### The performance pass across the games (2026-11-26/27)
+
+The user: "performance across all games on the actual box is not good. squeeze as much as can without breaking
+anything". Logs, scripts and screenshots in `unity/captures/perf-20261126` (gitignored).
+
+**How a hot box limits a game.** `thermal_zone0` runs the kernel's `power_allocator` with a `sustainable_power` of
+**905 mW shared by two actors**, the CPU (cpufreq cooling) and the GPU (devfreq cooling), switched on at 75 °C and
+holding ~85 °C. The OPP table (`/sys/kernel/debug/opp/opp_summary`): the GPU's 200-600 MHz all at 850 mV (700 MHz 900
+mV), the NPU's 200-700 MHz at 850 mV, the CPU's 408-1104 MHz at 850 mV but 1.416 GHz at 925, 1.608 at 1000 and 1.8 at
+1050 mV: a CPU cycle at the top costs ~1.5x the energy of one at 1.1 GHz, and in a game the `interactive` governor
+keeps the CPU at 1.5-1.8 GHz. The allocator hands the GPU what the CPU doesn't ask for, so **CPU work saved anywhere
+becomes GPU clock** in a GPU-bound game. At 80-83 °C every 3D game had its GPU capped at 200-300 MHz. The box's whole
+CPU in a game (`top`): ~325 % of 400 % busy: Tundu 119 %, SurfaceFlinger 22 %, the external camera HAL (MJPEG
+decoding) 12.5 %, the audio HAL and audioserver 13 %, cameraserver 7 %, the composer 5 %, uvcvideo 7 %. The app's
+layer is composed by the display hardware (`dumpsys SurfaceFlinger`: DEVICE, scaled from 1344 x 756 to 1920 x 1080,
+AFBC): no GPU composition.
+
+**Baseline** (the 2026-11-26 02:40 build; `box-cpu-ab.sh -g 0`: the 30 fps cap, clocks free, the NPU loaded like one
+followed person, nobody in front, the games that can play themselves playing; SoC 80-83 °C):
+
+| screen | fps | late % | main / render ms |
+|---|---|---|---|
+| home screen (idle) | 30.0 | 0.4 | 13.0 / 8.8 |
+| Vrapo! | 28.4 | 10.7 | 15.0 / 11.5 |
+| Vishu! (the doll) / runway / judges | 28.4 / 28.2 / **24.5** | 10.4 / 12.4 / 36.2 | 15.1 / 13.3 / 23.2 |
+| Shpata! / split screen | 29.6 / 28.6 | 2.5 / 10.1 | 12.1 / 18.5 |
+| Superboks! / its map | 29.1 / 28.6 | 6.2 / 9.4 | 11.6 / 17.2 |
+| Lunapark!'s hall / Godit! / Muri! / Koshi! | 29.4 / 29.9 / 29.7 / 29.9 | 3.9 / 0.6 / 2.1 / 0.8 | 11-15 |
+| Yjet! | 28.9 | 6.8 | 10.8 / 5.8 |
+| Zana! (wave 12) | 28.2 | 10.7 | 16.6 / 12.0 |
+| Sporte!'s sprint / **football** | 28.0 / **22.3** | 11.0 / 55.2 | 14.0 / 17.3 |
+| Tenis! / Volejboll! / **Gara!** (waiting screens) | 28.2 / 27.8 / **25.0** | 10.4 / 13.8 / 32.6 | 14.5 / 15.2 / 19.1 |
+| Bowling / Pikturo! (both idle at 30) | 30.0 / 28.8 | 0.0 / 8.2 | 11.7 / 10.4 |
+
+**Where it went** (`box-profile.sh`, PerfLab A/B):
+
+- *The home screen with someone in view* (fake_sender's `idle` over Wi-Fi): IMGUI is **58 % of the main thread**: the 13
+  tiles' words (~52 text draws laid out every frame: `GUI_DoLabel` 32 %, `GetMeshInfo` 17 %) and the skeleton mirror
+  (9 %: ~34 IMGUI draws whenever a body is tracked, which a measurement without a player never sees).
+- *Sporte!'s football*, uncapped at a pinned 200 MHz: **13.5 fps, ~74 ms of GPU a frame** (main 13.6 ms). Without the
+  athletes 20.4 fps (**~25 ms**: eleven skinned athletes of 15-22 thousand triangles, lit per pixel), without the sky
+  15.1 (~7 ms: its gradient and sun per pixel, not the clouds' octaves: the two-octave clouds gave only 14.9 → 15.1),
+  without the crowd 14.9 (~6.5 ms), without the goal nets 13.5. Its IMGUI HUD is 28 % of the main thread (the
+  scoreboard 16 %), but the GPU is the limit.
+- *Gara!'s waiting screen*: its IMGUI menu is 28 % of the main thread (the menu 14 %, IMGUI's text 18 %); it was the one
+  screen of Gara! still drawn piece by piece (the race HUD was batched on 11-13).
+- *Vishu!'s judges*: URP is 42 % of the main thread, two cameras (the judges' overlay camera).
+- *Zana!, Vrapo!*: URP 23-29 % of the main thread, the rest spread over the game's code; GPU-bound.
+- *The pose engine's thread* with the bench crops: 31 % in decoding the heatmap (inflated: crops without a person send
+  every landmark through the rescue's whole-heatmap search), 18 % copying the NPU's outputs.
+
+**Changes** (in the order they went in; the numbers under "after" below):
+
+1. **The skeleton mirror as one mesh** (`MotionDebugOverlay`, `Resources/MoveItOverlayQuads.shader`; PerfLab
+   `mirrorbatch=0` = IMGUI): its background, bones, joints, gesture lines and lit edges collected and drawn once, the
+   colours as IMGUI's tint writes them (looks the same). The home screen with someone in view, CPU-bound (the CPU
+   capped at 1.416 GHz, the GPU pinned at 600 MHz, uncapped): **35.8 → 40.9-42.5 fps, render thread 18.2 → 13.9-14.4
+   ms**.
+2. **No IMGUI layout pass** (`useGUILayout = false`) in the home screen, Lunapark!, Pikturo!, Bowling, Sporte! and the
+   camera test: Unity ran their whole HUD code a second time every frame for GUILayout, which none of them uses
+   (Tenis!, Volejboll!, Gara! had this since 11-13).
+3. **The home screen's status line** built once a second (`DateTime.Now`, a new string, and `AndroidDevice.IsOnline`,
+   which asks Android's connectivity service on every read: now cached for a second).
+4. **`Debug.Log` without a stack trace** in the player (`BoxBuild`: `StackTraceLogType.None` for Log; warnings and errors
+   keep theirs): IL2CPP walked and wrote the script stack for every line.
+5. **IL2CPP's C++ for speed** (`BoxBuild`: `--compiler-flags=-O2`; Unity's Release builds for Android compile it with
+   `-Os`; checked in the build graph: all 631 compiles end in `-O2` after Unity's `-Os`): `libil2cpp.so` 73.4 → 77.1 MB.
+   Its effect is within the noise of these runs (CPU-bound, the same seven screens: +4 to +13 % on four, -5 % on two):
+   kept, as compilers mean it.
+6. **Tundu/Toon's `_TOON_SIMPLE` lit per vertex where there are no real-time shadows** (Sporte!'s venues, Tenis!'s
+   stadium, Volejboll!'s beach, Gara!'s track and props: BoxGraphics turns their shadows off): the light's angle and the
+   sky light from the vertices, the toon step still per pixel. A directional light on flat faces (these meshes have a
+   normal per face) gives the very same colour: the box's screenshots of Tenis!'s and Volejboll!'s waiting screens are
+   pixel-identical outside the animated crowd and players.
+7. **The crowd's quads shrink to where the people are** (`Tundu/Crowd` `_ClapBox` / `_CheerBox`, `Fans`: uv2 the quad's
+   size, a property block per atlas): Sporte!'s atlas (also Volejboll!'s, Gara!'s, Superboks!'s crowds) claps in 48 % of a
+   cell (cheering 89 %); Shpata!'s chibi crowds fill their cells and stay whole. An alpha-tested quad gets no early depth
+   test on Mali: every transparent pixel around a person was shaded.
+8. **Sporte!'s far athletes lit per vertex** (`Athlete.VertexLitBeyond` 11 m, box only; PerfLab `athletelit=pixel`):
+   at 11 m an athlete is ~130 px tall on the TV. The football at 200 MHz: 14.6 → 15.1 fps.
+9. **A 60 fps screen that can't keep 60 runs at 30** (`BoxGraphics.Struggling`: more than 30 % of the frames late over
+   2 s; 60 tried again after 20 s, then 40, 80, 160 s while it keeps failing, from 20 s again once 60 holds or the scene
+   changes; never while PerfLab sets the rate): at 25-40 ms a frame, a 60 fps target shows frames 1, 2 or 3 refreshes
+   apart; 30 shows them evenly (the home screen with the remote, Bowling, Pikturo!).
+10. **Gara!'s, Tenis!'s and Volejboll!'s waiting menus in a HUD batch** (Gara!: `KartMenu.IPaint`, KartGame's `MenuPaint`,
+    `RoundRect`: its atlas's disc in nine pieces; Tenis! and Volejboll!: `TennisMenu`/`VolleyMenu.Draw(..., HudPaint)` with
+    the shared `HudPaint` over `HudShapes`, a disc and a white block made in code; the titles stay IMGUI: the batch's glyphs
+    left a gap after Gara!'s G at 104 px; the cups, figures, wrapped lines, the gate's prompt and the player cards stay
+    IMGUI, drawn after the batch, and so does the menus' hint line: its arrows (↑ ↓ ← →) come from IMGUI's fallback font
+    and the batch's glyphs drew them half the size; PerfLab `hudbatch=0` = all IMGUI): the panels and pills now show their
+    colours as designed, the darker navy of Gara!'s race HUD (IMGUI's pictures came out pale on the box).
+11. **Vishu!'s judges' camera** no longer blends post-processing volumes every frame (it has no post).
+
+Football overall, uncapped at a pinned 200 MHz: **13.5-13.8 → 15.0-15.2 fps** (+11 %).
+
+**After** (2026-11-27): the build from before the pass (`builds/android/Tundu-2026-11-26-before-perf.apk`) against this
+one (`Tundu-2026-11-27-perf-build4.apk`; build 5, `...-perf-build5.apk`, which the box runs, only draws the menus' hint
+line with IMGUI). Scripts and logs in `unity/captures/perf-20261126`.
+
+- **At a hot box's clocks, old, new, old, new** (`hotab.sh`: the GPU pinned at 200 MHz, the CPU capped at 1.104 GHz,
+  below where the heat moves it; uncapped; the NPU loaded like one followed person; the pose model pinned): each build's
+  two runs came within 0.0-0.6 fps of each other, so this is the table that can show the changes.
+
+  | screen | fps old → new (each run) | change | main ms | render ms |
+  |---|---|---|---|---|
+  | Vrapo! | 19.5, 19.9 → 19.7, 19.6 | 0 % | 22.0 → 22.2 | 17.2 → 17.9 |
+  | Zana! (wave 12) | 20.4, 20.5 → 20.8, 20.6 | +1 % | 24.4 → 23.6 | 18.3 → 18.0 |
+  | Vishu! (the doll) | 22.7, 22.8 → 22.8, 22.8 | 0 % | 20.7 → 19.8 | 13.5 → 12.5 |
+  | Vishu!'s judges | 16.4, 16.4 → 16.5, 16.5 | 0 % | 29.5 → 29.6 | 15.9 → 15.8 |
+  | Sporte!'s sprint | 16.5, 16.6 → 17.0, 16.9 | +3 % | 19.6 → 18.7 | 14.5 → 14.3 |
+  | Sporte!'s football | 16.5, 16.5 → 17.0, 17.0 | +3 % | 20.1 → 19.5 | 14.8 → 15.0 |
+  | Tenis! (waiting screen) | 20.9, 20.8 → 21.7, 21.8 | +4 % | 20.3 → 19.2 | 16.6 → 13.1 |
+  | Volejboll! (waiting screen) | 19.0, 19.0 → 19.8, 19.7 | +4 % | 22.0 → 20.9 | 18.3 → 15.0 |
+  | Gara! (waiting screen) | 17.1, 16.5 → 16.3, 17.9 | +2 % | 24.7 → 22.8 | 22.2 → 17.3 |
+  | Superboks!'s map | 22.2, 22.2 → 22.8, 23.0 | +3 % | 24.9 → 25.3 | 13.5 → 13.7 |
+  | Pikturo! | 22.1, 22.1 → 22.2, 22.2 | +1 % | 13.7 → 13.7 | 7.8 → 7.8 |
+
+  The GPU is the limit on every screen there (45-60 ms of it a frame against main and render threads of 13-30 ms), so
+  only the changes that took GPU work away show in the frame rate: Sporte!'s events (the venue lit per vertex, the
+  crowd's smaller quads, the far athletes), Superboks!'s map (its crowd), the three sports menus (their stadiums lit per
+  vertex, the menus batched). Vrapo!, Vishu!, Pikturo! and Zana! got only CPU-side changes and run the same; their main
+  threads are up to 1 ms lighter, the menus' render threads 3.3-4.9 ms.
+- **As it runs, back to back** (the baseline's method, with the pose model pinned to lite in both: on 11-26 the hot box's
+  "auto" scenes had fallen back to lite, on 11-27 they stayed on full, whose memory traffic costs the GPU): **these
+  tables can't show changes this small.** Over the afternoon the box warmed from 78-83 to 83-84 °C and the GPU clock the
+  allocator granted fell from ~420 MHz (the mean over every screen; build 3, 14:13) to ~300 (the old build, 14:42) and
+  ~250 (build 4, 15:19): build 3 came out 0.3-1.6 fps ahead of the old build and build 4 0.3-2.8 behind it, on screens
+  no change touched too (Vrapo! 28.4 → 29.3 → 26.8, Zana! 27.8 → 29.0 → 26.1). (`after3`, `before2`, `after4`.)
+- **CPU-bound** (`cpubound.sh`: the CPU capped at 1.416 GHz, the GPU pinned at 600 MHz, uncapped): the home screen with
+  nobody in view 36.8 → 43.2 fps (main thread 22.3 → 17.5 ms: no layout pass, the status line), Gara!'s waiting screen
+  27.8 → 29.4 (render 23.9 → 20.6 ms), the rest within the noise; on the hottest of these runs the allocator pulled the
+  CPU below the cap anyway (1.1-1.3 GHz), hence 1.104 GHz above.
+- **The same build with a change switched off**: the menus batched against IMGUI (`hudbatch=0`) at the hot clocks above
+  (`batchab2`): Gara! 17.1, 17.5 against 16.5, 17.1 fps (render thread 18.0 against 23.2 ms), Tenis! 21.8 / 21.1 (13.5 /
+  16.3 ms), Volejboll! 19.7 / 19.4 (15.5 / 18.4 ms); as it runs, Gara! 25.9 / 24.2 fps (the app's CPU 148 against 162 %
+  of a core). The batch's switch of the screen's sRGB encode (`HudBatch.GammaBlend`; `hudgamma=0` leaves it on) costs no
+  frame rate there (Vishu!'s boutique 22.5, 22.4 fps with it, 22.6, 22.6 without; Pikturo!'s studio 22.2, 22.1 / 22.3,
+  22.2; Gara!'s menu 17.1, 17.5 / 16.9, 17.8), only 0.8-1.6 ms of the render thread: the Mali driver doesn't split the
+  frame's render pass for it (on a tiled GPU it could have, so this was worth checking).
+- **Played** (as it runs, the scripted player over Wi-Fi): Pikturo! with the painter (60 wanted) ran 26.8 fps with most
+  frames a refresh late, then the fallback's even 30 at 28-29 fps; the home screen with someone in view at its idle 30,
+  28-30 fps. The skeleton mirror on the TV, batched and with IMGUI: the same pixels (its background (10, 14, 36), its
+  lines (179, 179, 89)).
+
+**In short**: on a hot box the 3D games are GPU-bound at 200-300 MHz, and most of this pass was CPU-side: it shows as
+lighter main and render threads (1-8 ms where IMGUI was heavy), as a few percent where GPU work went (Sporte!,
+Superboks!'s map, the three sports menus: +3-4 % at the hot clocks), and as even 30 fps instead of judder on the screens
+that want 60. More needs GPU work cut further (below) or the firmware's CPU governor.
+
+**Left** (each measured above, each its own piece of work): a low-detail athlete for Sporte!'s far players (the
+athletes are still ~a third of the football's GPU frame); Vishu!'s judges drawn without a second camera (done
+2026-12-03, below: 16.5 -> 17.4 fps at the hot clocks); the camera
+picture as YUV to the pose engine (CameraX's RGBA conversion is
+~10 % of a core, every game); the home screen's 52 tile texts (cached or batched); and the firmware (box-os.md item
+20): a CPU governor that doesn't hold 1.8 GHz for a 30 fps game's bursts would hand the GPU more of the 905 mW than
+anything the app can do.
+
+### Where the box's power goes (2026-11-28, 2026-12-03)
+
+After the performance pass gained only a few percent, the question was whether the box's power policy, not the
+rendering, held the games back. **It doesn't, in the way it seemed: on a hot box the CPU and the GPU are both limits,
+and moving power from one to the other doesn't help.**
+
+**The policy as built** (read with root; `unity/captures/thermal-20261128`): `soc-thermal` runs the kernel's power
+allocator (sustainable power 905, k_po 92, k_pu 185, k_i 10; trips 75 °C switch-on, 85 °C target, 115 °C critical), its
+two actors the GPU (`thermal-devfreq-0`) and the CPU (`thermal-cpufreq-0`), both weighted 1024. The CPU's OPPs: 408-1104
+MHz at 0.85 V, 1416 at 0.925, 1608 at 1.0, 1800 at 1.05 (a cycle at 1.8 GHz costs 1.53x the energy of one at 1.1); the
+GPU's 200-600 MHz all at 0.85 V, 700 at 0.9. Power models: the CPU core 187 (≈371 mW busy at 1.8 GHz, 149 at 1.104),
+the GPU's simple model 953 dynamic (≈138 mW at 200 MHz, 413 at 600, 540 at 700) plus static power. Governors: the CPU
+`interactive` (target_loads 65, hispeed 1008 MHz, timer 20 ms), the GPU `simple_ondemand` (up at 40 %), the NPU
+`userspace` at 600 MHz; no DDR frequency scaling. The allocator gives each actor power in proportion to what it asks
+for, so the theory was that the CPU's governor, asking for 1.8 GHz on any burst, starved the GPU.
+
+**The experiment** (`thermx.sh`, run on the box as root so adb drops can't disturb it; Vrapo! playing itself, uncapped,
+the NPU loaded like one followed person, lite): warmed up until the SoC held 79 °C (27 min), then 4 min each, twice:
+A as built, B the CPU capped at 1.416 GHz, C at 1.104 GHz, D the GPU's weight 4x the CPU's.
+
+| config | GPU MHz (mean) | GPU busy | frames over 34 ms (round 1, 2) | main thread | render thread |
+|---|---|---|---|---|---|
+| A as built | 546, 421 | 70-75 % | 5.1 %, 11.2 % | 18.4, 18.1 ms | 14.1, 14.2 ms |
+| B CPU ≤ 1.416 GHz | 698, 659 | 44-50 % | 11.7 %, 27.2 % | 23.0, 29.7 ms | 17.9, 21.2 ms |
+| C CPU ≤ 1.104 GHz | 699, 631 | 36-41 % | 26.4 %, 57.9 % | 26.6, 34.4 ms | 21.2, 27.0 ms |
+| D GPU weighted 4x | 699, 598 | 35-55 % | 5.3 %, 69 % | 19.2, 44.9 ms | 14.7, 27.8 ms |
+
+The policy works as the theory said: with the CPU capped the GPU gets its full clock back (A's 420-550 MHz → 630-700).
+But the frames get worse: Unity's main and render threads need the CPU's clocks (the main thread's time grows with
+the clock: 18 ms at 1.8 GHz, 23-30 at 1.416, 27-34 at 1.104). Every config did worse in round 2 than in round 1 (the
+endless run's load grows as it speeds up; D's second round also met something else on the box: a main thread at 45 ms
+at 1.4-1.6 GHz). Over the warm-up, before any throttling: at Vrapo!'s own 30 fps cap 0.7-1.7 % of frames over 34 ms
+(main 16.5-17.6 ms); uncapped 36-37 fps with 3-6 % over 34 ms, limited by the main thread (19 ms), not the GPU (700 MHz,
+~55 % busy); at 81 °C the GPU fell to 300-600 MHz and the frame rate hardly moved. **So a CPU cap or a governor that
+avoids the top clocks would cost frames, not give them: the earlier advice (item 20 of box-os.md: "a CPU governor that
+doesn't hold 1.8 GHz for a 30 fps game's bursts would hand the GPU more") is wrong for these games.** What helps is
+less work on either side, and more cooling (below).
+
+Where Vrapo!'s main thread goes (`builds/profiles/runner_main.txt`, 2026-11-26, the build's own symbols): ~30 % URP's
+own per-frame work (culling 9 %, drawing 20 %, the render graph), 11 % `RunnerWorld.Draw` (its instanced scenery), 6 %
+IMGUI, 5 % the job system's waits, 2 % the animator: the CPU's frame is mostly the cost of the things drawn, and the
+render thread (14 ms) is the GL driver's cost per draw.
+
+Also seen: after a restart Google Play Services took 30-40 % of a core for ~20 minutes (the product's firmware removes
+Google apps: box-os.md item 4), and at times the box had ~110 MB of 4 GB free.
+
+**The resolution as a game really runs, and the cliff** (2026-12-03, `resheat.sh`: Vrapo! at its own 30 fps cap,
+the NPU loaded like one followed person, lite; after warming to 79 °C, 4 min each: 0.8 (its own), 0.6, 0.67, 0.67, 0.6,
+0.8; `unity/captures/thermal-20261128/resheat1`):
+
+| part of the run | resolution | SoC | GPU MHz (busy) | CPU MHz | frames late | main / render ms |
+|---|---|---|---|---|---|---|
+| first half | 0.8 | 81.2 °C | 538 (62 %) | 1679 | 4.3 % | 16.7 / 12.4 |
+| | 0.6 | 81.9 °C | 499 (55 %) | 1646 | 3.7 % | 16.3 / 12.1 |
+| second half | 0.67, 0.67 | 82.8, 83.1 °C | 297 (87-88 %) | 1508-1554 | 21.0 %, 26.7 % | 19.2-20.0 / 14.8-15.3 |
+| | 0.6 | 83.3 °C | 284 (81 %) | 1490 | 12.2 % | 17.4 / 13.3 |
+| | 0.8 | 83.5 °C | 299 (86 %) | 1456 | 21.8 % | 18.1 / 14.0 |
+
+**The box falls off a cliff at ~82-83 °C**: up to ~82 °C the allocator left the GPU at ~500 MHz and every resolution
+held 30 fps (4 % late, as on a cool box); from ~83 °C it gave the GPU ~290 MHz and a fifth of the frames came late, the
+CPU at 1.45-1.55 GHz too. Two degrees decide (the allocator's budget falls by 185 mW a degree as the SoC nears its 85 °C
+target). **A lower resolution helps only a little in Vrapo!**: at ~290 MHz 0.6 had 12 % of the frames late against
+0.8's 22 % (0.67's 21-27 % says how noisy one 4-minute window is); its GPU time per frame (busy share x frame time) was
+~29 ms at 0.6 against ~32 at 0.8, not the 44 % less the pixels would say: the valley is lit at the vertices, and that
+work doesn't shrink with the picture. Scenes whose pixels cost (Sporte!'s per-pixel athletes and sky, Superboks!'s
+arenas) would gain more. **So the lever is the heat, not the frame**: a box kept a few degrees cooler (a heatsink touching
+the SoC, vents, a small fan; or the firmware's target above 85 °C) runs every game as a cool box does, while the app's
+cuts move the cliff by a degree or so. 
+
+**The CPU capped at the game's own 30 fps cap** (2026-12-04, `thermx2` with `start_capab.sh`: Vrapo! as it runs, after
+warming to 79 °C, three 4-minute windows each, alternating, the first 90 s of each skipped; `capab/`,
+`capab_analyse.py`; a first try the night before died a minute in, the box restarted after another session's install):
+
+| config | SoC | GPU MHz (busy) | CPU MHz | frames over 34 ms (each window) | main / render ms |
+|---|---|---|---|---|---|
+| as built | 81.5 °C | 549 (61 %) | 1672 | 3.7 % (2.6, 3.7, 4.9) | 15.7 / 11.0 |
+| CPU ≤ 1.416 GHz | 79.3 °C | 699 (47 %) | 1416 | 6.1 % (5.8, 6.2, 6.1) | 20.2 / 15.4 |
+
+At its cap the game leaves the CPU idle part of every frame, and the capped CPU keeps the SoC 2.2 °C cooler, so the
+allocator leaves the GPU at its full 700 MHz with half its time spare. But the slower main and render threads let more
+of the spikes past 34 ms: below the cliff, as built is better. As built was also getting worse window by window (the
+SoC 80.9 → 82.1 °C, the GPU 624 → 488 MHz, late 2.6 → 4.9 %) while the capped windows stayed put, so in a long session
+the cap would be the difference between ~6 % late and the cliff's ~20 %: the alternation (each capped window cooled the
+box for the next) hid that, and a continuous run of each wasn't made. **The firmware's policy to ask for**: the CPU's
+top clocks while the SoC is under ~80 °C, capped near the cliff (or a governor less eager for 1.8 GHz only there).
+Neither is the big lever; cooling is.
+
+Dynamic resolution is written (`BoxGraphics.DynamicResolution`: steps the screen's resolution down 0.05 at a time while
+frames come late with the CPU threads in time, back up after 20 s of frames on time, a failed step up waits twice as
+long) but off in every scene (`Settings.MinScale` 0): for Vrapo! it would halve the late frames on the cliff's far side
+at most, for a softer picture only then. PerfLab `dynmin=0.55` turns it on, `dynres=0` off, and the [Perf] line now
+ends in `res <factor>`.
+
+### Vishu!'s judges through the mirror's camera (2026-12-03)
+
+The performance pass left Vishu!'s fashion-show judges its slowest screen: 16.4-16.5 fps at a hot box's clocks (the GPU
+pinned at 200 MHz, the CPU capped at 1.104 GHz, uncapped), main thread 29.5 ms with URP ~42 % of it, because the judges
+(`DressJudges`: Mimi and Lumi as low-detail chibis lit per vertex, Vrapo!'s Dino) had a camera of their own, an overlay in
+URP's camera stack far from the HUD-pixel world: its culling and render graph on the main thread, and on the GPU the
+stack's intermediate picture copied to the screen. Now the mirror's own camera draws them:
+
+- **The same picture through one camera.** While they show, the mirror's orthographic camera turns perspective with their
+  lens's field of view (24 degrees) and stands ~2540 units in front of the clothes' plane (z 0), so that plane shows exactly
+  as before; the camera picture's quad 5 units behind it is drawn (d + 5) / d bigger, so it still fills the screen exactly
+  (`DressGame.FitCamera`, `DressJudges.Frame`; the sparkles a unit in front come out 0.04 % bigger). Their little world
+  (they, their key light, where their lens was) is turned, scaled 100x and put in front of the camera with their lens on
+  it: the projection and the light are their own camera's. They draw last (copies of their materials at queue 3200: the
+  picture (2990), the clothes (2995, 3000) and the sparkles (3100, 3110) draw with ZTest Always or without depth), Dino's
+  copy with `_Curve` 0 (Tundu/Hero's world bend grows with the square of the distance from the camera), the camera sorts
+  transparent things along the view (`TransparencySortMode.Orthographic`: the order the orthographic camera gave), and it
+  turns orthographic again with the scene's clip planes when they go. PerfLab `judgescam=overlay` (`DressJudges.OldWay` in
+  tests) draws them the old way, switchable while they show.
+- **Checked in the editor**: `DressGameTests.Judges_DrawnByTheMirrorsCamera_LookAsThroughTheirOwn` takes three frames in a
+  row (new, old, new) while they rest and with Mimi's paddle up. Round the judges (845 x 276 px of the test's 1231 x 634
+  Game view), in two runs, 225-242 / 689-3191 px differ by over 40 levels between the ways with a pixel's shift allowed,
+  against 10-11 / 356-6483 between the new way and itself two frames on (the paddle is still rising: how much depends on
+  the frame); without the shift 2062-2350 / 3299-5233. All six `DressGameTests` pass, and the show's own screenshots
+  (`dress_judges_first.png`, `dress_results_gift.png`) look as on 2026-11-27 (another theme and outfit). What differs is
+  their edges landing up to a pixel apart, on thin lines (glasses, ear and hair outlines): the old way's world stood 60 km
+  out, where a float is ~4 mm, ~0.8 px of theirs, so the new way is if anything the more exact. Zoomed side by side the two
+  can't be told apart (`unity/captures/judges-20261203/`, `dress_judges_way_*.png`). The new way runs one camera, the old
+  two.
+- **On the box** (2026-12-03, `unity/captures/judges-20261203/boxrun.sh`: one build, the old way by PerfLab
+  `judgescam=overlay`; the box's own build pulled first and put back after). The screenshots of both ways (`box_new_*`,
+  `box_old_*`) show the same judges, no errors in the log. At a hot box's clocks (the GPU pinned at 200 MHz, the CPU capped
+  at 1.104 GHz), uncapped, the NPU loaded like one followed person, lite, new and old alternating three times each
+  (62-69 °C; `hot/`):
+
+  | way | fps (each run) | main ms | render ms | the app's CPU, % of a core (main thread) |
+  |---|---|---|---|---|
+  | old: their own overlay camera | 16.5, 16.5, 16.5 | 28.6-28.9 | 14.9-15.6 | 140-142 (31-32) |
+  | new: the mirror's camera | **17.4, 17.4, 17.4** | **22.3-22.7** | **12.6-12.8** | 133 (26) |
+
+  +5.5 % frames, the main thread 6.2 ms (22 %) lighter, the render thread 2.5 ms; the old way's 16.5 fps is the
+  performance pass's 16.4-16.5 again. Still GPU-bound at 200 MHz (~30 ms a frame waiting for it): what's left of the
+  judges' frame is the GPU's (the stage's layers, the 3D judges, the HUD). The build carries the YUV session's camera
+  change as it stood at 16:32 (its YUV frames off by default: the camera ran RGBA frames as before, and the build's C#
+  had no switch for them): its Java called seven natives the committed `libtundupose.so` (2026-11-21) lacked, so with the
+  user's OK the library was rebuilt from the current `cpp/` (`tools/npu/build_native.py`); it's in both ways alike. Not measured: the
+  judges as they run (the 30 fps cap, clocks free).
+
+### Sporte!'s far athletes in low detail (2026-11-28, on the box 2026-12-03)
+
+The performance pass's last lever for Sporte!: its athletes were still about a third of the football's GPU frame at a hot
+box's 200 MHz (the far ones already lit per vertex). A far athlete is small on the screen, but every one of its vertices
+is skinned and lit all the same: fewer of them.
+
+**The model** (`art/sports/athlete.py`, `build.py -- --low --ao --preview --export`): the builder takes a detail factor
+like the chibis' (`athlete.DETAIL`, `lod(n, lo)`; `LOW_DETAIL` 0.45): every ring and segment count of the lofted pieces,
+the ellipsoids, the head, the hair's caps and the tubes' end caps (one ring instead of two) scaled down; the rig, the
+pieces' names, the colour regions and the baked occlusion the same. Exported without clips as `Athlete_Low.fbx`
+(`athlete_low.json`: each piece's triangles and vertices). A dressed athlete **4.3-5.1 thousand triangles instead of
+18.5-24** (0.21-0.23: Body 1,342 of 6,496, Face 598 of 2,108, the shirt 476 of 2,208, the hair 325-1,123 of 1,624-7,096);
+in the game's merged mesh 2.3-2.6 thousand vertices instead of 9.5-11.7. The full build is unchanged (every piece's
+vertices hashed before and after). Rendered beside each other from the game's cameras at 11, 15 and 20 m they can't be
+told apart (`art/sports/previews/lineup_low_*.png` beside `lineup_*.png`).
+
+**The switch** (`Athlete.cs`): beyond `LowBeyond` (11 m from the camera, as `VertexLitBeyond`) an athlete draws a second
+skinned renderer, "Mesh (low)": its look's pieces from Athlete_Low merged like the full ones (once per set of pieces),
+skinned to the athlete's own bones (matched by name: the same armature), with the same materials and property block, so
+clips, the head's turn, the keeper's reaching hands, faces, colours, the flash and the fade carry on; back to the full
+model 1.5 m nearer (`NearAgain`). Made the first time it's needed; without the low model, or with a piece or bone missing
+from it, the athlete stays in full detail (a warning). On the box only (`EveryPlatform` for the tests); PerfLab
+`athletelod=0` never, `athletelod=<metres>` from there (`athletelod=1`: everyone low, a check up close). PlayMode
+`FarAthletes_DrawTheLowModel_NearOnesTheFull`: in the football's opening shot the four far athletes draw the low model on
+their own bones, the near one the full (`sports_football_lod_low.png` / `_full.png`, the same frame held).
+
+**On the box** (`builds/android/Tundu-2026-12-03-judges.apk`, the shared tree of 12-03, which has the low athletes since
+11-28; the box's build 5 put back after; scripts, logs and screenshots in `unity/captures/sports-lod-20261203`,
+gitignored). With nobody in front both events wait at their first shot ("Kthehu para kamerës"), as in the performance
+pass's measurements: the football's opening shot (seven athletes in view: the player and a teammate near, two opponents,
+the keeper, a teammate and the referee beyond 11 m) and the sprint's line-up (four runners ~7 m from the camera).
+
+- *Census* (PerfLab `census=1`): the skinned athletes in the football's view **61.0 thousand triangles with the low model,
+  141.4 without** (-57 %; the five far ones 4.4-5.1 thousand each instead of 19-24).
+- *Screenshots* (`shots.sh`, each pair a second apart in the same held shot, the low model then `athletelod=0`): at the
+  TV's own pixels the far players in the football and the sprint's runners look the same (only the idle animation's phase
+  and the ad boards' scroll differ); the menu's athlete forced to the low model up close (~650 px tall, `athletelod=1`) is
+  a little more angular at the arm and the hair's edge, its colours, face and skinning right; the scripted runner's live
+  race (`fake_sender --script sp_run` over Wi-Fi: the tracking camera, the photo-finish, the head-on long lens) nothing odd.
+- *At a hot box's clocks* (`lodab.sh`: the GPU pinned at 200 MHz, the CPU capped at 1.104 GHz, uncapped, the NPU loaded
+  like one followed person, the pose model lite, the app's power policy off, dynamic resolution off; one build, the switch
+  on and off by turns, on off off on twice, every window a fresh event: 18 s to settle, then 30 s; 77-80 °C):
+
+  | screen | low model (each window) | full model (each window) | change | main / render ms |
+  |---|---|---|---|---|
+  | football's opening shot | 16.95, 16.75, 16.75, 16.98 | 15.03, 14.97, 15.15, 15.20 | **+11.7 %** | 22.9 / 18.4 both |
+  | sprint's line-up | 16.88, 16.88, 17.00, 17.03 | 16.88, 16.90, 17.02, 17.00 | 0 % | 19.9 / 15.0 both |
+  | sprint as it's raced | 18.95, 19.00, 19.05, 19.00 | 18.90, 18.95, 18.90 | +0.4 % (noise) | 19.5 / 15.0, 19.8 / 15.0 |
+
+  A football frame 66.3 → 59.3 ms: the five far athletes' full models were ~7 ms of it at 200 MHz (the whole cast ~25 ms
+  at the performance pass's start); the CPU threads didn't change (the low copies are built once, on the first switch).
+  The sprint's line-up has its four runners inside the 11 m switch: both states draw them in full there (the performance
+  pass's sprint number is the same shot). **The sprint as it's raced** (`boxrun.sh` + `liveab.sh`, 23:28-23:37: the
+  scripted runner over Wi-Fi races every window, the gun to the results ~29 s; the `[Perf]` lines whose 10 s lie inside
+  the race; one window whose race hadn't reached its results within it left out) gains nothing measurable either: the
+  race's tracking camera follows the player's runner and the computer runners ahead are mostly outside the frame (an
+  athlete outside the frame isn't drawn or skinned anyway), the finish's head-on lens shows them only for a moment. So the
+  low model pays where several athletes stand far off in view: the football's shots. A first attempt at the race (22:33)
+  started no runner (the sender's log path was relative to the wrong folder) and **the box rebooted at ~22:38 during it**
+  (pstore empty, the dropbox only boot-time entries: the vendor keymaster's null pointer at boot, a wtf for a boot
+  broadcast); after the reboot the stock launcher was in front and Tundu paused, so a second try measured nothing (now
+  `liveab.sh` checks that Tundu is in front and the uptime before every window, and marks a window without a finished
+  race BAD). The box had rebooted at ~19:41 too, during the YUV session's clip runs: two reboots under load in one day,
+  cause unknown.
+
+### The camera frames as YUV (2026-11-28 / 12-03)
+
+**Why**: CameraX handed the camera thread every frame as RGBA: it converted the camera's YUV_420_888 on its own thread
+(`CameraX-camerax`), 15 % of a core in every game at a hot box's clocks (below), whatever the engine then read of the
+frame: a tracked frame reads the landmark crop's area, the detector's looks read the whole frame a few times a second,
+the game's picture only while a game shows it.
+
+**Now** (`CameraSource.frames`: `ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888`; `CameraFrame` takes the planes as
+they are): the native code converts only the pixels it reads, each exactly as CameraX did (`src/main/cpp/yuv_rgb.h`:
+CameraX's `ImageProcessingUtil` calls libyuv's `Android420ToABGR` with its JPEG constants, full range; the formula in
+the header, each pixel with its 2 x 2 block's chroma; NEON rows for NV12, NV21 and I420/YV12, plain C for other
+strides):
+- **the landmark crop** (`pose_npu.cpp` `CropLandmarks`): each of the crop's two threads (its top and bottom half) has a
+  picture of the frame's size (`CropScratch`) and works in bands of 8 output rows: before it warps a band it converts
+  the camera rows those read that it hasn't yet (the band's corners' rows, two over, across the crop's width), then the
+  unchanged RGBA warp. The first version converted the crop's whole bounding box before either thread warped: a standing
+  player's crop then took 6.51 ms of CPU and 4.26 ms of the camera thread against 4.33 and 3.16 from RGBA; band by band
+  the rows are still in the cache when the warp reads them, neither thread waits for the other, and the crop costs what
+  it did from RGBA (below);
+- **the detector's eye** (`DetectorEye::Shrink`): each camera row converted into a line, then the same block sums;
+- **the game's picture** (`frame_share.cpp`, `frame_scale.h`): at the shared size, only while a game asks: the camera's
+  size row by row into the flipped picture, half of it from two rows' 2 x 2 averages;
+- **CameraTuner** meters the samples it reads through the same formula (its thresholds mean what they did);
+- **a Bitmap** (the camera snapshot, MediaPipe where the NPU isn't, a turned camera): the whole frame here
+  (`FrameShare.toBitmap`).
+
+PerfLab `yuv=1` / `yuv=0` switch the camera between the two (it rebinds); without it, YUV (`MotionService.YUV_BY_DEFAULT`).
+
+**The same answers**:
+1. `pose_npu_test --selftest` (the box alone): the formula against libyuv's NEON steps for all 16.7 million Y, U, V;
+   the ARM rows against the plain C on NV12, NV21, I420 and a plain-C layout, 1024 x 768 and 1001 x 767, rows in pieces
+   with the bytes around them checked; then the game's picture (full, half), six detector looks and eight landmark
+   crops (upright, turned, past each edge, bigger than the picture, wholly outside, small; the crop's pictures poisoned
+   first, so a byte not converted for the crop would show), as RGB and as the NPU's float16 input, from YUV against the
+   same frames converted the CameraX way and read as RGBA: **all byte for byte**.
+2. Recorded clips (`pose_npu_test --clip`, each frame turned into NV12, then `--yuv` read as YUV or `--yuvrgba`
+   converted the CameraX way and read as RGBA): **the same poses on every frame**, the band crop and the first one alike:
+   the routine with lite (2250 lines) and full pipelined (2250), the dark room with the idle looks (2400), the routine in
+   the two-player mode (2250), Pikturo!'s close clip with full (1800). The RGBA path itself is the engine before: the
+   11-28 binary and the new one write the same poses on the routine (lite 2250, full pipelined 2250) and the dark room
+   with the idle looks (2400).
+3. Live (`MotionService.checkConversion`): the first frame of each camera layout converted here against CameraX's own
+   conversion of it (`ImageProxy.toBitmap`, libyuv: what its RGBA frames got), byte for byte, in the log; any
+   difference sends the camera back to RGBA frames for good. On the box (2026-12-03 23:39): `YUV frames: NV12 (U, V
+   interleaved), 1024 x 768, rows 1024 / 1024 bytes; converted here = CameraX's own conversion, all 3145728 bytes of a
+   frame (checked in 18 ms)`; PerfLab switched it to RGBA and back without trouble. Nobody was in view then (the AI
+   looked every 250 ms): a person tracked live with YUV frames is still to come.
+
+**Timings** (`--selftest`, the box alone, ms of CPU, a 1024 x 768 frame): converting a whole frame with NEON 1.86
+(plain C 14.6); a standing player's landmark crop as the NPU's float16 input 4.58 ms of CPU, 3.46 ms long from NV12
+against 5.04 and 3.60 from RGBA (NV21 5.36 / 4.11 against 5.09 / 3.62, I420 4.63 / 3.43 against 5.01 / 3.48: the same
+within the runs' noise); the game's picture at the camera's size 1.86 from YUV / 1.42 from RGBA, half of it 2.75 / 1.13 (1.97 since 12-04: below)
+(only while a game shows it); a detector look 3.40 / 1.92 (a few a second, while nobody is followed). A NEON warp (a
+pixel at a time, its four channels in one register) was tried: 40 % slower than the plain C on the A55.
+
+**On the box** (2026-12-03 23:05-23:27, one APK, PerfLab `yuv=0` / `yuv=1` alternating, two rounds; a hot box's clocks:
+the GPU pinned at 200 MHz, the CPU capped at 1.104 GHz; uncapped, the NPU loaded like one followed person, lite; 73-79
+°C; `unity/captures/yuv-20261203b`: `hot/` the logs, `yuvab.sh`, and `yuv_summary.py`, which also counts the whole
+process from `/proc/<pid>/stat`: the crop's helper threads end within a frame and never show among the live threads
+`box-cpu-ab.sh` counts). % of one core:
+
+| scene | frames | fps | main / render ms | camera thread | CameraX's thread | the whole app |
+|---|---|---|---|---|---|---|
+| home screen | RGBA | 36.9, 36.7 | 21.7 / 16.0, 21.2 / 16.6 | 17.3, 17.6 | 15.4, 15.3 | 186.0, 186.0 |
+| | **YUV** | **38.5, 38.8** | 20.5 / 15.2, 19.7 / 15.7 | 17.8, 17.7 | **2.6, 2.6** | **176.8, 178.1** |
+| Vrapo! playing itself | RGBA | 19.6, 19.4 | 23.3 / 18.6, 24.0 / 20.6 | 17.7, 17.4 | 15.3, 15.2 | 151.7, 156.3 |
+| | **YUV** | 19.3, 20.1 | 24.6 / 19.8, 21.8 / 17.3 | 17.8, 17.4 | **2.5, 2.6** | **142.6, 138.6** |
+| Vishu! (its picture at the camera's 1024 px) | RGBA | 22.5, 22.6 | 21.6 / 13.6, 21.3 / 13.8 | 24.1, 24.2 | 15.4, 15.5 | 160.3, 161.0 |
+| | **YUV** | **22.9, 22.8** | 19.9 / 12.1, 19.5 / 12.5 | 26.0, 26.0 | **2.6, 2.6** | **148.3, 148.8** |
+| Pikturo!'s camera mode (its picture at half size) | RGBA | 30.1 | 13.9 / 6.9 | 23.6 | 15.6 | 146.6 |
+| | **YUV** | 30.3, 30.4 | 13.5 / 6.8, 13.6 / 6.7 | 30.7, 30.4 | **2.7, 2.6** | **144.3, 139.8** |
+
+Poses 30.3-31.1 a second and no camera frame skipped in every run (Pikturo!'s first RGBA run left out: the key for its
+camera mode came before the scene, so it measured the paper). **CameraX's thread 15 % → 2.6 % of a core in every
+scene; the whole app 8-17 % of a core lighter; the home screen +4.8 % frames, Vishu! +1.5 %, Vrapo! and Pikturo! the
+same within the runs' noise.** The camera thread is as busy as before where it crops (the home screen, Vrapo!) and
+busier where a game shows the camera picture, which it now converts: Vishu! +1.9 % of a core, Pikturo!'s half-size
+picture +7 % (2.75 ms a frame from YUV against 1.13 from CameraX's RGBA: every pixel converted before its 2 x 2 average).
+
+**The half-size picture, 2026-12-04**: each camera row converted once, in order, its colours summed in pairs in
+registers (`YuvRows::HalfSums`, then `HalfRow` adds the next row's and averages), instead of written as an RGBA line and
+read back with structured loads: **2.68 -> 1.97 ms a frame from NV12** (NV21 2.68 -> 1.99, I420 2.59 -> 1.82; from
+RGBA 1.13), the same bytes (`--selftest`, the build before and this one by turns, twice;
+`unity/captures/yuv-20261203b/varb`). A first try converted the two camera rows of each output row side by side in one
+loop and averaged them in registers: slower, 2.85 ms (and the same two-row loop for the camera's own size 3.87 ms
+against 1.85): the A55 stalls when a loop reads camera rows side by side (`frame_scale.h`'s note). So Pikturo!'s camera
+mode should take the camera thread ~2 % of a core less than in the table (0.7 ms a frame at 30 a second; not measured
+in the app).
+
+**Also learned**: don't run Unity's Android build while a script of yours holds the box: its adb restart left the box
+"offline" to the script for the rest of its run (2026-12-03 17:10). `adb logcat -s TAG:I TAG:W TAG:E` keeps only the
+last level given for a tag (errors only): give each tag once (`TAG:V`).
+
 ## Recognition benchmarks (fill in as devices are tested)
 
 | Device | Backend | Model | Camera fps | AI fps | AI time | Capture→game latency | Notes |

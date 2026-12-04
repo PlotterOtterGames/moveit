@@ -153,6 +153,16 @@ def make():
     click = env(S.noise(int(SR * 0.025), 1500, 9000, seed=35), 0.001, 0.02)
     sfx["paint_photo"] = mix(0.9, (0, click, 0.9), (0.09, click, 0.7),
                              (0.15, note(S.glockenspiel, C6 + 12), 0.35), (0.22, note(S.glockenspiel, G5 + 24), 0.3))
+    # brush strokes (2026-11-20): a stroke settling into its clean line (a soft brush swish, a twinkle), and a stroke
+    # becoming an exact shape (a bright little arpeggio over a sparkle)
+    n = int(SR * 0.22)
+    swish = env(S.noise(n, 700, 6500, seed=36) * np.sin(np.pi * np.arange(n) / n) ** 1.6, 0.01, 0.06)
+    sfx["paint_settle"] = mix(0.7, (0, swish, 0.45), (0.1, note(S.glockenspiel, G5 + 12, vel=0.5), 0.22),
+                              (0.16, note(S.glockenspiel, C6 + 12, vel=0.45), 0.18))
+    n = int(SR * 0.35)
+    sparkle = env(S.noise(n, 2500, 11000, seed=37) * (np.random.RandomState(37).rand(n) > 0.9), 0.002, 0.2)
+    sfx["paint_snap"] = mix(1.0, (0, swish, 0.4), (0.05, sparkle, 0.3),
+                            *[(0.06 + 0.055 * i, note(S.glockenspiel, p, vel=0.7), 0.34) for i, p in enumerate((C6, E5 + 12, G5 + 12, C6 + 12))])
     # Shpata!
     sfx["sword_swish"] = env(np.concatenate([S.noise(int(SR * 0.05), 1200, 4000, seed=40),
                                              S.noise(int(SR * 0.11), 2500, 9000, seed=41)]), 0.03, 0.09) * 0.55
@@ -268,7 +278,55 @@ def make():
     fairy(sfx)
     boxing(sfx)
     runner(sfx)
+    dress(sfx)
+    sword(sfx)
     return sfx
+
+
+def dress(sfx):
+    """Vishu!'s show (2026-11-23): a snare roll for the theme's roulette and each judge's thinking, the theme's reveal (a
+    bright chord over a cymbal), a judge's paddle (a wooden clack), the judges' little voices (Mimi a mew, Lumi a squeak,
+    Dino a happy rawr), the audience's cheer as a pose counts (applause and a whoo)."""
+    rng = np.random.default_rng(801)
+    n = int(SR * 1.1)
+    t = np.arange(n) / SR
+    roll = np.zeros(n)
+    k = 0.0
+    while k < 1.05:
+        hit = env(S.noise(int(SR * 0.05), 1500, 9000, seed=int(k * 1000) + 802), 0.001, 0.04) * (0.35 + 0.65 * (k / 1.05) ** 1.4)
+        i = int(k * SR)
+        roll[i:i + len(hit)] += hit[:n - i]
+        k += 1 / 26
+    sfx["dress_drumroll"] = mix(1.2, (0, roll, 0.8), (1.02, S.drum(49, 0.8), 0.45))
+    chord = [C5, E5, G5, C6, E5 + 12]
+    sfx["dress_reveal"] = mix(1.6, (0, S.drum(49, 1.0), 0.5), (0, S.drum(81, 1.0), 0.45),
+                              *[(0.0, note(S.vibraphone, p, dur=1.0, vel=0.9), 0.32) for p in chord],
+                              *[(0.04 * i, note(S.glockenspiel, p + 12), 0.3) for i, p in enumerate((C5, E5, G5, C6))],
+                              (0.0, note(S.marimba, C5 - 12, vel=1.0), 0.5))
+    clack = mix(0.25, (0, S._tone_drum(620, 430, 0.012, 0.08), 0.9), (0, env(S.noise(int(SR * 0.03), 1500, 7000, seed=803), 0.001, 0.02), 0.5))
+    sfx["dress_paddle"] = mix(0.5, (0, clack, 0.9), (0.06, note(S.marimba, G5, vel=0.7), 0.35), (0.11, note(S.marimba, C6, vel=0.7), 0.4))
+    # the judges' voices: pitched sweeps with a few harmonics and a little vibrato (cartoon creatures, not words)
+    mew = env(sweep(620, 980, 0.16, shape=0.6, harmonics=((1, 1.0), (2, 0.35), (3, 0.12)), vibrato=0.015), 0.01, 0.05)
+    mew2 = env(sweep(980, 720, 0.22, shape=1.2, harmonics=((1, 1.0), (2, 0.35), (3, 0.12)), vibrato=0.02), 0.005, 0.12)
+    sfx["dress_mimi"] = mix(0.5, (0, mew, 0.6), (0.15, mew2, 0.6))
+    squeak = env(sweep(1300, 1750, 0.07, shape=0.8, harmonics=((1, 1.0), (2, 0.25))), 0.003, 0.03)
+    sfx["dress_lumi"] = mix(0.45, (0, squeak, 0.6), (0.11, squeak, 0.55), (0.22, env(sweep(1500, 2100, 0.1, harmonics=((1, 1.0), (2, 0.2))), 0.003, 0.05), 0.55))
+    m = int(SR * 0.5)
+    tt = np.arange(m) / SR
+    growl = sweep(170, 310, 0.5, shape=0.7, harmonics=((1, 1.0), (2, 0.6), (3, 0.35), (4, 0.2)), vibrato=0.04) * (1 + 0.35 * np.sin(2 * np.pi * 27 * tt))
+    growl = env(growl, 0.02, 0.18) + 0.15 * env(S.noise(m, 200, 1600, seed=804), 0.02, 0.2)
+    sfx["dress_dino"] = mix(0.7, (0, growl, 0.55), (0.42, note(S.marimba, G5, vel=0.7), 0.25))
+    # the audience: claps (short noise bursts) thickening then thinning, a whoo rising over them
+    m = int(SR * 2.0)
+    claps = np.zeros(m)
+    for _ in range(170):
+        at = rng.beta(1.6, 2.6) * 1.9
+        c = env(S.noise(int(SR * 0.03), 900, 7000, seed=int(rng.integers(1, 10_000))), 0.001, 0.025) * rng.uniform(0.3, 1.0)
+        i = int(at * SR)
+        claps[i:i + len(c)] += c[:m - i]
+    whoo = env(sweep(420, 760, 0.7, shape=0.6, harmonics=((1, 1.0), (2, 0.3), (3, 0.1)), vibrato=0.03), 0.12, 0.35)
+    whoo2 = env(sweep(520, 900, 0.6, shape=0.7, harmonics=((1, 1.0), (2, 0.3)), vibrato=0.04), 0.1, 0.3)
+    sfx["dress_cheer"] = mix(2.0, (0, claps, 0.7), (0.05, whoo, 0.18), (0.18, whoo2, 0.14))
 
 
 def runner(sfx):
@@ -399,6 +457,14 @@ def arcade(sfx):
     # the ticket machine: a ratchet of clicks, then a ding
     clicks = [(0.045 * i, env(S.noise(int(SR * 0.012), 2000, 8000, seed=410 + i), 0.0005, 0.01), 0.5) for i in range(6)]
     sfx["arcade_ticket"] = mix(0.9, *clicks, (0.3, note(S.glockenspiel, C6 + 7), 0.6), (0.3, note(S.vibraphone, G5 + 12, vel=0.6), 0.3))
+    # (2026-11-22, the 3D Lunapark!) the pool's splash: a deep plunge, then the water falling back in drops
+    n = int(SR * 0.9)
+    t = np.arange(n) / SR
+    plunge = S.noise(n, 120, 2600, seed=420) * np.exp(-t / 0.18) * np.clip(t / 0.004, 0, 1)
+    drops = [(0.12 + 0.05 * i, env(sweep(900 + 140 * (i % 4), 1500 + 160 * (i % 3), 0.04, shape=0.6), 0.002, 0.03), 0.18) for i in range(9)]
+    sfx["arcade_splash"] = mix(1.0, (0, plunge, 0.9), (0, S._tone_drum(110, 55, 0.1, 0.3), 0.6), *drops)
+    # the basketball off the rim: a short metal clank and the ball's thump
+    sfx["arcade_rim"] = mix(0.5, (0, ring(620, 0.09, 0.45), 0.5), (0, S._tone_drum(150, 90, 0.04, 0.12), 0.7))
 
 
 def space(sfx):
@@ -572,6 +638,49 @@ def boxing(sfx):
     t = np.arange(n) / SR
     crack = S.noise(n, 1500, 9000, seed=710) * np.exp(-t / 0.06) + S.noise(n, 60, 600, seed=711) * np.exp(-t / 0.25) * 0.6
     sfx["box_zap"] = mix(0.6, (0, crack, 0.9))
+
+
+def brass(f, dur, vel=1.0):
+    """A herald's trumpet note: a little scoop up into the pitch, the tone opening up as it sounds, a late vibrato."""
+    n = int(SR * dur)
+    t = np.arange(n) / SR
+    freq = f * (1 - 0.03 * np.exp(-t / 0.03)) * (1 + 0.006 * np.sin(2 * np.pi * 5.5 * t) * np.clip((t - 0.15) / 0.2, 0, 1))
+    ph = 2 * np.pi * np.cumsum(freq) / SR
+    bright = np.clip(t / 0.06, 0, 1)
+    x = sum(a * bright ** (h - 1) * np.sin(h * ph) for h, a in ((1, 1.0), (2, 0.75), (3, 0.55), (4, 0.38), (5, 0.24), (6, 0.14), (7, 0.08)))
+    return env(x, 0.02, 0.08) * vel
+
+
+def sword(sfx):
+    """Shpata!'s overhaul (2026-11-24): a herald's fanfare as a round starts (a timpani under it), the teetering fighter's
+    wobbly "whoa", the platform's ends crumbling into the water (sudden death), and a big cartoon splash for a ring-out (a
+    deep plunge, a bloop, the water falling back in drops, a few bubbles)."""
+    sfx["sword_horn"] = mix(1.3, (0, brass(392.0, 0.13), 0.55), (0.17, brass(392.0, 0.13), 0.55), (0.34, brass(523.25, 0.75), 0.6),
+                            (0.34, brass(659.25, 0.75, 0.7), 0.4), (0.34, S._tone_drum(95, 62, 0.2, 0.7), 0.7))
+    n = int(SR * 0.75)
+    t = np.arange(n) / SR
+    rise = np.clip(t / 0.22, 0, 1)
+    base = np.where(t < 0.22, 480 + 420 * rise ** 0.7, 900 - 470 * np.clip((t - 0.22) / 0.5, 0, 1) ** 1.3)
+    freq = base * (1 + 0.06 * np.sin(2 * np.pi * 7 * t))
+    ph = 2 * np.pi * np.cumsum(freq) / SR
+    sfx["sword_whoa"] = mix(0.8, (0, env(np.sin(ph) + 0.15 * np.sin(2 * ph), 0.02, 0.15), 0.6))
+    n = int(SR * 1.5)
+    t = np.arange(n) / SR
+    crack = S.noise(int(SR * 0.3), 1500, 8000, seed=801) * np.exp(-np.arange(int(SR * 0.3)) / SR / 0.05)
+    rumble = S.noise(n, 60, 420, seed=802) * np.clip(t / 0.05, 0, 1) * np.exp(-t / 0.5)
+    rng = np.random.RandomState(803)
+    clacks = [(0.08 + rng.rand() * 0.9, env(S.noise(int(SR * 0.03), 900, 4500, seed=810 + i), 0.001, 0.025), 0.35 + 0.3 * rng.rand())
+              for i in range(10)]
+    thuds = [(at, S._tone_drum(f0, f0 * 0.6, 0.08, 0.3), 0.55) for at, f0 in ((0.22, 130), (0.5, 110), (0.86, 95))]
+    sfx["sword_crumble"] = mix(1.5, (0, crack, 0.6), (0, rumble, 0.8), *clacks, *thuds)
+    n = int(SR * 1.2)
+    t = np.arange(n) / SR
+    plunge = S.noise(n, 100, 3200, seed=820) * np.exp(-t / 0.24) * np.clip(t / 0.004, 0, 1)
+    bloop = env(sweep(320, 85, 0.28, shape=0.7, harmonics=((1, 1), (2, 0.2))), 0.003, 0.12)
+    drops = [(0.15 + 0.055 * i, env(sweep(850 + 150 * (i % 4), 1450 + 170 * (i % 3), 0.04, shape=0.6), 0.002, 0.03), 0.2 - 0.008 * i)
+             for i in range(12)]
+    bubbles = [(0.8 + 0.09 * i, env(sweep(420 + 60 * i, 900 + 80 * i, 0.05, shape=0.5), 0.002, 0.03), 0.12) for i in range(4)]
+    sfx["sword_splash"] = mix(1.3, (0, plunge, 1.0), (0, bloop, 0.7), (0, S._tone_drum(100, 50, 0.12, 0.35), 0.6), *drops, *bubbles)
 
 
 def ring(f, decay, seconds):

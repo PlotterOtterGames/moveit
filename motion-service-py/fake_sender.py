@@ -17,8 +17,15 @@ Scripts:
            as the switch: a circle, then (switch down) moves to a new spot and paints a line
     paint_page  Pikturo!'s dino colouring page: the right hand rubs to and fro across the volcano, a little over its
            edges on both sides (the paint must stay inside the lines, and the volcano fill up when mostly coloured)
-    sword  Shpata! (sword right hand, shield left hand): hands up, waits for the knight, swings at its guard, then
-           holds the shield overhead, left and right, each followed by a counterattack, then lets one blow through
+    sword  Shpata! (the overhaul of 2026-11-24; the sword in the right hand, the shield on the left): calibrates, both
+           hands up (the map's start), raises the sword through the intro, then 22 s cycles of a duellist's moves from
+           the sword held ready before the belly: a slash from the screen's left, a backhand slash from its right, the
+           shield up over the head, a chop, the shield in front of the chest, a lean left (a step), a two-handed chop, a
+           lean right, a jump, a duck, both arms up (the super). Every wind-up is slow or upward and every way back slow
+           (neither is a cut)
+    sword_duo  Shpata! for two (SwordGameTests chooses versus or together first): both calibrate and raise their hands,
+           then by turns one cuts while the other holds the shield that stops it, a chop and a slash together, both lean;
+           --alternate as on the box
     brawl  Fluturo!: fists up, then jabs left and right without a break (~3 a second) for 2.5 minutes, stepping side
            to side (a long run through rushes and clashes)
     fly    Fluturo!: hands up, fists up in the countdown, then jabs straight at the camera (right, left), flies left and
@@ -61,14 +68,14 @@ Scripts:
            spikes, in 6 s cycles, player 2 three seconds after player 1 (the poses are held long: balls the computer doesn't
            time still find a move)
 
-    arcade_whack  Lunapark!'s Godit!: calibrates, then both hands peck at the seven holes in turn (in, out, in: a hand that
-           stays in a hole bonks nothing), 8 s cycles. ArcadeGameTests starts the booth itself
+    arcade_whack  Lunapark!'s Godit!: calibrates, then the hands strike down along the cabinet's row of five holes in turn
+                  (each strike: up over the hole, down past the belly line, up again)
     arcade_slice  Fruta!: quick swipes of each hand across the booth at three heights, one every second
     arcade_wall   Muri!: both arms up in a Y, held (ArcadeGameTests makes every wall a Y)
     arcade_catch  Kap!: steps to the left and to the right, a 3 s sway
     arcade_flap   Zogu!: both arms flapping (from out to the side down to the hips), ~1.5 a second
-    arcade_keepup Topi!: both hands up in front of the head, bobbing (the ball falls on them and the head)
-    arcade_duo    two players pecking at their holes (Godit!), player 2 half a cycle later; --alternate as on the box
+    arcade_hoops  Koshi!: set shots, both hands from the chest up over the head in a quarter second, one a second
+    arcade_duo    two players striking along their rows (Godit!), player 2 half a cycle later; --alternate as on the box
 
     box    Superboks!: calibrates, both hands up (the map's start), the fists up through the intro, then 20 s cycles of a
            boxer's moves: jabs (right, left), a held guard, a dodge to the left (a step), an uppercut, a punch at the body,
@@ -211,19 +218,41 @@ PAINT_PAGE = [  # Pikturo!'s dino page: rubbing across the volcano, 24 px over i
     ("RUB THE VOLCANO (to and fro, a little over the lines)", 7.0, dict(IDLE, arm="paint_rub")),
     ("idle", 1.0, IDLE),
 ]
-SWORD = [  # Shpata!: a swing at the knight's guard (bounces off), then three shield blocks, each with a counterattack
+SWORD_READY_POSE = dict(IDLE, arm="sword_ready")   # the sword held ready in front of the belly
+SWORD = [  # Shpata! (the overhaul of 2026-11-24): a duellist's moves in a loop (the map's start: both hands up)
     ("idle (calibration)", 2.5, IDLE),
     *START,
-    ("countdown, the knight walks in", 5.8, IDLE),
-    ("SWING AT ITS GUARD (bounces off its shield)", 1.3, dict(IDLE, arm="cut_right")), ("pause", 0.5, IDLE),
-    ("SHIELD OVERHEAD (left hand above the head)", 1.8, dict(IDLE, arm="shield_over")),
-    ("COUNTERATTACK", 1.3, dict(IDLE, arm="cut_left")), ("pause", 0.5, IDLE),
-    ("SHIELD LEFT (left hand out on the screen's left)", 1.8, dict(IDLE, arm="shield_left")),
-    ("COUNTERATTACK", 1.3, dict(IDLE, arm="cut_down")), ("pause", 0.5, IDLE),
-    ("SHIELD RIGHT (left hand across to the screen's right)", 1.8, dict(IDLE, arm="shield_right")),
-    ("COUNTERATTACK", 1.3, dict(IDLE, arm="cut_right")), ("pause", 0.5, IDLE),
-    ("NO BLOCK (arms down while it attacks)", 2.5, IDLE),
-    ("idle", 1.0, IDLE),
+    ("the intro: the sword raised to the ready", 4.4, dict(IDLE, arm="sword_raise")),
+    *[seg for _ in range(10) for seg in (
+        ("SLASH from the screen's left (the right hand across)", 2.4, dict(IDLE, arm="slash_from_left")),
+        ("SLASH from the screen's right (a backhand)", 2.4, dict(IDLE, arm="slash_from_right")),
+        ("SHIELD UP (the left hand over the head)", 1.9, dict(IDLE, arm="shield_up")),
+        ("CHOP (the sword raised, then down)", 2.1, dict(IDLE, arm="chop")),
+        ("SHIELD IN FRONT (the left hand before the chest)", 1.9, dict(IDLE, arm="shield_front")),
+        ("LEAN LEFT (a step)", 1.0, dict(SWORD_READY_POSE, x=0.34)),
+        ("back", 0.6, SWORD_READY_POSE),
+        ("TWO-HANDED CHOP (both hands over the right shoulder, then down together)", 2.3, dict(IDLE, arm="cleave")),
+        ("LEAN RIGHT (a step)", 1.0, dict(SWORD_READY_POSE, x=-0.34)),
+        ("back", 0.6, SWORD_READY_POSE),
+        ("JUMP", 1.2, dict(SWORD_READY_POSE, jump=True)),
+        ("DUCK", 1.0, dict(SWORD_READY_POSE, crouch=0.8)),
+        ("stand", 0.6, SWORD_READY_POSE),
+        ("BOTH ARMS UP (the super)", 2.4, dict(IDLE, arm="sword_arms_up")),
+        ("the sword ready", 0.8, SWORD_READY_POSE))],
+]
+SWORD_DUO = [  # Shpata! for two: SwordGameTests chooses versus or together before the hands go up
+    ("both idle (calibration)", 3.0, (IDLE, IDLE)),
+    ("both HANDS UP (start)", 1.4, (dict(IDLE, hands=1), dict(IDLE, hands=1))),
+    ("hands down", 1.0, (IDLE, IDLE)),
+    ("the intro: both raise their swords", 4.4, (dict(IDLE, arm="sword_raise"), dict(IDLE, arm="sword_raise"))),
+    *[seg for _ in range(8) for seg in (
+        ("player 1 SLASHES, player 2 holds the SHIELD IN FRONT", 2.4,
+         (dict(IDLE, arm="slash_from_left"), dict(IDLE, arm="shield_front"))),
+        ("player 2 CHOPS, player 1 holds the SHIELD UP", 2.4, (dict(IDLE, arm="shield_up"), dict(IDLE, arm="chop"))),
+        ("player 1 CHOPS, player 2 SLASHES (a backhand)", 2.4, (dict(IDLE, arm="chop"), dict(IDLE, arm="slash_from_right"))),
+        ("both LEAN (player 1 left, player 2 right)", 1.0,
+         (dict(SWORD_READY_POSE, x=0.3), dict(SWORD_READY_POSE, x=-0.3))),
+        ("back", 0.8, (SWORD_READY_POSE, SWORD_READY_POSE)))],
 ]
 GUARD = dict(IDLE, arm="guard")   # both fists up by the chin, like a boxer (raising them may count as a punch)
 FLY = [  # Fluturo!: fists up in the countdown, then jabs straight at the camera (only world joints show them), flying
@@ -477,14 +506,14 @@ SPACE_FLY_DUO = [  # two side by side: player 2 the mirror of player 1 (their le
     *[(name, sec, (target, dict(target, x=-target.get("x", 0.0)))) for _ in range(8) for name, sec, target in SPACE_FLY_CYCLE],
 ]
 ARCADE_CALM = [("idle (calibration), then the booth's countdown", 6.5, IDLE)]
-ARCADE_WHACK = [*ARCADE_CALM, *[("GODIT: both hands peck at the holes in turn", 8.0, dict(IDLE, arm="arcade_whack")) for _ in range(9)]]
+ARCADE_WHACK = [*ARCADE_CALM, *[("GODIT: the hands strike along the row in turn", 8.0, dict(IDLE, arm="arcade_whack")) for _ in range(9)]]
 ARCADE_SLICE = [*ARCADE_CALM, *[("FRUTA: swipes at three heights", 6.0, dict(IDLE, arm="arcade_slice")) for _ in range(12)]]
 ARCADE_WALL = [*ARCADE_CALM, ("MURI: arms up in a Y, held", 72.0, dict(IDLE, arm="arcade_y"))]
 ARCADE_CATCH = [*ARCADE_CALM, ("KAP: stepping left and right", 72.0, dict(IDLE, move="arcade_steps"))]
 ARCADE_FLAP = [*ARCADE_CALM, ("ZOGU: flapping both arms", 72.0, dict(IDLE, arm="arcade_flap"))]
-ARCADE_KEEPUP = [*ARCADE_CALM, ("TOPI: hands up under the ball, bobbing", 72.0, dict(IDLE, arm="arcade_keepup"))]
+ARCADE_HOOPS = [*ARCADE_CALM, ("KOSHI: set shots, one a second", 72.0, dict(IDLE, arm="arcade_hoops"))]
 ARCADE_DUO = [("both idle (calibration), the countdown", 7.0, (IDLE, IDLE)),
-              *[("both peck at their holes, player 2 half a cycle later", 8.0,
+              *[("both strike along their rows, player 2 half a cycle later", 8.0,
                  (dict(IDLE, arm="arcade_whack"), dict(IDLE, arm="arcade_whack_late"))) for _ in range(9)]]
 # Zana!'s garden with the wand (2026-11-16; only spells purify since that evening): the left hand raised follows the
 # lightning bolt over the left path with the wand, then the right hand follows the shield's circle round the tree (the
@@ -535,12 +564,12 @@ BOX = [  # Superboks!: a boxer's moves in a loop (the map's start: both hands up
         ("guard", 1.0, GUARD))],
 ]
 SCRIPTS = {"basic": BASIC, "bowl": BOWL, "slash": SLASH, "idle": IDLE_FIDGET, "dropout": DROPOUT, "jumps": JUMPS,
-           "runner": RUNNER, "paint": PAINT, "paint2": PAINT2, "paint_page": PAINT_PAGE, "sword": SWORD, "fly": FLY, "turns": TURNS, "brawl": BRAWL, "dress": DRESS,
+           "runner": RUNNER, "paint": PAINT, "paint2": PAINT2, "paint_page": PAINT_PAGE, "sword": SWORD, "sword_duo": SWORD_DUO, "fly": FLY, "turns": TURNS, "brawl": BRAWL, "dress": DRESS,
            "runway": RUNWAY, "turn": TURN, "tennis": TENNIS, "tennis_move": TENNIS_MOVE, "place": PLACE,
            "sp_run": SP_RUN, "sp_kick": SP_KICK, "tennis_duo": TENNIS_DUO,
            "tennis_flick": TENNIS_FLICK, "volley": VOLLEY, "volley_duo": VOLLEY_DUO, "kart": KART,
            "kart_duo": KART_DUO, "arcade_whack": ARCADE_WHACK, "arcade_slice": ARCADE_SLICE, "arcade_wall": ARCADE_WALL,
-           "arcade_catch": ARCADE_CATCH, "arcade_flap": ARCADE_FLAP, "arcade_keepup": ARCADE_KEEPUP, "arcade_duo": ARCADE_DUO,
+           "arcade_catch": ARCADE_CATCH, "arcade_flap": ARCADE_FLAP, "arcade_hoops": ARCADE_HOOPS, "arcade_duo": ARCADE_DUO,
            "space": SPACE, "space_duo": SPACE_DUO, "space_fly": SPACE_FLY, "space_fly_duo": SPACE_FLY_DUO,
            "fairy": FAIRY, "fairy_duo": FAIRY_DUO, "box": BOX}
 TRANSITION_S = 0.25
@@ -767,12 +796,6 @@ def arm_keys(side, keys):
     return arm
 
 
-def sword_cut(start, end, wind=0.35, swing=0.2, hold=0.2):
-    """A sword cut with the right hand: bring it to the start, a fast swing to the end, back to rest."""
-    return arm_keys("right", [(0, None, None), (wind, start, None), (wind + 0.12, start, None),
-                              (wind + 0.12 + swing, end, None), (wind + 0.32 + swing + hold, end, None), (1.3, None, None)])
-
-
 def punch(side, to_wrist, to_elbow, extend=0.15):
     """A punch: the fist comes up to the chin (guard), shoots out to `to_wrist` in `extend` seconds, comes back to the
     guard, then the arm drops to rest. Metres, x > 0 = the player's left, z < 0 = toward the camera."""
@@ -881,14 +904,82 @@ def shield_hold(wrist, elbow, hold=1.2):
     return arm_keys("left", [(0, None, None), (0.35, wrist, elbow), (0.35 + hold, wrist, elbow), (1.8, None, None)])
 
 
+# Shpata! (the overhaul of 2026-11-24): the sword in the right hand, held ready in front of the belly between moves, the
+# shield on the left. Every move starts and ends at the ready pose (a segment's arm isn't blended into the next one's),
+# winds up slowly or upward (DuelMoves: a quick move up is the sword being raised, slower than 2.6 torso lengths a second
+# is the hand moving) and goes back to the ready slowly (the way back after a cut isn't one). A torso is ~0.47 m here.
+SWORD_READY = ((-0.16, 1.12, -0.32), (-0.27, 1.13, -0.08))   # the right wrist and elbow (metres)
+
+
+def sword_move(keys, left=None):
+    """The sword hand from the ready pose through `keys` [(time s, wrist, elbow or None)]; `left`: the shield hand's
+    keys (resting if none)."""
+    return both(arm_keys("right", [(0, *SWORD_READY), *keys]), arm_keys("left", left or [(0, None, None)]))
+
+
+def slash(start, end, wind=1.0, swing=0.18, hold=0.2, back=0.8):
+    """A slash: the sword wound up slowly to `start`, swung fast to `end`, held a moment, brought back to the ready."""
+    t1 = wind
+    t2 = t1 + 0.1
+    t3 = t2 + swing
+    t4 = t3 + hold
+    return sword_move([(t1, start, None), (t2, start, None), (t3, end, None), (t4, end, None), (t4 + back, *SWORD_READY)])
+
+
+def chop(wind=0.8, swing=0.2, hold=0.2, back=0.6):
+    """A chop: the sword raised over the head (upward: no cut), brought straight down fast, back to the ready."""
+    up, up_elbow = (-0.12, 1.98, -0.15), (-0.17, 1.70, -0.09)
+    down = (-0.12, 1.05, -0.42)
+    t1 = wind
+    t2 = t1 + 0.12
+    t3 = t2 + swing
+    t4 = t3 + hold
+    return sword_move([(t1, up, up_elbow), (t2, up, up_elbow), (t3, down, None), (t4, down, None), (t4 + back, *SWORD_READY)])
+
+
+def cleave(wind=0.9, swing=0.22, hold=0.2, back=0.7):
+    """A two-handed chop: both hands together on the hilt over the right shoulder (low enough not to be both arms up),
+    then down together in front."""
+    r_up, l_up = (-0.24, 1.66, -0.14), (-0.15, 1.62, -0.16)
+    r_down, l_down = (0.0, 1.02, -0.45), (0.07, 1.0, -0.43)
+    t1 = wind
+    t2 = t1 + 0.1
+    t3 = t2 + swing
+    t4 = t3 + hold
+    return sword_move([(t1, r_up, None), (t2, r_up, None), (t3, r_down, None), (t4, r_down, None), (t4 + back, *SWORD_READY)],
+                      left=[(0, None, None), (t1, l_up, None), (t2, l_up, None), (t3, l_down, None), (t4, l_down, None),
+                            (t4 + back, None, None)])
+
+
+def shield(wrist, elbow, raise_s=0.35, hold=1.0, lower=0.45):
+    """The shield hand raised to `wrist` and held there, then lowered; the sword held ready."""
+    t = raise_s + hold + lower
+    return sword_move([(t, *SWORD_READY)],
+                      left=[(0, None, None), (raise_s, wrist, elbow), (raise_s + hold, wrist, elbow), (t, None, None)])
+
+
+def sword_arms_up(raise_s=0.45, hold=0.9, lower=0.9):
+    """Both arms thrown up (the super) from the ready, held, lowered apart (not a two-handed chop)."""
+    t1 = raise_s
+    t2 = t1 + hold
+    rw, re = (-0.18, 1.95, -0.05), (-0.22, 1.66, -0.02)
+    lw, le = (0.18, 1.95, -0.05), (0.22, 1.66, -0.02)
+    return sword_move([(t1, rw, re), (t2, rw, re), (t2 + lower, *SWORD_READY)],
+                      left=[(0, None, None), (t1, lw, le), (t2, lw, le), (t2 + lower, None, None)])
+
+
 ARM_MOTIONS = {"bowl": bowl_arm, "swipe": swipe_arm, "scratch": scratch_arm, "cross": cross_arms,
-               # Shpata! (sword in the right hand, shield in the left; the screen is a mirror, so the player's left,
+               # Shpata! (sword in the right hand, shield on the left; the screen is a mirror, so the player's left,
                # x > 0, is the screen's left)
-               "cut_right": sword_cut((0.25, 1.45, -0.35), (-0.75, 1.35, -0.35)),
-               "cut_left": sword_cut((-0.75, 1.35, -0.35), (0.25, 1.45, -0.35)),
-               "cut_down": sword_cut((-0.2, 2.0, -0.15), (-0.15, 1.0, -0.5)),
-               "cut_up": sword_cut((-0.15, 1.0, -0.5), (-0.2, 2.0, -0.15)),
-               "shield_over": shield_hold((0.0, 1.95, -0.3), (0.22, 1.75, -0.2)),
+               "sword_ready": sword_move([]),
+               "sword_raise": both(arm_keys("right", [(0, None, None), (0.6, *SWORD_READY)]), arm_keys("left", [(0, None, None)])),
+               "slash_from_left": slash((0.22, 1.58, -0.28), (-0.62, 1.30, -0.40)),
+               "slash_from_right": slash((-0.60, 1.55, -0.30), (0.30, 1.30, -0.40)),
+               "chop": chop(),
+               "cleave": cleave(),
+               "shield_up": shield((0.06, 1.92, -0.22), (0.26, 1.70, -0.10)),
+               "shield_front": shield((0.02, 1.36, -0.42), (0.24, 1.20, -0.20)),
+               "sword_arms_up": sword_arms_up(),
                # Fluturo! (arm length 0.6 m: a straight arm is shoulder + 0.6 m)
                "jab_right": punch("right", (-0.17, 1.44, -0.60), (-0.18, 1.43, -0.30)),
                "jab_left": punch("left", (0.17, 1.44, -0.60), (0.18, 1.43, -0.30)),
@@ -937,8 +1028,6 @@ ARM_MOTIONS = {"bowl": bowl_arm, "swipe": swipe_arm, "scratch": scratch_arm, "cr
                "flick_up": tennis_swing((-0.3, 0.95, -0.15), (-0.3, 1.08, -0.18), swing=0.22),
                "tennis_up": tennis_swing((-0.3, 0.9, 0.0), (-0.25, 1.85, -0.2)),
                "tennis_toss_serve": toss_serve(),
-               "shield_left": shield_hold((0.45, 1.5, -0.35), (0.36, 1.2, -0.25)),
-               "shield_right": shield_hold((-0.32, 1.48, -0.38), (0.02, 1.28, -0.3)),
                # Pikturo! (HUD pixels, easel_hand): hold on the blue pot long enough to pick it, then back down
                "paint_pick": hand_path("right", [(0, None), (0.7, (1560, 620)), (1.9, (1560, 620)), (2.6, None)], easel_hand),
                # the easy way: up to the circle's start, a stop there (the brush goes down), one slow circle, a stop, down
@@ -1176,9 +1265,10 @@ ARM_MOTIONS.update({
 })
 
 
-# Lunapark! (2026-11-09). A booth's stage: torso lengths from the hips on the mirrored screen (x to the screen's right), y
-# up; the game's hand point is the wrist pushed 30 % of the forearm past it (dress_hand puts it there, from the shoulders).
-ARCADE_HOLES = [(-1.25, 2.05), (0.0, 2.35), (1.25, 2.05), (-1.45, 1.15), (1.45, 1.15), (-1.05, 0.25), (1.05, 0.25)]
+# Lunapark! (2026-11-09; Godit! a row of five since 2026-11-22). A booth's stage: torso lengths from the hips on the
+# mirrored screen (x to the screen's right), y up; the game's hand point is the wrist carried on along the arm (ARM_LONGER).
+ARCADE_ROW = (-1.2, -0.6, 0.0, 0.6, 1.2)     # WhackRules.Holes
+ARCADE_LINE = 0.55                            # WhackRules.TableY
 
 
 def arcade_path(side, keys):
@@ -1186,22 +1276,24 @@ def arcade_path(side, keys):
     return dress_path(side, [(t, None if p is None else (p[0], p[1] - 1.0)) for t, p in keys], longer=ARM_LONGER)
 
 
-def arcade_peck(start, hole, taps=3):
-    """Pecks at a hole: in, out toward the body, in again (each time from outside: it bonks)."""
-    hx, hy = ARCADE_HOLES[hole]
-    ax, ay = hx * 0.55, hy * 0.6 + 0.45                       # out: toward the chest
-    keys = [(start, (ax, ay))]
-    t = start
-    for _ in range(taps):
-        keys += [(t + 0.28, (hx, hy)), (t + 0.5, (ax, ay))]
-        t += 0.55
-    return keys
+def arcade_strike(start, hole):
+    """A strike on a hole of the row: the hand up over it, down past the line, back up (0.6 s)."""
+    hx = ARCADE_ROW[hole]
+    up, down = ARCADE_LINE + 0.5, ARCADE_LINE - 0.35
+    return [(start, (hx, up)), (start + 0.16, (hx, up)), (start + 0.34, (hx, down)), (start + 0.56, (hx, up))]
 
 
 def arcade_whack():
-    left = [(0.0, None)] + arcade_peck(0.25, 3) + arcade_peck(2.25, 0) + arcade_peck(4.25, 5) + arcade_peck(6.25, 1) + [(7.95, None)]
-    right = [(0.0, None)] + arcade_peck(1.25, 6) + arcade_peck(3.25, 4) + arcade_peck(5.25, 2) + [(7.0, None), (7.95, None)]
-    return both(arcade_path("left", left), arcade_path("right", right))
+    left = [(0.0, None)]
+    right = [(0.0, None)]
+    t = 0.3
+    for k, hole in enumerate((0, 3, 1, 4, 2, 0, 3, 1, 4, 2, 1, 3)):
+        hand = left if ARCADE_ROW[hole] < 0 or ARCADE_ROW[hole] == 0 and k % 2 == 0 else right
+        hand += arcade_strike(t, hole)
+        t += 0.62
+    left.append((7.95, None))
+    right.append((7.95, None))
+    return both(arcade_path("left", sorted(left, key=lambda k: k[0])), arcade_path("right", sorted(right, key=lambda k: k[0])))
 
 
 def arcade_slice():
@@ -1232,12 +1324,20 @@ def arcade_flap(period=0.66, down=0.2):
     return m
 
 
-def arcade_keepup():
-    def m(t):
-        bob = 0.08 * math.sin(2 * math.pi * 1.2 * t)
-        return {"left_wrist": (0.16, 1.72 + bob, -0.2), "left_elbow": (0.3, 1.42 + bob * 0.5, -0.1),
-                "right_wrist": (-0.16, 1.72 + bob, -0.2), "right_elbow": (-0.3, 1.42 + bob * 0.5, -0.1)}
-    return m
+def arcade_hoops(period=1.0):
+    """Set shots: both hands from the chest up over the head in a quarter second, held a moment, down again."""
+    def hands(t):
+        u = t % period
+        if u < 0.25:
+            k = smoothstep(u / 0.25)
+        elif u < 0.45:
+            k = 1.0
+        else:
+            k = 1.0 - smoothstep((u - 0.45) / 0.4)
+        y_w, y_e = 1.08 + (1.86 - 1.08) * k, 1.12 + (1.5 - 1.12) * k
+        return {"left_wrist": (0.12, y_w, -0.25 + 0.1 * k), "left_elbow": (0.3, y_e, -0.12),
+                "right_wrist": (-0.12, y_w, -0.25 + 0.1 * k), "right_elbow": (-0.3, y_e, -0.12)}
+    return hands
 
 
 ARM_MOTIONS.update({
@@ -1246,7 +1346,7 @@ ARM_MOTIONS.update({
     "arcade_slice": arcade_slice(),
     "arcade_y": lambda t: {**arm_angles("left", 150, 155), **arm_angles("right", 150, 155)},
     "arcade_flap": arcade_flap(),
-    "arcade_keepup": arcade_keepup(),
+    "arcade_hoops": arcade_hoops(),
 })
 
 
@@ -1423,6 +1523,15 @@ def lightning_points(side, mid=960):
 ARM_MOTIONS["wand_circle"] = wand_circle("right")
 ARM_MOTIONS["wand_bolt_left"] = wand_follow("left", lightning_points(-1), 2.2)
 ARM_MOTIONS["wand_bolt_right"] = wand_follow("right", lightning_points(1), 2.2)
+
+
+# Whole-body offsets (dx, dy) in metres over time (lost in 5bc17ca, which kept its use: "sway" and "tiptoe" crashed).
+BODY_MOTIONS = {
+    "sway": lambda t: (0.06 * math.sin(2 * math.pi * 0.5 * t), 0.0),
+    "tiptoe": lambda t: (0.0, 0.04 * smoothstep(t / 0.6) * (1 - smoothstep((t - 1.2) / 0.6))),
+    # Kap!'s steps from side to side (its definition was lost too: rebuilt from the script list, "a 3 s sway")
+    "arcade_steps": lambda t: (0.45 * math.sin(2 * math.pi * t / 3.0), 0.0),
+}
 
 
 def body_at(state, jump_y, arm=None):

@@ -1,0 +1,227 @@
+<?xml version="1.0" encoding="utf-8"?>
+<test-run id="2" testcasecount="7" result="Passed" total="7" passed="7" failed="0" inconclusive="0" skipped="0" asserts="0" engine-version="3.5.0.0" clr-version="4.0.30319.42000" start-time="2026-11-21 12:33:21Z" end-time="2026-11-21 12:35:15Z" duration="114.3709369">
+  <test-suite type="TestSuite" id="1148" name="Tundu" fullname="Tundu" runstate="Runnable" testcasecount="62" result="Passed" start-time="2026-11-21 12:33:21Z" end-time="2026-11-21 12:35:15Z" duration="114.370937" total="7" passed="7" failed="0" inconclusive="0" skipped="0" asserts="0">
+    <properties>
+      <property name="platform" value="PlayMode" />
+    </properties>
+    <test-suite type="Assembly" id="1065" name="MoveIt.Games.Paint.PlayTests.dll" fullname="D:/Projects/moveit/unity/MoveItGames/Library/ScriptAssemblies/MoveIt.Games.Paint.PlayTests.dll" runstate="Runnable" testcasecount="7" result="Passed" start-time="2026-11-21 12:33:21Z" end-time="2026-11-21 12:35:15Z" duration="114.358333" total="7" passed="7" failed="0" inconclusive="0" skipped="0" asserts="0">
+      <properties>
+        <property name="_PID" value="20632" />
+        <property name="_APPDOMAIN" value="Unity Child Domain" />
+        <property name="platform" value="PlayMode" />
+        <property name="EditorOnly" value="False" />
+      </properties>
+      <test-suite type="TestSuite" id="1066" name="MoveIt" fullname="MoveIt" runstate="Runnable" testcasecount="7" result="Passed" start-time="2026-11-21 12:33:21Z" end-time="2026-11-21 12:35:15Z" duration="114.345260" total="7" passed="7" failed="0" inconclusive="0" skipped="0" asserts="0">
+        <properties />
+        <test-suite type="TestSuite" id="1067" name="Games" fullname="MoveIt.Games" runstate="Runnable" testcasecount="7" result="Passed" start-time="2026-11-21 12:33:21Z" end-time="2026-11-21 12:35:15Z" duration="114.328403" total="7" passed="7" failed="0" inconclusive="0" skipped="0" asserts="0">
+          <properties />
+          <test-suite type="TestSuite" id="1068" name="Paint" fullname="MoveIt.Games.Paint" runstate="Runnable" testcasecount="7" result="Passed" start-time="2026-11-21 12:33:21Z" end-time="2026-11-21 12:35:15Z" duration="114.313852" total="7" passed="7" failed="0" inconclusive="0" skipped="0" asserts="0">
+            <properties />
+            <test-suite type="TestSuite" id="1069" name="Tests" fullname="MoveIt.Games.Paint.Tests" runstate="Runnable" testcasecount="7" result="Passed" start-time="2026-11-21 12:33:21Z" end-time="2026-11-21 12:35:15Z" duration="114.295548" total="7" passed="7" failed="0" inconclusive="0" skipped="0" asserts="0">
+              <properties />
+              <test-suite type="TestFixture" id="1057" name="PaintGameTests" fullname="MoveIt.Games.Paint.Tests.PaintGameTests" classname="MoveIt.Games.Paint.Tests.PaintGameTests" runstate="Runnable" testcasecount="7" result="Passed" start-time="2026-11-21 12:33:21Z" end-time="2026-11-21 12:35:15Z" duration="114.277444" total="7" passed="7" failed="0" inconclusive="0" skipped="0" asserts="0">
+                <properties />
+                <test-case id="1063" name="AColouringPage_ThePaintStaysInsideTheLines_AndTheAreaFillsUp" fullname="MoveIt.Games.Paint.Tests.PaintGameTests.AColouringPage_ThePaintStaysInsideTheLines_AndTheAreaFillsUp" methodname="AColouringPage_ThePaintStaysInsideTheLines_AndTheAreaFillsUp" classname="MoveIt.Games.Paint.Tests.PaintGameTests" runstate="Runnable" seed="954723018" result="Passed" start-time="2026-11-21 12:33:21Z" end-time="2026-11-21 12:33:34Z" duration="13.484274" asserts="0">
+                  <properties>
+                    <property name="_JOINTYPE" value="UnityCombinatorial" />
+                    <property name="Timeout" value="90000" />
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                  <output><![CDATA[[MotionSystem] Listening for motion data on UDP port 5005
+[Paint] Ready: 6 colouring pages, paper 1056x792, Strokes
+[MotionSystem] Listening for motion data on UDP port 5012
+[Paint] Sheet 01_dino: 11 areas, 9 to colour
+[Test] dino page: 11 areas, 9 to colour, volcano 38605 px
+[Gesture] PlayerFound  lane=0 lateral=0.00 vertical=0.00
+[Gesture] Calibrated  lane=0 lateral=0.00 vertical=0.00
+[Paint] Stroke starts at (829.80, 113.52) (Marker, colour 0, right hand, arrived by Stop)
+[Paint] Stroke settles as Curve (7 corners): 267 points, 1721 px, a rest
+[Paint] Area 4 is done (1 of 9)
+[Perf] Paint: 59.1 fps (target 60, 1.4% missed), worst 54 ms, 1.5% over 20 ms, 0.8% over 34 ms | main 2.9 ms, present wait 0.0 ms, render 3.0 ms, GPU 0.1 ms | GC 1, managed 883 MB, native 736 MB
+[Gesture] PlayerLost  lane=0 lateral=0.00 vertical=0.00
+]]></output>
+                </test-case>
+                <test-case id="1058" name="BrushStrokes_TheDefault_TheCircleSettlesRound_TheLineStraight" fullname="MoveIt.Games.Paint.Tests.PaintGameTests.BrushStrokes_TheDefault_TheCircleSettlesRound_TheLineStraight" methodname="BrushStrokes_TheDefault_TheCircleSettlesRound_TheLineStraight" classname="MoveIt.Games.Paint.Tests.PaintGameTests" runstate="Runnable" seed="591083994" result="Passed" start-time="2026-11-21 12:33:34Z" end-time="2026-11-21 12:33:55Z" duration="20.716699" asserts="0">
+                  <properties>
+                    <property name="_JOINTYPE" value="UnityCombinatorial" />
+                    <property name="Timeout" value="90000" />
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                  <output><![CDATA[[MotionSystem] Listening for motion data on UDP port 5005
+[Paint] Ready: 6 colouring pages, paper 1056x792, Strokes
+[MotionSystem] Listening for motion data on UDP port 5012
+[Gesture] PlayerFound  lane=0 lateral=0.00 vertical=0.00
+[Gesture] Calibrated  lane=0 lateral=0.00 vertical=0.00
+[Perf] Paint: 57.0 fps (target 60, 0.9% missed), worst 466 ms, 1.1% over 20 ms, 0.4% over 34 ms | main 3.1 ms, present wait 0.0 ms, render 3.2 ms, GPU 0.1 ms | GC 2, managed 878 MB, native 748 MB
+[Paint] Colour 6
+[Paint] Stroke starts at (772.87, 429.87) (Marker, colour 6, right hand, arrived by Stop)
+[Paint] Stroke settles as Circle: 140 points, 939 px, a rest
+[Paint] Stroke starts at (265.33, 618.94) (Marker, colour 6, right hand, arrived by Stop)
+[Paint] Stroke settles as Line: 66 points, 364 px, a rest
+[Perf] Paint: 59.4 fps (target 60, 2.4% missed), worst 33 ms, 2.4% over 20 ms, 0.0% over 34 ms | main 2.8 ms, present wait 0.0 ms, render 2.9 ms, GPU 0.1 ms | GC 0, managed 929 MB, native 751 MB
+[Gesture] PlayerLost  lane=0 lateral=0.00 vertical=0.00
+[Test] settled as: Circle, Line
+[Test] the settled circle's paint is 0.3 px (RMS) off a perfect circle
+[Test] the settled line's paint is 0.4 px (RMS) off a straight line
+]]></output>
+                </test-case>
+                <test-case id="1061" name="BrushStrokesTwoHands_TheRightHandDraws_TheLeftIsTheSwitch_TheStrokesSettleClean" fullname="MoveIt.Games.Paint.Tests.PaintGameTests.BrushStrokesTwoHands_TheRightHandDraws_TheLeftIsTheSwitch_TheStrokesSettleClean" methodname="BrushStrokesTwoHands_TheRightHandDraws_TheLeftIsTheSwitch_TheStrokesSettleClean" classname="MoveIt.Games.Paint.Tests.PaintGameTests" runstate="Runnable" seed="1250420274" result="Passed" start-time="2026-11-21 12:33:55Z" end-time="2026-11-21 12:34:15Z" duration="20.037193" asserts="0">
+                  <properties>
+                    <property name="_JOINTYPE" value="UnityCombinatorial" />
+                    <property name="Timeout" value="90000" />
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                  <output><![CDATA[[MotionSystem] Listening for motion data on UDP port 5005
+[Paint] Ready: 6 colouring pages, paper 1056x792, Strokes
+[MotionSystem] Listening for motion data on UDP port 5012
+[Paint] Way: StrokesTwoHands
+[Gesture] PlayerFound  lane=0 lateral=0.00 vertical=0.00
+[Gesture] Calibrated  lane=0 lateral=0.00 vertical=0.00
+[Perf] Paint: 57.2 fps (target 60, 1.2% missed), worst 435 ms, 1.7% over 20 ms, 0.5% over 34 ms | main 3.1 ms, present wait 0.0 ms, render 3.2 ms, GPU 0.1 ms | GC 2, managed 889 MB, native 775 MB
+[Paint] Colour 6
+[Paint] Stroke starts at (764.86, 434.04) (Marker, colour 6, right hand, the switch)
+[Paint] Stroke settles as Circle: 149 points, 958 px, the brush lifted
+[Paint] Stroke starts at (261.58, 619.61) (Marker, colour 6, right hand, the switch)
+[Paint] Stroke settles as Line: 79 points, 386 px, the brush lifted
+[Perf] Paint: 59.3 fps (target 60, 2.2% missed), worst 31 ms, 2.2% over 20 ms, 0.0% over 34 ms | main 2.8 ms, present wait 0.0 ms, render 3.0 ms, GPU 0.1 ms | GC 0, managed 933 MB, native 777 MB
+[Gesture] PlayerLost  lane=0 lateral=0.00 vertical=0.00
+[Test] settled as: Circle, Line
+]]></output>
+                </test-case>
+                <test-case id="1062" name="CameraMode_ShowsTheCameraPictureAndPaintsOverIt" fullname="MoveIt.Games.Paint.Tests.PaintGameTests.CameraMode_ShowsTheCameraPictureAndPaintsOverIt" methodname="CameraMode_ShowsTheCameraPictureAndPaintsOverIt" classname="MoveIt.Games.Paint.Tests.PaintGameTests" runstate="Runnable" seed="1864285588" result="Passed" start-time="2026-11-21 12:34:15Z" end-time="2026-11-21 12:34:32Z" duration="17.069282" asserts="0">
+                  <properties>
+                    <property name="_JOINTYPE" value="UnityCombinatorial" />
+                    <property name="Timeout" value="90000" />
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                  <output><![CDATA[[MotionSystem] Listening for motion data on UDP port 5005
+[Paint] Ready: 6 colouring pages, paper 1056x792, Strokes
+[MotionSystem] Listening for motion data on UDP port 5012
+[CameraFeed] Listening for camera frames on UDP port 5016
+[Paint] Mode Camera
+[Gesture] PlayerFound  lane=0 lateral=0.00 vertical=0.00
+[Gesture] Calibrated  lane=0 lateral=0.00 vertical=0.00
+[Paint] Colour 6
+[Paint] Stroke starts at (755.56, 460.21) (Marker, colour 6, right hand, arrived by Stop)
+[Perf] Paint: 57.2 fps (target 60, 0.7% missed), worst 445 ms, 0.7% over 20 ms, 0.3% over 34 ms | main 3.5 ms, present wait 0.0 ms, render 3.1 ms, GPU 0.1 ms | GC 2, managed 890 MB, native 790 MB
+[Paint] Stroke settles as Circle: 140 points, 705 px, a rest
+[Paint] Stroke starts at (522.11, 551.93) (Marker, colour 6, right hand, arrived by Stop)
+[Paint] Stroke settles as Line: 62 points, 255 px, a rest
+[Gesture] PlayerLost  lane=0 lateral=0.00 vertical=0.00
+[Test] camera feed 31 fps, decode 1.2 ms, crop (x:0.36, y:0.27, width:1.06, height:0.55)
+[Paint] Mode Paper
+]]></output>
+                </test-case>
+                <test-case id="1064" name="EveryTool_OnTheDinoPage_APhoto_AndAFinishedPicture" fullname="MoveIt.Games.Paint.Tests.PaintGameTests.EveryTool_OnTheDinoPage_APhoto_AndAFinishedPicture" methodname="EveryTool_OnTheDinoPage_APhoto_AndAFinishedPicture" classname="MoveIt.Games.Paint.Tests.PaintGameTests" runstate="Runnable" seed="1969055642" result="Passed" start-time="2026-11-21 12:34:32Z" end-time="2026-11-21 12:34:37Z" duration="5.274552" asserts="0">
+                  <properties>
+                    <property name="_JOINTYPE" value="UnityCombinatorial" />
+                    <property name="Timeout" value="60000" />
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                  <output><![CDATA[[MotionSystem] Listening for motion data on UDP port 5005
+[Paint] Ready: 6 colouring pages, paper 1056x792, Strokes
+[Perf] Paint: 56.6 fps (target 60, 2.6% missed), worst 476 ms, 2.6% over 20 ms, 0.2% over 34 ms | main 3.2 ms, present wait 0.0 ms, render 2.9 ms, GPU 0.1 ms | GC 1, managed 978 MB, native 789 MB
+[MotionSystem] Listening for motion data on UDP port 5012
+[Paint] Sheet 01_dino: 11 areas, 9 to colour
+[Paint] Colour 4
+[Paint] Area 2 is done (1 of 9)
+[Paint] Fill at (478.00, 232.00) with colour 4: 114530 pixels
+[Paint] Colour 9
+[Paint] Area 4 is done (2 of 9)
+[Paint] Fill at (906.00, 202.00) with colour 9: 38605 pixels
+[Paint] Photo saved: C:/Users/marko/AppData/LocalLow/Tundu/Tundu\Photos\tundu-20261121-133433-206.png
+[Test] photo C:/Users/marko/AppData/LocalLow/Tundu/Tundu\Photos\tundu-20261121-133433-206.png (947 KB)
+[Paint] Colour 3
+[Paint] Area 3 is done (3 of 9)
+[Paint] Fill at (532.00, 44.00) with colour 3: 92431 pixels
+[Paint] Colour 5
+[Paint] Area 5 is done (4 of 9)
+[Paint] Fill at (420.00, 636.00) with colour 5: 18801 pixels
+[Paint] Colour 6
+[Paint] Area 6 is done (5 of 9)
+[Paint] Fill at (700.00, 692.00) with colour 6: 12938 pixels
+[Paint] Colour 7
+[Paint] Area 7 is done (6 of 9)
+[Paint] Fill at (916.00, 412.00) with colour 7: 10793 pixels
+[Paint] Colour 8
+[Paint] Area 8 is done (7 of 9)
+[Paint] Fill at (124.00, 660.00) with colour 8: 10389 pixels
+[Paint] Colour 9
+[Paint] Area 9 is done (8 of 9)
+[Paint] Fill at (60.00, 124.00) with colour 9: 3861 pixels
+[Paint] Colour 10
+[Paint] Area 10 is done (9 of 9)
+[Paint] Picture 0 is finished
+[Paint] Fill at (68.00, 172.00) with colour 10: 2011 pixels
+[Paint] Sheet 02_house: 20 areas, 14 to colour
+[Paint] Sheet 03_fish: 27 areas, 18 to colour
+[Paint] Sheet 04_butterfly: 28 areas, 19 to colour
+[Paint] Sheet 05_rocket: 23 areas, 15 to colour
+[Paint] Sheet 06_cake: 46 areas, 30 to colour
+[Paint] Sheet dark
+[Paint] Sheet blank
+[Paint] Sheet 01_dino: 11 areas, 9 to colour
+]]></output>
+                </test-case>
+                <test-case id="1059" name="TheEasyWay_RaiseAHandAndItPaints_LowerItAndItStops" fullname="MoveIt.Games.Paint.Tests.PaintGameTests.TheEasyWay_RaiseAHandAndItPaints_LowerItAndItStops" methodname="TheEasyWay_RaiseAHandAndItPaints_LowerItAndItStops" classname="MoveIt.Games.Paint.Tests.PaintGameTests" runstate="Runnable" seed="1298646218" result="Passed" start-time="2026-11-21 12:34:37Z" end-time="2026-11-21 12:34:55Z" duration="17.680812" asserts="0">
+                  <properties>
+                    <property name="_JOINTYPE" value="UnityCombinatorial" />
+                    <property name="Timeout" value="90000" />
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                  <output><![CDATA[[MotionSystem] Listening for motion data on UDP port 5005
+[Paint] Ready: 6 colouring pages, paper 1056x792, Strokes
+[MotionSystem] Listening for motion data on UDP port 5012
+[Paint] Way: Easy
+[Gesture] PlayerFound  lane=0 lateral=0.00 vertical=0.00
+[Gesture] Calibrated  lane=0 lateral=0.00 vertical=0.00
+[Paint] Colour 6
+[Perf] Paint: 55.8 fps (target 60, 2.1% missed), worst 543 ms, 2.3% over 20 ms, 1.1% over 34 ms | main 4.3 ms, present wait 0.0 ms, render 3.3 ms, GPU 0.2 ms | GC 2, managed 1000 MB, native 791 MB
+[Paint] Stroke starts at (762.79, 432.02) (Marker, colour 6, right hand, arrived by Stop)
+[Paint] Stroke ends: 1387 px, tail of 96 stamps wiped
+[Paint] Stroke starts at (254.67, 630.13) (Marker, colour 6, right hand, arrived by Stop)
+[Paint] Stroke ends: 739 px, tail of 81 stamps wiped
+[Perf] Paint: 60.0 fps (target 60, 0.0% missed), worst 20 ms, 0.0% over 20 ms, 0.0% over 34 ms | main 2.4 ms, present wait 0.0 ms, render 3.0 ms, GPU 0.1 ms | GC 1, managed 912 MB, native 792 MB
+[Gesture] PlayerLost  lane=0 lateral=0.00 vertical=0.00
+[Test] painted pixels: 46034, strokes 2
+]]></output>
+                </test-case>
+                <test-case id="1060" name="TwoHands_OneHandPaints_TheOtherIsTheSwitch" fullname="MoveIt.Games.Paint.Tests.PaintGameTests.TwoHands_OneHandPaints_TheOtherIsTheSwitch" methodname="TwoHands_OneHandPaints_TheOtherIsTheSwitch" classname="MoveIt.Games.Paint.Tests.PaintGameTests" runstate="Runnable" seed="1898200995" result="Passed" start-time="2026-11-21 12:34:55Z" end-time="2026-11-21 12:35:15Z" duration="19.993051" asserts="0">
+                  <properties>
+                    <property name="_JOINTYPE" value="UnityCombinatorial" />
+                    <property name="Timeout" value="90000" />
+                    <property name="retryIteration" value="0" />
+                    <property name="repeatIteration" value="0" />
+                  </properties>
+                  <output><![CDATA[[MotionSystem] Listening for motion data on UDP port 5005
+[Paint] Ready: 6 colouring pages, paper 1056x792, Strokes
+[MotionSystem] Listening for motion data on UDP port 5012
+[Paint] Way: TwoHands
+[Gesture] PlayerFound  lane=0 lateral=0.00 vertical=0.00
+[Gesture] Calibrated  lane=0 lateral=0.00 vertical=0.00
+[Paint] Colour 6
+[Perf] Paint: 57.2 fps (target 60, 0.7% missed), worst 442 ms, 0.9% over 20 ms, 0.5% over 34 ms | main 3.0 ms, present wait 0.0 ms, render 3.1 ms, GPU 0.1 ms | GC 2, managed 883 MB, native 790 MB
+[Paint] Stroke starts at (765.79, 428.59) (Marker, colour 6, right hand)
+[Paint] Stroke ends: 924 px
+[Paint] Stroke starts at (271.96, 622.20) (Marker, colour 6, right hand)
+[Paint] Stroke ends: 372 px
+[Perf] Paint: 60.0 fps (target 60, 0.0% missed), worst 19 ms, 0.0% over 20 ms, 0.0% over 34 ms | main 2.3 ms, present wait 0.0 ms, render 2.9 ms, GPU 0.1 ms | GC 0, managed 930 MB, native 793 MB
+[Gesture] PlayerLost  lane=0 lateral=0.00 vertical=0.00
+<b><color=#2EA3FF>MCP-FOR-UNITY</color></b>: [TestRunnerNoThrottle] Restored Interaction Mode after test run.
+Saving results to: C:/Users/marko/AppData/LocalLow/Tundu/Tundu\TestResults.xml
+]]></output>
+                </test-case>
+              </test-suite>
+            </test-suite>
+          </test-suite>
+        </test-suite>
+      </test-suite>
+    </test-suite>
+  </test-suite>
+</test-run>

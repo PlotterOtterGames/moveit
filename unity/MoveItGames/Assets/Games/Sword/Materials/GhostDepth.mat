@@ -8,7 +8,7 @@ Material:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_Name: GhostDepth
-  m_Shader: {fileID: 4800000, guid: 6df899b1851c64c4585a57251adfd4bb, type: 3}
+  m_Shader: {fileID: 4800000, guid: c4775f97dda1b704ea2ccba9bf36caa8, type: 3}
   m_Parent: {fileID: 0}
   m_ModifiedSerializedProperties: 0
   m_ValidKeywords: []
@@ -25,13 +25,16 @@ Material:
     m_TexEnvs: []
     m_Ints: []
     m_Floats:
+    - _Alpha: 0.2
     - _ColorMask: 0
-    - _LineStrength: 0.12
-    - _RimPower: 1.6
+    - _RimPower: 2.4
+    - _StencilComp: 8
+    - _StencilRef: 0
+    - _Wash: 0.55
     - _ZWrite: 1
     m_Colors:
-    - _BaseColor: {r: 0.19, g: 0.78, b: 0.96, a: 0.42}
-    - _Flash: {r: 1, g: 1, b: 1, a: 0}
-    - _RimColor: {r: 0.85, g: 0.96999997, b: 1, a: 0.9}
+    - _FlashColor: {r: 1, g: 1, b: 1, a: 0}
+    - _GhostHead: {r: 0, g: 0, b: 0, a: 0}
+    - _RimColor: {r: 0.86, g: 0.95, b: 1, a: 0.9}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

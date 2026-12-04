@@ -92,20 +92,23 @@ namespace MoveIt.Games.Volley
         /// per choice, the selected row lit with chevrons at its ends, the chosen option a sun-yellow pill;
         /// <paramref name="cups"/> = tournaments won per difficulty (a cup and the count under its pill).
         /// </summary>
-        public void Draw(float centreX, float y, bool camera, int[] cups, Texture cup)
+        public void Draw(float centreX, float y, bool camera, int[] cups, Texture cup) => Draw(centreX, y, camera, cups, cup, HudPaint.Imgui);
+
+        /// <summary>The menu drawn with <paramref name="paint"/>: IMGUI's pieces, or a HUD batch's (2026-11-27).</summary>
+        public void Draw(float centreX, float y, bool camera, int[] cups, Texture cup, HudPaint paint)
         {
             var panel = new Rect(centreX - Width / 2f, y, Width, Height);
             // one plain layer with a sun-yellow edge on top: every layer of IMGUI is a draw of the whole panel, and a
             // rounded one shades every pixel of it (the box's GPU paid ~13 ms a frame for the first version of this
             // screen, 2026-11-07)
-            GameHud.Box(panel, new Color(SportHud.Night.r, SportHud.Night.g, SportHud.Night.b, 0.88f));
-            GameHud.Box(new Rect(panel.x, panel.y, panel.width, 5f), SportHud.Sun);
+            paint.Box(panel, new Color(SportHud.Night.r, SportHud.Night.g, SportHud.Night.b, 0.88f));
+            paint.Box(new Rect(panel.x, panel.y, panel.width, 5f), SportHud.Sun);
             for (int i = 0; i < Rows; i++)
             {
                 var row = (Row)i;
                 bool selected = row == Selected;
                 float ry = y + Top + i * RowHeight;
-                if (selected) SportHud.Rounded(new Rect(panel.x + 12f, ry + 3f, Width - 24f, RowHeight - 6f), new Color(1f, 1f, 1f, 0.1f), 20f);
+                if (selected) paint.Round(new Rect(panel.x + 12f, ry + 3f, Width - 24f, RowHeight - 6f), new Color(1f, 1f, 1f, 0.1f), 20f);
                 string label = row switch
                 {
                     Row.Players => VolleyStrings.PlayersRow,
@@ -113,8 +116,7 @@ namespace MoveIt.Games.Volley
                     Row.Difficulty => VolleyStrings.DifficultyRow,
                     _ => VolleyStrings.ViewRow,
                 };
-                SportHud.Text(new Rect(panel.x + 40f, ry, 250f, RowHeight), label, 32, selected ? SportHud.Sun : new Color(1f, 1f, 1f, 0.85f),
-                              TextAnchor.MiddleLeft, 0f);
+                paint.Text(new Rect(panel.x + 40f, ry, 250f, RowHeight), label, 32, selected ? SportHud.Sun : new Color(1f, 1f, 1f, 0.85f), TextAnchor.MiddleLeft);
                 const float optionsX = 300f, optionsRight = 60f, gap = 14f;
                 float x0 = panel.x + optionsX, span = Width - optionsX - optionsRight;
                 switch (row)
@@ -129,39 +131,35 @@ namespace MoveIt.Games.Volley
                                 VolleyMode.Together => VolleyStrings.TogetherMode,
                                 _ => VolleyStrings.SoloMode,
                             };
-                            Option(Slot(x0, span, gap, 3, k, ry), name, Mode == mode, camera || mode == VolleyMode.Solo);
+                            Option(paint, Slot(x0, span, gap, 3, k, ry), name, Mode == mode, camera || mode == VolleyMode.Solo);
                         }
                         break;
                     case Row.Game:
-                        Option(Slot(x0, span, gap, 2, 0, ry), VolleyStrings.SingleMatch, FormatFor(Mode) == VolleyFormat.Match, true);
-                        Option(Slot(x0, span, gap, 2, 1, ry), VolleyStrings.Tournament, FormatFor(Mode) == VolleyFormat.Tournament, Mode != VolleyMode.Versus);
+                        Option(paint, Slot(x0, span, gap, 2, 0, ry), VolleyStrings.SingleMatch, FormatFor(Mode) == VolleyFormat.Match, true);
+                        Option(paint, Slot(x0, span, gap, 2, 1, ry), VolleyStrings.Tournament, FormatFor(Mode) == VolleyFormat.Tournament, Mode != VolleyMode.Versus);
                         break;
                     case Row.Difficulty:
                         for (int k = 0; k < 3; k++)
                         {
                             var r = Slot(x0, span, gap, 3, k, ry);
                             bool chosen = (int)Difficulty == k, won = cups != null && cups[k] > 0 && cup != null;
-                            Option(r, VolleyStrings.Difficulty((VolleyDifficulty)k), chosen, true, won ? 62f : 0f);
+                            Option(paint, r, VolleyStrings.Difficulty((VolleyDifficulty)k), chosen, true, won ? 62f : 0f);
                             if (!won) continue;
                             // the tournaments won at this difficulty: a little cup and the count at the pill's end
                             var c = new Rect(r.xMax - 66f, r.y + (r.height - 30f) / 2f, 30f, 30f);
-                            var old = GUI.color;
-                            GUI.color = chosen ? SportHud.Night : Color.white;
-                            GUI.DrawTexture(c, cup);
-                            GUI.color = old;
-                            SportHud.Text(new Rect(c.xMax + 2f, r.y, 34f, r.height), cups[k].ToString(), 24, chosen ? SportHud.Night : SportHud.Sun,
-                                          TextAnchor.MiddleLeft, 0f);
+                            paint.Picture(c, cup, chosen ? SportHud.Night : Color.white);
+                            paint.Text(new Rect(c.xMax + 2f, r.y, 34f, r.height), cups[k].ToString(), 24, chosen ? SportHud.Night : SportHud.Sun, TextAnchor.MiddleLeft);
                         }
                         break;
                     default:
-                        for (int k = 0; k < Views; k++) Option(Slot(x0, span, gap, Views, k, ry), VolleyStrings.View(k), View == k, true);
+                        for (int k = 0; k < Views; k++) Option(paint, Slot(x0, span, gap, Views, k, ry), VolleyStrings.View(k), View == k, true);
                         break;
                 }
                 if (selected)
                 {
                     // ← → change this row: arrows at its ends (two characters: the animated chevrons were 24 draws)
-                    SportHud.Text(new Rect(x0 - 50f, ry, 40f, RowHeight), "\u2039", 48, SportHud.Sun, TextAnchor.MiddleCenter, 0f);
-                    SportHud.Text(new Rect(x0 + span + 10f, ry, 40f, RowHeight), "\u203A", 48, SportHud.Sun, TextAnchor.MiddleCenter, 0f);
+                    paint.Text(new Rect(x0 - 50f, ry, 40f, RowHeight), "\u2039", 48, SportHud.Sun, TextAnchor.MiddleCenter);
+                    paint.Text(new Rect(x0 + span + 10f, ry, 40f, RowHeight), "\u203A", 48, SportHud.Sun, TextAnchor.MiddleCenter);
                 }
             }
         }
@@ -174,11 +172,11 @@ namespace MoveIt.Games.Volley
 
         /// <summary>An option's pill: sun-yellow when chosen, dim when it can't be chosen; its text clear of
         /// <paramref name="rightInset"/> px at its right end (a cup).</summary>
-        static void Option(Rect r, string text, bool chosen, bool usable, float rightInset = 0f)
+        static void Option(HudPaint paint, Rect r, string text, bool chosen, bool usable, float rightInset = 0f)
         {
-            if (chosen) SportHud.Rounded(r, SportHud.Sun, r.height / 2f);   // (the others: their text only, a draw less each)
+            if (chosen) paint.Round(r, SportHud.Sun, r.height / 2f);   // (the others: their text only, a draw less each)
             var colour = chosen ? SportHud.Night : new Color(1f, 1f, 1f, usable ? 0.8f : 0.28f);
-            SportHud.Text(new Rect(r.x, r.y, r.width - rightInset, r.height), text, 28, colour, TextAnchor.MiddleCenter, 0f);
+            paint.Text(new Rect(r.x, r.y, r.width - rightInset, r.height), text, 28, colour, TextAnchor.MiddleCenter);
         }
     }
 }

@@ -7,6 +7,7 @@ Writes unity/MoveItGames/Assets/Games/Fairy/Art/fairy_ui.png + fairy_ui.json (na
     rune_swipe, rune_vee, rune_peak, rune_circle, rune_bolt, rune_heart   the six shapes (white strokes, plum outline)
     bubble        a soap bubble (white: tinted with a shape's colour; the creatures' bubbles and the spellbook's)
     heart, heart_empty, star, star_empty, crown, crystal, alert, ring, dot, glow, white, panel, capsule
+    star_white    the star in white (tinted: the sparkles in a wand's or a spell's colour)
     spell_lightning, spell_rainbow, spell_shield, spell_seeds, spell_burst, spell_freeze, spell_heal   the spells
     wand, wand_blue   the magic wand drawn where a player points (its star's middle at 0.27, 0.27 of the picture: the point
                       it points at), leaning like a mouse pointer; player 2's with a blue star (2026-11-16)
@@ -114,7 +115,11 @@ def stars():
             shade_radius=0.3)
     q = cell("star_empty", 96)
     q.shape(star_pts(0.0, 0.06, 0.92, inner=0.48, round_=1.0), color=hexc("#3A2E5C"), outline=0.09)
-    return [p, q]
+    # the same star in white, for the sparkles in a wand's or a spell's colour (the gold one tinted blue came out olive
+    # or brown: 2026-11-21)
+    w = cell("star_white", 96)
+    w.shape(star_pts(0.0, 0.06, 0.92, inner=0.48, round_=1.0), color=WHITE, outline=0.09, shade=0.3, shade_radius=0.3)
+    return [p, q, w]
 
 
 def crown():

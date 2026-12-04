@@ -28,6 +28,23 @@ namespace MoveIt.Motion
         GUIStyle _label, _box;
         bool _visible = true;
 
+        /// <summary>
+        /// The mirror's quads (its background, the bones, the joints, the gesture lines, the lit edges) collected into one
+        /// mesh and drawn once a frame (Resources/MoveItOverlayQuads.shader), as IMGUI would have drawn them one by one: ~35
+        /// draw calls a frame with someone in view, each ~0.16 ms of the box's render thread and some of its main thread
+        /// (2026-11-26). The same colours (as given, like IMGUI's tint of its white texture) and order. PerfLab's
+        /// <c>mirrorbatch=0</c> draws them with IMGUI again, to compare.
+        /// </summary>
+        public static bool Batched = true;
+
+        static Material _quadMaterial;
+        static bool _quadShaderMissing;
+        Mesh _quads;
+        readonly List<Vector3> _quadVerts = new List<Vector3>(320);
+        readonly List<Color32> _quadColours = new List<Color32>(320);
+        readonly List<int> _quadTris = new List<int>(480);
+        bool _batch;
+
         /// <summary>Full-screen skeleton (camera test) or the small mirror in the corner (menus and games).</summary>
         public bool FullScreen
         {
@@ -41,6 +58,25 @@ namespace MoveIt.Motion
         {
             get => cornerSize;
             set => cornerSize = Mathf.Clamp(value, 0.1f, 0.5f);
+        }
+
+        /// <summary>Where the corner mirror is on a screen 1080 high and <paramref name="w"/> wide (the space OnGUI draws
+        /// in), for a HUD that keeps clear of it; empty while the overlay is hidden or full-screen.</summary>
+        public Rect CornerRect(float w) => _visible && !fullScreen ? Corner(w, Aspect) : Rect.zero;
+
+        static float Aspect
+        {
+            get
+            {
+                var system = MotionSystem.Instance;
+                return system != null && system.ActiveBody != null ? system.ActiveBody.Aspect : 16f / 9f;
+            }
+        }
+
+        Rect Corner(float w, float aspect)
+        {
+            const float h = 1080f;
+            return new Rect(w - h * cornerSize * aspect - 20, h - h * cornerSize - 20, h * cornerSize * aspect, h * cornerSize);
         }
 
         /// <summary>Show or hide the overlay (F1 toggles it too).</summary>
@@ -66,6 +102,11 @@ namespace MoveIt.Motion
             if (gestures != null) gestures.OnGesture -= LogGesture;
         }
 
+        void OnDestroy()
+        {
+            if (_quads != null) Destroy(_quads);
+        }
+
         void LogGesture(Gesture g)
         {
             _log.Insert(0, $"{Time.time,7:0.00}s  {g}");
@@ -81,20 +122,20 @@ namespace MoveIt.Motion
         void OnGUI()
         {
             if (!_visible) return;
+            // nothing here takes input: every piece only draws, and IMGUI draws only on the repaint (the remote's key
+            // events reach every OnGUI too)
+            if (Event.current.type != EventType.Repaint) return;
             float scale = Screen.height / 1080f;
             GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1f));
             float w = Screen.width / scale, h = 1080f;
             EnsureStyles();
 
             var system = MotionSystem.Instance;
-            float aspect = system != null && system.ActiveBody != null ? system.ActiveBody.Aspect : 16f / 9f;
-            Rect view = fullScreen
-                ? FitAspect(new Rect(0, 0, w, h), aspect)
-                : new Rect(w - h * cornerSize * aspect - 20, h - h * cornerSize - 20, h * cornerSize * aspect, h * cornerSize);
+            float aspect = Aspect;
+            Rect view = fullScreen ? FitAspect(new Rect(0, 0, w, h), aspect) : Corner(w, aspect);
 
-            GUI.color = new Color(0, 0, 0, fullScreen ? 0.85f : 0.55f);
-            GUI.DrawTexture(view, Texture2D.whiteTexture);
-            GUI.color = Color.white;
+            _batch = Batched && QuadMaterial() != null;
+            Fill(view, new Color(0, 0, 0, fullScreen ? 0.85f : 0.55f));
 
             if (system != null)
             {
@@ -107,12 +148,87 @@ namespace MoveIt.Motion
                     bool beforeRound = !gestures.IsCalibrated || Time.frameCount - gestures.PlacementShownFrame <= 2;
                     DrawEdges(view, (beforeRound ? gestures.Placement : gestures.InPlay).Edges);
                 }
-                if (!system.IsConnected)
-                    GUI.Label(new Rect(view.x + 10, view.y + view.height / 2 - 20, view.width - 20, 40),
-                        fullScreen ? "Waiting for motion service on UDP 5005...  (python main.py --preview)" : "no motion service", _label);
             }
+            FlushQuads();   // the quads under the words, as they came
+
+            if (system != null && !system.IsConnected)
+                GUI.Label(new Rect(view.x + 10, view.y + view.height / 2 - 20, view.width - 20, 40),
+                    fullScreen ? "Waiting for motion service on UDP 5005...  (python main.py --preview)" : "no motion service", _label);
 
             if (fullScreen && showStats) DrawStats(system);
+        }
+
+        static Material QuadMaterial()
+        {
+            if (_quadMaterial != null || _quadShaderMissing) return _quadMaterial;
+            var shader = Resources.Load<Shader>("MoveItOverlayQuads");
+            if (shader == null || !shader.isSupported)
+            {
+                _quadShaderMissing = true;   // IMGUI draws them, as before
+                return null;
+            }
+            _quadMaterial = new Material(shader) { name = "Skeleton mirror", hideFlags = HideFlags.HideAndDontSave };
+            return _quadMaterial;
+        }
+
+        /// <summary>A rectangle in OnGUI's space (1080 high) in one colour: collected for the batch, or IMGUI's tinted white
+        /// texture.</summary>
+        void Fill(Rect r, Color colour)
+        {
+            if (!_batch)
+            {
+                GUI.color = colour;
+                GUI.DrawTexture(r, Texture2D.whiteTexture);
+                GUI.color = Color.white;
+                return;
+            }
+            AddQuad(new Vector2(r.xMin, r.yMin), new Vector2(r.xMax, r.yMin), new Vector2(r.xMax, r.yMax), new Vector2(r.xMin, r.yMax), colour);
+        }
+
+        void AddQuad(Vector2 a, Vector2 b, Vector2 c, Vector2 d, Color colour)
+        {
+            int n = _quadVerts.Count;
+            _quadVerts.Add(a);
+            _quadVerts.Add(b);
+            _quadVerts.Add(c);
+            _quadVerts.Add(d);
+            Color32 c32 = colour;
+            _quadColours.Add(c32);
+            _quadColours.Add(c32);
+            _quadColours.Add(c32);
+            _quadColours.Add(c32);
+            _quadTris.Add(n);
+            _quadTris.Add(n + 1);
+            _quadTris.Add(n + 2);
+            _quadTris.Add(n);
+            _quadTris.Add(n + 2);
+            _quadTris.Add(n + 3);
+        }
+
+        /// <summary>Draws the collected quads in one call (OnGUI's repaint, with GUI.matrix), as HudBatch does.</summary>
+        void FlushQuads()
+        {
+            if (!_batch || _quadVerts.Count == 0) return;
+            if (_quads == null)
+            {
+                _quads = new Mesh { name = "Skeleton mirror", hideFlags = HideFlags.HideAndDontSave };
+                _quads.MarkDynamic();
+            }
+            _quads.Clear();
+            _quads.SetVertices(_quadVerts);
+            _quads.SetColors(_quadColours);
+            _quads.SetTriangles(_quadTris, 0, false);
+            _quads.bounds = new Bounds(Vector3.zero, new Vector3(1e6f, 1e6f, 10f));
+            if (_quadMaterial.SetPass(0))
+            {
+                GL.PushMatrix();
+                GL.LoadPixelMatrix(0f, Screen.width, Screen.height, 0f);   // IMGUI's screen: y down
+                Graphics.DrawMeshNow(_quads, GUI.matrix);
+                GL.PopMatrix();
+            }
+            _quadVerts.Clear();
+            _quadColours.Clear();
+            _quadTris.Clear();
         }
 
         void DrawStats(MotionSystem system)
@@ -167,26 +283,31 @@ namespace MoveIt.Motion
                 if (!body.IsVisible(j, 0.3f)) continue;
                 var p = ToGui(view, body, shown[i]);
                 float s = fullScreen ? 12f : 6f;
-                GUI.color = active ? Color.white : InactiveColor;
-                GUI.DrawTexture(new Rect(p.x - s / 2, p.y - s / 2, s, s), Texture2D.whiteTexture);
+                Fill(new Rect(p.x - s / 2, p.y - s / 2, s, s), active ? Color.white : InactiveColor);
             }
-            GUI.color = Color.white;
         }
 
         void DrawThresholds(Rect view, float aspect)
         {
             float u = gestures.BaselineTorso;
             float x0 = gestures.BaselineX, y0 = gestures.BaselineY;
-            foreach (float x in new[] { x0 - gestures.LaneEnter * u, x0 + gestures.LaneEnter * u })
-            {
-                float gx = view.x + x / aspect * view.width;
-                DrawLine(new Vector2(gx, view.y), new Vector2(gx, view.yMax), ThresholdColor, 2f);
-            }
-            foreach (float y in new[] { y0 + gestures.JumpRise * u, y0, y0 - gestures.CrouchEnter * u })
-            {
-                float gy = view.y + (1f - y) * view.height;
-                DrawLine(new Vector2(view.x, gy), new Vector2(view.xMax, gy), ThresholdColor, y == y0 ? 1f : 2f);
-            }
+            LaneLine(view, aspect, x0 - gestures.LaneEnter * u);
+            LaneLine(view, aspect, x0 + gestures.LaneEnter * u);
+            HeightLine(view, y0 + gestures.JumpRise * u, 2f);
+            HeightLine(view, y0, 1f);
+            HeightLine(view, y0 - gestures.CrouchEnter * u, 2f);
+        }
+
+        void LaneLine(Rect view, float aspect, float x)
+        {
+            float gx = view.x + x / aspect * view.width;
+            DrawLine(new Vector2(gx, view.y), new Vector2(gx, view.yMax), ThresholdColor, 2f);
+        }
+
+        void HeightLine(Rect view, float y, float width)
+        {
+            float gy = view.y + (1f - y) * view.height;
+            DrawLine(new Vector2(view.x, gy), new Vector2(view.xMax, gy), ThresholdColor, width);
         }
 
         /// <summary>
@@ -197,22 +318,29 @@ namespace MoveIt.Motion
         {
             if (edges == PictureEdges.None) return;
             float t = fullScreen ? 12f : 6f;
-            GUI.color = EdgeColor;
-            if ((edges & PictureEdges.Left) != 0) GUI.DrawTexture(new Rect(view.x, view.y, t, view.height), Texture2D.whiteTexture);
-            if ((edges & PictureEdges.Right) != 0) GUI.DrawTexture(new Rect(view.xMax - t, view.y, t, view.height), Texture2D.whiteTexture);
-            if ((edges & PictureEdges.Top) != 0) GUI.DrawTexture(new Rect(view.x, view.y, view.width, t), Texture2D.whiteTexture);
-            if ((edges & PictureEdges.Bottom) != 0) GUI.DrawTexture(new Rect(view.x, view.yMax - t, view.width, t), Texture2D.whiteTexture);
-            GUI.color = Color.white;
+            if ((edges & PictureEdges.Left) != 0) Fill(new Rect(view.x, view.y, t, view.height), EdgeColor);
+            if ((edges & PictureEdges.Right) != 0) Fill(new Rect(view.xMax - t, view.y, t, view.height), EdgeColor);
+            if ((edges & PictureEdges.Top) != 0) Fill(new Rect(view.x, view.y, view.width, t), EdgeColor);
+            if ((edges & PictureEdges.Bottom) != 0) Fill(new Rect(view.x, view.yMax - t, view.width, t), EdgeColor);
         }
 
         static Vector2 ToGui(Rect view, Body body, Vector3 p) =>
             new Vector2(view.x + p.x / body.Aspect * view.width, view.y + (1f - p.y) * view.height);
 
-        static void DrawLine(Vector2 a, Vector2 b, Color color, float width)
+        /// <summary>A bar <paramref name="width"/> wide from a to b: the white texture under a turned GUI.matrix for IMGUI,
+        /// its four corners for the batch (the same turn).</summary>
+        void DrawLine(Vector2 a, Vector2 b, Color color, float width)
         {
             var d = b - a;
             float length = d.magnitude;
             if (length < 0.01f) return;
+            if (_batch)
+            {
+                // the rectangle (0, -width / 2, length, width) turned by d's angle about a: x along d, y across it
+                Vector2 across = new Vector2(-d.y, d.x) * (width / 2f / length);
+                AddQuad(a - across, b - across, b + across, a + across, color);
+                return;
+            }
             var matrix = GUI.matrix;
             GUI.color = color;
             // Rotated inside the 1080-high scale: GUIUtility.RotateAroundPivot takes its pivot in screen pixels, so on any

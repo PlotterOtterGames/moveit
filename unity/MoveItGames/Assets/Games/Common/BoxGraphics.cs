@@ -35,7 +35,8 @@ namespace MoveIt.Games
             public readonly bool Shadows;
             /// <summary>A player in front of the camera keeps the full frame rate (else only the remote does).</summary>
             public readonly bool BodyKeepsFps;
-            /// <summary>"auto" (the full model, lite only if the NPU can't keep up) or "lite".</summary>
+            /// <summary>"auto" (the full model, lite only if the NPU can't keep up; tried again on every scene load), "full" or
+            /// "lite".</summary>
             public readonly string Model;
             /// <summary>Two players: the NPU's landmark runs per second shared by them (30 = they take turns, each ~15
             /// poses a second: the NPU as busy as with one player; 0 = both every frame).</summary>
@@ -51,11 +52,16 @@ namespace MoveIt.Games
             /// <summary>Tundu/Sky's lighter clouds (two octaves of noise, the global keyword TUNDU_LITE) all the time, not
             /// only in a split screen; the text keeps its outlines (<see cref="ApplyLite"/>).</summary>
             public readonly bool LiteSky;
+            /// <summary>Dynamic resolution's floor (<see cref="DynamicResolution"/>): with <see cref="ScreenScale"/>, the
+            /// screen's resolution may step down from <see cref="Scale"/> to this while the GPU can't keep the frame
+            /// rate (0 = a fixed resolution).</summary>
+            public readonly float MinScale;
 
             public Settings(float scale, bool post, int fps, bool shadows = true, bool bodyKeepsFps = true,
                             string model = "auto", float twoPlayerRuns = 30f, float splitScale = 0f, bool screenScale = false,
-                            bool liteSky = false)
+                            bool liteSky = false, float minScale = 0f)
             {
+                MinScale = minScale;
                 Scale = scale;
                 Post = post;
                 Fps = fps;
@@ -77,7 +83,12 @@ namespace MoveIt.Games
         // text a touch softer (docs/hardware.md "Tenis!'s frame on the box")
         public static Settings For(string scene) => scene switch
         {
-            "Runner" or "Sword" => new Settings(0.8f, false, 30, model: "lite", screenScale: true),
+            "Runner" => new Settings(0.8f, false, 30, model: "lite", screenScale: true),
+            // Shpata! (the overhaul of 2026-11-24): Superboks!'s shape (a platform, two chibis with their swords and shields,
+            // the place one mesh lit at the vertices, its halos), so Superboks!'s settings: the full pose model (auto) because
+            // the shield arm and the cuts are hands in front of the body, where lite's wrists jump most; two players' NPU
+            // runs shared and their split screen at 0.6 as Tenis!'s. Not measured on the box yet
+            "Sword" => new Settings(0.75f, false, 30, shadows: false, model: "auto", twoPlayerRuns: 30f, splitScale: 0.6f, screenScale: true),
             // Superboks! (2026-11-18, it replaced Fluturo!): a ring and two chibis, the stage one mesh and its glows; the full
             // pose model (auto: lite only if the NPU can't keep up), because the guard holds the hands in front of the face
             // and chest, where lite's wrists jump most (Zana!'s measurements, docs/hardware.md "Zana!'s wand jumps"). Not
@@ -118,7 +129,9 @@ namespace MoveIt.Games
             // answer in 0.6 % of the frames over the body against lite's 3.3 % (tools/motion/wand_replay.py)
             "Fairy" => new Settings(0.75f, false, 30, shadows: false, model: "auto", twoPlayerRuns: 30f, screenScale: true, liteSky: true),
             // Sporte!: every surface sampling the shadow map cost ~14 ms a frame (the athletes get blob shadows instead),
-            // and up to nine athletes in a full stadium need a little less resolution
+            // and up to nine athletes in a full stadium need a little less resolution. (The sky's lighter clouds were tried
+            // on 2026-11-26: the football's sky is ~7 ms of a frame at the hot box's 200 MHz, but its clouds' four octaves
+            // only ~0.5 ms of it, 14.9 against 15.1 fps: not worth the softer clouds)
             "Sports" => new Settings(0.72f, false, 30, shadows: false, model: "lite", screenScale: true),
             // Vishu!: the camera picture behind the clothes is 640 px wide, so 70 % loses nothing there (the clothes get a
             // touch softer, the labels too since the screen scale: legible); at full size the GPU barely made 30 fps and
@@ -132,11 +145,73 @@ namespace MoveIt.Games
             // needs 18-21 ms of the main thread, so at 60 it ran 34-45 fps with 53-70 % of the frames late, and the
             // skeleton juddered on the TV (a screen recording: a joint stalled or lurched in ~27 % of the moving frames)
             "MotionDebug" => new Settings(1f, false, 30),
-            _ => new Settings(1f, false, 60),  // Bowling, Pikturo!
+            // Pikturo!: the full pose model always (2026-11-21): the hands are the game, and in front of the body full
+            // puts a wrist wrong half as often as lite (docs/hardware.md "Pikturo!'s hands over the body"). On a hot box
+            // (81 °C) at Pikturo!'s 60 fps full's NPU part is 25-31 ms, right at auto's fallback line (31 ms): auto then
+            // dropped to lite now and then, while full kept 30 poses a second with no camera frame skipped (57.6-58.2 fps
+            // against lite's 58.9-59.1)
+            "Paint" => new Settings(1f, false, 60, model: "full"),
+            _ => new Settings(1f, false, 60),  // Bowling
         };
 
         /// <summary>The loaded scene's settings (PerfLab starts from them).</summary>
         public static Settings Current { get; private set; } = For("");
+
+        /// <summary>
+        /// The box's power policy, for measuring (PerfLab's cpumax=, wcpu=, wgpu=): the CPU's top clock in kHz (0 = the
+        /// box's own top) and the kernel power allocator's weights for the CPU and the GPU (1024 = the box's default). Set
+        /// through root (BoxPower.java), so on the development box only. Every scene runs the box as it comes: capping the
+        /// CPU gave the GPU its clock back on a hot box but cost frames, because Unity's main and render threads need the
+        /// CPU's top clocks (docs/hardware.md "Where the box's power goes", 2026-11-28).
+        /// </summary>
+        public readonly struct Power
+        {
+            public readonly int CpuMaxKhz, CpuWeight, GpuWeight;
+
+            public Power(int cpuMaxKhz, int cpuWeight = 1024, int gpuWeight = 1024)
+            {
+                CpuMaxKhz = cpuMaxKhz;
+                CpuWeight = cpuWeight;
+                GpuWeight = gpuWeight;
+            }
+
+            /// <summary>The box as it comes: the CPU up to 1.8 GHz, the CPU and the GPU weighted alike.</summary>
+            public static readonly Power BoxDefault = new Power(0);
+
+            public override string ToString() =>
+                $"CPU top {(CpuMaxKhz > 0 ? $"{CpuMaxKhz / 1000} MHz" : "the box's")}, weights CPU {CpuWeight} GPU {GpuWeight}";
+        }
+
+        /// <summary>PerfLab's say over the power policy: null = the scene's (<see cref="PowerFor"/>).</summary>
+        public static Power? PowerOverride;
+
+        /// <summary>PerfLab's power=off: the box's power settings are left as they are (a script on the box sets them).</summary>
+        public static bool PowerUntouched;
+
+        /// <summary>The power policy for the loaded scene (and the split screen, which draws everything twice).</summary>
+        public static Power PowerFor(string scene, bool split) => Power.BoxDefault;
+
+        static bool _powerChanged;
+
+        /// <summary>Applies the power policy (Android players only, only when it changes: BoxPower keeps the last one).
+        /// The box as it comes needs no call (no root asked for) unless something else was set before.</summary>
+        public static void ApplyPower()
+        {
+            if (Application.platform != RuntimePlatform.Android || PowerUntouched) return;
+            var p = PowerOverride ?? PowerFor(_sceneName, _split);
+            bool asBuilt = p.CpuMaxKhz == 0 && p.CpuWeight == 1024 && p.GpuWeight == 1024;
+            if (asBuilt && !_powerChanged) return;
+            _powerChanged = !asBuilt;
+            try
+            {
+                using var power = new AndroidJavaClass("al.moveit.motion.BoxPower");
+                power.CallStatic("apply", p.CpuMaxKhz, p.CpuWeight, p.GpuWeight);
+            }
+            catch (System.Exception e)
+            {
+                Debug.LogWarning($"[BoxGraphics] Power policy not applied: {e.Message}");
+            }
+        }
 
         /// <summary>
         /// A 60 fps scene nobody uses (no key for <see cref="IdleAfter"/> s, and nobody in front of the camera where
@@ -149,6 +224,24 @@ namespace MoveIt.Games
 
         /// <summary>True while a 60 fps scene runs at <see cref="IdleFps"/> because nobody uses it.</summary>
         public static bool Idle { get; private set; }
+
+        /// <summary>
+        /// True while a 60 fps scene runs at <see cref="IdleFps"/> because its frames can't keep 60 (2026-11-26: on a hot box
+        /// the GPU is held at 200-300 MHz, where Pikturo!'s full-resolution studio or the home screen with someone in view
+        /// take 25-40 ms a frame). Frame pacing then shows them one, two or three refreshes apart, a judder; at 30 they come
+        /// evenly. Judged over <see cref="StruggleWindow"/> s: more than <see cref="StruggleShare"/> of the frames shown at
+        /// least a quarter of a frame late. 60 is tried again after <see cref="StruggleRetry"/> s, then after twice as long
+        /// each time it fails again (up to 8x: a box that stays hot would otherwise judder for 2 s every 22 s); a window
+        /// that keeps 60, or a new scene, starts over.
+        /// </summary>
+        public static bool Struggling { get; private set; }
+        static int _struggles;
+
+        /// <summary>PerfLab set the frame rate itself (fps=): neither idling nor <see cref="Struggling"/> touch it.</summary>
+        public static bool FpsSetElsewhere;
+        public const float StruggleWindow = 2f, StruggleShare = 0.3f, StruggleRetry = 20f;
+        static float _windowStart, _struggleUntil;
+        static int _windowFrames, _windowLate;
 
         static float _lastActive;
         static int _appliedFps;
@@ -167,7 +260,7 @@ namespace MoveIt.Games
 
         /// <summary>The factor of the screen's own resolution the game draws into (1 = all of it).</summary>
         static float ScreenFactor => ScreenOverride > 0f ? ScreenOverride
-            : ScreenOverride < 0f || Current.ScreenScale ? Wanted : 1f;
+            : ScreenOverride < 0f || Current.ScreenScale ? (_dynScale > 0f ? _dynScale : Wanted) : 1f;
 
         /// <summary>The render scale URP should draw at: the scene's (or the split screen's), less whatever the screen's
         /// resolution already takes off.</summary>
@@ -175,6 +268,124 @@ namespace MoveIt.Games
 
         /// <summary>The screen resolution asked for (PerfLab's log).</summary>
         public static string ScreenSize => $"{Mathf.RoundToInt(Native.x * ScreenFactor)}x{Mathf.RoundToInt(Native.y * ScreenFactor)}";
+
+        /// <summary>The factor of the screen's own resolution the game draws into now (PerfLog's line).</summary>
+        public static float ScreenFactorNow => ScreenFactor;
+
+        /// <summary>
+        /// Dynamic resolution (2026-12-03): a 30 fps scene drawn at the screen's own resolution (<see
+        /// cref="Settings.ScreenScale"/>) with a <see cref="Settings.MinScale"/> starts at its <see cref="Settings.Scale"/>.
+        /// When frames come late while the main and render threads finished in time (the GPU is the limit: on a hot box
+        /// the allocator holds it at 200-400 MHz), the screen's resolution steps down by <see cref="DynamicStep"/> (twice
+        /// that when most frames are late), as far as MinScale; the TV's display hardware scales it up, so a step costs no
+        /// copy. After <see cref="_probeWait"/> s of frames on time it steps back up, and a step up that brings late frames
+        /// back is undone and the next one waits twice as long (up to <see cref="ProbeWaitMax"/> s). Off in the split
+        /// screen (its own scale), with PerfLab's res= and with dynres=0.
+        /// </summary>
+        public static class DynamicResolution
+        {
+            public const float Step = 0.05f, Window = 2f, LateShare = 0.06f, QuietShare = 0.02f, ProbeWaitMin = 20f,
+                               ProbeWaitMax = 160f, ProbeHold = 6f, ResizeGrace = 0.6f;
+
+            /// <summary>PerfLab: dynres=0 (off), dynmin= (another floor; 0 = the scene's).</summary>
+            public static bool Off;
+            public static float MinOverride;
+
+            public static float Min => MinOverride > 0f ? MinOverride : Current.MinScale;
+
+            public static bool Active => Application.platform == RuntimePlatform.Android && !Off && Min > 0f &&
+                                         Current.ScreenScale && !_split && ScreenOverride == 0f && Current.Fps == 30;
+        }
+
+        static float _dynScale;   // the factor dynamic resolution has chosen (0 = the scene's own)
+        static float _dynWindowStart, _dynQuietSince, _dynProbeStart, _dynIgnoreUntil, _probeWait = DynamicResolution.ProbeWaitMin;
+        static int _dynFrames, _dynGpuLate, _dynCpuLate;
+        static bool _dynProbing;
+        static readonly FrameTiming[] _dynTiming = new FrameTiming[1];
+
+        /// <summary>Back to the scene's own resolution (a new scene, the split screen, a PerfLab change).</summary>
+        static void ResetDynamic(float now)
+        {
+            _dynScale = 0f;
+            _dynProbing = false;
+            _probeWait = DynamicResolution.ProbeWaitMin;
+            _dynQuietSince = now;
+            _dynWindowStart = now;
+            _dynFrames = _dynGpuLate = _dynCpuLate = 0;
+        }
+
+        /// <summary>One frame of <see cref="DynamicResolution"/> (<see cref="IdleWatch"/>).</summary>
+        static void WatchResolution(float now)
+        {
+            if (!DynamicResolution.Active)
+            {
+                if (_dynScale > 0f)
+                {
+                    ResetDynamic(now);
+                    ApplyScreen();
+                }
+                return;
+            }
+            if (_dynScale <= 0f)
+            {
+                ResetDynamic(now);
+                _dynScale = Wanted;
+            }
+            if (now < _dynIgnoreUntil)   // a resize just happened: its frames don't count
+            {
+                _dynWindowStart = now;
+                _dynFrames = _dynGpuLate = _dynCpuLate = 0;
+                return;
+            }
+            _dynFrames++;
+            if (Time.unscaledDeltaTime > 1.25f / 30f)
+            {
+                // late because of the CPU (a thread that took the whole frame), or of the GPU (PerfLog captures the
+                // timings every frame; without them a late frame counts as the GPU's)
+                bool cpu = FrameTimingManager.GetLatestTimings(1, _dynTiming) > 0 &&
+                           (_dynTiming[0].cpuMainThreadFrameTime > 30.0 || _dynTiming[0].cpuRenderThreadFrameTime > 30.0);
+                if (cpu) _dynCpuLate++;
+                else _dynGpuLate++;
+            }
+            if (now - _dynWindowStart < DynamicResolution.Window) return;
+            float share = (float)_dynGpuLate / Mathf.Max(1, _dynFrames);
+            if (share > DynamicResolution.LateShare)
+            {
+                if (_dynProbing) _probeWait = Mathf.Min(_probeWait * 2f, DynamicResolution.ProbeWaitMax);
+                _dynProbing = false;
+                StepResolution(share > 0.3f ? -2f * DynamicResolution.Step : -DynamicResolution.Step, now, share);
+                _dynQuietSince = now;
+            }
+            else
+            {
+                if (share > DynamicResolution.QuietShare) _dynQuietSince = now;   // not late enough to step down, nor quiet
+                if (_dynProbing && now - _dynProbeStart >= DynamicResolution.ProbeHold)
+                {
+                    _dynProbing = false;   // the step up held
+                    _probeWait = DynamicResolution.ProbeWaitMin;
+                }
+                if (!_dynProbing && _dynScale < Wanted - 0.001f && now - _dynQuietSince >= _probeWait)
+                {
+                    _dynProbing = true;
+                    _dynProbeStart = now;
+                    StepResolution(DynamicResolution.Step, now, share);
+                }
+            }
+            _dynWindowStart = now;
+            _dynFrames = _dynGpuLate = _dynCpuLate = 0;
+        }
+
+        static void StepResolution(float delta, float now, float share)
+        {
+            float from = _dynScale;
+            _dynScale = Mathf.Clamp(Mathf.Round((_dynScale + delta) * 100f) / 100f, DynamicResolution.Min, Wanted);
+            if (Mathf.Approximately(from, _dynScale)) return;
+            ApplyScreen();
+            _dynIgnoreUntil = now + DynamicResolution.ResizeGrace;
+            _dynQuietSince = now;
+            Debug.Log($"[BoxGraphics] {_sceneName}: resolution {from:0.00} -> {_dynScale:0.00} of the screen " +
+                      $"({100f * share:0} % of frames late on the GPU; {Screen.width}x{Screen.height} before)");
+        }
 
         static Vector2Int Native
         {
@@ -209,17 +420,26 @@ namespace MoveIt.Games
             go.AddComponent<IdleWatch>();
         }
 
+        static string _sceneName = "";
+
         static void Apply(string scene)
         {
+            _sceneName = scene;
             Current = For(scene);
+            ResetDynamic(Time.unscaledTime);
             AndroidMotionService.SetModel(Current.Model);
             AndroidMotionService.SetPeople(1);   // a two-player game asks for two itself
             _split = false;
             ApplyScreen();
             ApplyLite();
+            ApplyPower();
             if (GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urp) urp.renderScale = RenderScale;
             Application.targetFrameRate = _appliedFps = Current.Fps;
             Idle = false;
+            Struggling = false;
+            _struggles = 0;
+            _windowStart = Time.unscaledTime;
+            _windowFrames = _windowLate = 0;
             _lastActive = Time.unscaledTime;
             foreach (var cam in Camera.allCameras)
             {
@@ -256,8 +476,10 @@ namespace MoveIt.Games
         {
             if (Application.platform != RuntimePlatform.Android || split == _split) return;
             _split = split;
+            ResetDynamic(Time.unscaledTime);
             ApplyScreen();
             ApplyLite();
+            ApplyPower();
             if (GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urp) urp.renderScale = RenderScale;
         }
 
@@ -283,21 +505,59 @@ namespace MoveIt.Games
         }
 
         /// <summary>Back to the scene's own frame rate (idle or not), after something else set one (PerfLab).</summary>
-        public static void RestoreFps() => Application.targetFrameRate = _appliedFps = Idle ? IdleFps : Current.Fps;
+        public static void RestoreFps() => Application.targetFrameRate = _appliedFps = Idle || Struggling ? IdleFps : Current.Fps;
 
         sealed class IdleWatch : MonoBehaviour
         {
             void Update()
             {
                 if (_volumesLater) StillVolumes();
+                WatchResolution(Time.unscaledTime);
                 // a frame rate set by someone else (PerfLab) is left alone
-                if (Current.Fps <= IdleFps || Application.targetFrameRate != _appliedFps) return;
+                if (Current.Fps <= IdleFps || FpsSetElsewhere || Application.targetFrameRate != _appliedFps) return;
                 if (Current.BodyKeepsFps && MotionSystem.Instance != null && MotionSystem.Instance.ActiveBody != null)
                     _lastActive = Time.unscaledTime;
-                bool idle = Time.unscaledTime - _lastActive > IdleAfter;
-                if (idle == Idle) return;
-                Idle = idle;
-                Application.targetFrameRate = _appliedFps = idle ? IdleFps : Current.Fps;
+                float now = Time.unscaledTime;
+                bool idle = now - _lastActive > IdleAfter;
+                if (idle != Idle)
+                {
+                    Idle = idle;
+                    ResetWindow(now);
+                }
+                if (!Idle) WatchPace(now);
+                int fps = Idle || Struggling ? IdleFps : Current.Fps;
+                if (fps != _appliedFps) Application.targetFrameRate = _appliedFps = fps;
+            }
+
+            /// <summary>At 60: can its frames keep up? (<see cref="Struggling"/>)</summary>
+            static void WatchPace(float now)
+            {
+                if (Struggling)
+                {
+                    if (now < _struggleUntil) return;
+                    Struggling = false;   // try 60 again
+                    ResetWindow(now);
+                    return;
+                }
+                _windowFrames++;
+                if (Time.unscaledDeltaTime > 1.25f / _appliedFps) _windowLate++;
+                if (now - _windowStart < StruggleWindow) return;
+                if (_windowFrames > 0 && (float)_windowLate / _windowFrames > StruggleShare)
+                {
+                    Struggling = true;
+                    float wait = StruggleRetry * (1 << Mathf.Min(_struggles, 3));
+                    _struggles++;
+                    _struggleUntil = now + wait;
+                    Debug.Log($"[BoxGraphics] {SceneManager.GetActiveScene().name}: {_windowLate} of {_windowFrames} frames late at {_appliedFps} fps: {IdleFps} for {wait:0} s");
+                }
+                else _struggles = 0;   // it kept up: the next struggle waits the shortest again
+                ResetWindow(now);
+            }
+
+            static void ResetWindow(float now)
+            {
+                _windowStart = now;
+                _windowFrames = _windowLate = 0;
             }
         }
     }

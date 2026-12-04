@@ -26,7 +26,7 @@ namespace MoveIt.Games.Dress
     /// the worn item again changes its colour. The fashion show: a theme, a minute to dress for it, then the runway
     /// (three poses the camera checks) and three judges with stars; stars unlock the magic fabrics.
     /// </summary>
-    public sealed class DressGame : MonoBehaviour
+    public sealed partial class DressGame : MonoBehaviour
     {
         public enum Mode { Mirror, ShowIntro, ShowDressing, ShowWalk, ShowJudges, ShowResults }
 
@@ -70,6 +70,20 @@ namespace MoveIt.Games.Dress
         [SerializeField] TextAsset atlasJson;
         [SerializeField] TextAsset uiJson;
         [SerializeField] Texture2D atlas, atlasMask, thumbs, thumbsMask, uiSheet, fxSheet;
+        [SerializeField, Tooltip("The show's sheet (tools/dress/hud_art.py): the runway, the judges, the cover")] Texture2D showSheet;
+        [SerializeField, Tooltip("The painted boutique (hud_art.py): the doll's room, and the room round the player in the mirror")]
+        Texture2D boutique;
+        [SerializeField, Tooltip("The stage behind the runway (hud_art.py)")] Texture2D stage;
+
+        [Header("Judges: Mimi and Lumi are chibis, Dino comes from Vrapo!")]
+        [SerializeField] GameObject dinoModel;
+        [SerializeField] RuntimeAnimatorController dinoController;
+        [SerializeField] Material dinoMaterial;
+
+        [Header("The mirror")]
+        [SerializeField, Range(0f, 1f), Tooltip("How much of the room round the player becomes the boutique (1: all of it, the camera picture " +
+                                                 "isn't even read there; the room's light still shades it)")]
+        float roomBackdrop = 1f;
 
         [Header("Hands")]
         [SerializeField, Tooltip("Seconds a hand must stay on a bubble to press it.")] float dwellSeconds = 0.6f;
@@ -158,7 +172,6 @@ namespace MoveIt.Games.Dress
         List<Finish> _unlocked = new List<Finish>();
         int _photoCount;
         Theme _lastTheme = (Theme)(-1);
-        GUIStyle _label, _big, _medium, _small, _pill;
 
         string PhotoDir => Path.Combine(Application.persistentDataPath, "Photos");
 
@@ -170,9 +183,9 @@ namespace MoveIt.Games.Dress
 
         void Start()
         {
-            _art = OutfitArt.Load(atlasJson, uiJson, atlas, atlasMask, thumbs, thumbsMask, uiSheet, fxSheet);
-            _shapes = MakeShapes();
-            _hud = new HudBatch(_art.Ui, _shapes);
+            _art = OutfitArt.Load(atlasJson, uiJson, atlas, atlasMask, thumbs, thumbsMask, uiSheet, fxSheet, showSheet);
+            useGUILayout = false;
+            MakeBatches();
             _outfit = new OutfitRenderer(_art, outfitMaterial, maskMaterial, transform);
             _fx = new DressFx(transform, fxMaterial, fxSheet);
             _thumbMaterial = new Material(outfitMaterial);
@@ -193,7 +206,10 @@ namespace MoveIt.Games.Dress
                 _picture.EnableKeyword("_VIGNETTE");   // the mirror's darker edges, with the picture (DrawMirrorFrame)
             }
             _picture.renderQueue = 2990;
-            _backdrop = MakeBackdrop();
+            _backdrop = boutique != null ? boutique : MakeBackdrop();
+            _orthoNear = cam.nearClipPlane;
+            _orthoFar = cam.farClipPlane;
+            _judges = new DressJudges(cam, transform, dinoModel, dinoController, dinoMaterial);
             _pictureQuad = MakeQuad("Camera picture", _picture);
 
             _mirror = MotionSystem.Instance != null ? MotionSystem.Instance.GetComponent<MotionDebugOverlay>() : null;
@@ -245,16 +261,15 @@ namespace MoveIt.Games.Dress
             if (_mirror != null) _mirror.Visible = _mirrorWasVisible;
             _outfit?.Dispose();
             _mirrorLook?.Dispose();
-            _hud?.Dispose();
-            if (_shapes != null) Destroy(_shapes);
+            DisposeBatches();
+            _judges?.Dispose();
             if (_photoPreview != null) _photoPreview.Release();
+            if (_coverPhoto != null) _coverPhoto.Release();
             if (_requestWidthBefore > 0) CameraFeed.RequestWidth = _requestWidthBefore;
             _fx?.Dispose();
             if (_picture != null) Destroy(_picture);
             if (_thumbMaterial != null) Destroy(_thumbMaterial);
-            if (_backdrop != null) Destroy(_backdrop);
-            if (_roundTex != null) Destroy(_roundTex);
-            if (_ringTex != null) Destroy(_ringTex);
+            if (_backdrop != null && _backdrop != boutique) Destroy(_backdrop);
             Shader.SetGlobalFloat(RoomLightOnId, 0f);
             if (_roomLight != null) _roomLight.Release();
         }
@@ -276,20 +291,25 @@ namespace MoveIt.Games.Dress
             Layout(body, dt);
             UpdateHands(body, dt);
             HandleKeys();
+            HoldShowPart();
             UpdateMode(body, dt);
             Animate(dt);
             var toWorld = ToWorld();
             _outfit.Build(Look, _pose, _motion, _flash, _pop, _dollUnder, toWorld, _guiWidth);
-            if (_mirrorLook != null && _feed != null && _feed.IsLive && PerfSwitches.Get("mirrorprep") != "0") _mirrorLook.UpdatePerson(_guiWidth, _pictureST);
+            if (_mirrorLook != null && _feed != null && _feed.IsLive && !_doll && _backdropMix < 0.999f && PerfSwitches.Get("mirrorprep") != "0")
+                _mirrorLook.UpdatePerson(_guiWidth, _pictureST);
             _fx.ToWorld = toWorld;
             for (int s = 0; s < DressCatalog.SlotCount; s++)
-                if (_poofPending[s] && _outfit.SlotDrawn[s])
+                if (_poofPending[s] && _outfit.SlotDrawn[s] && _pop[s] >= 0f)
                 {
                     _poofPending[s] = false;
                     DressCatalog.Rgb(Math.Max(0, Look.ColorOf((Slot)s)), out float r, out float g, out float b);
                     _fx.Poof(_outfit.SlotCenter[s], new Color(r, g, b), Mathf.Clamp(_pose.T * toWorld.m00 / 300f, 0.6f, 1.4f));
                 }
             _fx.Tick(_outfit, _pose, Look.Effect, dt, _guiWidth);
+            _judges?.Update();
+            // the judges came or went this frame (or PerfLab's judgescam changed who draws them): the camera follows now
+            if ((_judges != null && _judges.DrawnByMain) != _framedForJudges) FitCamera();
             if (_saveLook)
             {
                 _saveLook = false;
@@ -307,12 +327,30 @@ namespace MoveIt.Games.Dress
 
         void FitCamera()
         {
-            cam.orthographic = true;
-            cam.orthographicSize = 540f;
-            cam.transform.position = new Vector3(_guiWidth * 0.5f, 540f, -10f);
             _pictureQuad.position = new Vector3(_guiWidth * 0.5f, 540f, 5f);
             _pictureQuad.localScale = new Vector3(_guiWidth, 1080f, 1f);
+            _framedForJudges = _judges != null && _judges.DrawnByMain;
+            if (_framedForJudges)
+            {
+                // the 3D judges are drawn by this camera, through their lens (perspective; no second camera): the clothes'
+                // plane (z 0) shows exactly as through the orthographic camera (DressJudges.Frame), the picture 5 units
+                // behind it is drawn that much bigger, so it still fills the screen exactly and lies under the clothes as before
+                float d = _judges.Frame(cam, new Vector3(_guiWidth * 0.5f, 540f, 0f), 1080f);
+                float k = (d + 5f) / d;
+                _pictureQuad.localScale = new Vector3(_guiWidth * k, 1080f * k, 1f);
+                return;
+            }
+            cam.orthographic = true;
+            cam.orthographicSize = 540f;
+            cam.nearClipPlane = _orthoNear;
+            cam.farClipPlane = _orthoFar;
+            cam.transparencySortMode = TransparencySortMode.Default;
+            cam.transform.position = new Vector3(_guiWidth * 0.5f, 540f, -10f);
         }
+
+        /// <summary>The scene's clip planes for the orthographic camera, and whether it last looked through the judges' lens.</summary>
+        float _orthoNear = 0.1f, _orthoFar = 100f;
+        bool _framedForJudges;
 
         /// <summary>The picture's space (1000 per picture height, y up) -> the screen, through the framing.</summary>
         Matrix4x4 ToWorld()
@@ -395,10 +433,23 @@ namespace MoveIt.Games.Dress
             return new Rect(Mathf.Clamp(cx - w * 0.5f, 0f, imageAspect - w), Mathf.Clamp(cy - h * 0.5f, 0f, 1f - h), w, h);
         }
 
+        /// <summary>
+        /// The mirror's picture. Nobody in front of the camera (or no camera picture yet): the painted boutique, where the
+        /// doll poses (the camera picture isn't read at all). Someone steps in: the mirror wakes up over a moment, the
+        /// player in it, the room round them softened and taken toward the boutique (<see cref="roomBackdrop"/>); on the
+        /// runway toward the stage.
+        /// </summary>
         void UpdatePicture(Body body)
         {
             bool live = _feed != null && _feed.IsLive;
-            if (live)
+            float target = live && !_doll ? 0f : 1f;
+            _backdropMix = Mathf.MoveTowards(_backdropMix, target, Time.unscaledDeltaTime / (target > _backdropMix ? 0.9f : 0.6f));
+            float mix = _backdropMix * _backdropMix * (3f - 2f * _backdropMix);
+            bool onStage = CurrentMode == Mode.ShowWalk || CurrentMode == Mode.ShowJudges || CurrentMode == Mode.ShowResults;
+            _picture.SetTexture("_Backdrop", onStage && stage != null ? stage : _backdrop);
+            _picture.SetFloat("_BackdropMix", mix);
+            _picture.SetFloat("_RoomBackdrop", PerfSwitches.Get("boutique") == "0" ? 0f : roomBackdrop);
+            if (live && mix < 0.999f)
             {
                 float imageAspect = body != null ? body.Aspect : _feed.Aspect;
                 Texture tex = _feed.Texture;
@@ -420,7 +471,7 @@ namespace MoveIt.Games.Dress
                 _picture.SetTextureScale("_BaseMap", new Vector2(_pictureST.x, _pictureST.y));
                 _picture.SetTextureOffset("_BaseMap", new Vector2(_pictureST.z, _pictureST.w));
             }
-            else
+            else if (!live)
             {
                 _picture.SetFloat("_Live", 0f);
                 _picture.SetTexture("_BaseMap", _backdrop);
@@ -428,10 +479,14 @@ namespace MoveIt.Games.Dress
                 _picture.SetTextureOffset("_BaseMap", Vector2.zero);
             }
             _picture.SetColor("_BaseColor", Color.white);
-            // the dressing-room mirror's darker edges while its frame is up (DrawMirrorFrame)
+            // darker edges: the dressing-room mirror's, deeper on the stage
             bool mirror = CurrentMode == Mode.Mirror || CurrentMode == Mode.ShowDressing || CurrentMode == Mode.ShowIntro;
-            _picture.SetColor("_VignetteColor", new Color(16f / 255f, 18f / 255f, 48f / 255f, mirror ? 1f : 0f));
+            _picture.SetColor("_VignetteColor", onStage ? new Color(0.08f, 0.03f, 0.12f, 1f) : new Color(16f / 255f, 18f / 255f, 48f / 255f, mirror ? 0.8f : 0f));
         }
+
+        /// <summary>0 = the camera picture, 1 = the boutique alone (eased in <see cref="UpdatePicture"/>).</summary>
+        float _backdropMix = 1f;
+        DressJudges _judges;
 
         /// <summary>The mirror's mapping from the screen (0..1) to the camera picture's texture coordinates: scale xy, offset zw.</summary>
         Vector4 _pictureST = new Vector4(1f, 1f, 0f, 0f);
@@ -440,7 +495,7 @@ namespace MoveIt.Games.Dress
         /// times a second, whose last mip level is the average.</summary>
         void UpdateRoomLight()
         {
-            bool live = _feed != null && _feed.IsLive;
+            bool live = _feed != null && _feed.IsLive && !_doll;
             Shader.SetGlobalFloat(RoomLightOnId, live ? 1f : 0f);
             if (!live || Time.unscaledTime < _roomLightAt) return;
             _roomLightAt = Time.unscaledTime + 0.25f;
@@ -486,6 +541,7 @@ namespace MoveIt.Games.Dress
                     _pose.Reset();
                     _motion.Reset();
                     _lastShown = 0;
+                    _wakeUp = true;   // the mirror wakes up: the outfit rises onto the player with the transformation's light
                     Debug.Log($"[Dress] Player seen (camera picture {(live ? "on" : "not yet")})");
                 }
                 double t = live ? _feed.CaptureTime / 1000.0 : _tracker.ShowTime;
@@ -499,6 +555,19 @@ namespace MoveIt.Games.Dress
                     float worldYaw = _tracker.WorldYawAt(t, out float yaw) ? yaw : float.NaN;
                     _pose.Update(_camJoints, _vis, camDt, worldYaw);
                     _lastShown = t;
+                    if (_wakeUp && _pose.Valid)
+                    {
+                        _wakeUp = false;
+                        for (int s = 0; s < DressCatalog.SlotCount; s++)
+                        {
+                            if (!Look.IsWorn((Slot)s)) continue;
+                            _flash[s] = 1f;
+                            _pop[s] = -RiseAt[s] * 1.1f / 0.38f;
+                            _poofPending[s] = true;
+                        }
+                        Transformation();
+                        GameAudio.Sfx("dress_magic", 0.8f, 1f, 0f);
+                    }
                 }
                 _dollUnder = !live;
                 return;
@@ -512,13 +581,16 @@ namespace MoveIt.Games.Dress
                 _tracker.Clear();
             }
             _dollUnder = true;
-            OutfitPose.DollJoints(new Vector2((_crop.xMin + _crop.width * 0.5f) * ImageUnits, (_crop.yMin + _crop.height * 0.74f) * ImageUnits),
-                                  _crop.height * ImageUnits * 0.23f, Time.unscaledTime, _camJoints, _vis);
-            _pose.Update(_camJoints, _vis, dt);
+            // the doll's routine in the boutique (poses, a wave, turns to show the outfit)
+            float dollYaw = DollPoses.Joints(new Vector2((_crop.xMin + _crop.width * 0.5f) * ImageUnits, (_crop.yMin + _crop.height * 0.74f) * ImageUnits),
+                                             _crop.height * ImageUnits * 0.23f, Time.unscaledTime, _camJoints, _vis);
+            _pose.Update(_camJoints, _vis, dt, dollYaw);
         }
 
         /// <summary>Draw the paper doll under the clothes (nobody there, or no camera picture yet).</summary>
         bool _dollUnder = true;
+        /// <summary>A player was just seen: their outfit rises onto them with the transformation's light.</summary>
+        bool _wakeUp;
 
         // ---------------------------------------------------------------- hands
 
@@ -714,6 +786,7 @@ namespace MoveIt.Games.Dress
         public void Press(Button b)
         {
             _lastActivity = Time.unscaledTime;
+            OnPressed(b);
             _introUntil = Mathf.Min(_introUntil, Time.unscaledTime + 1.5f);
             switch (b.Kind)
             {
@@ -737,6 +810,7 @@ namespace MoveIt.Games.Dress
         {
             if (slot == Category) return;
             Category = slot;
+            _categoryAt = Time.unscaledTime;
             GameAudio.Sfx("paint_pick", 0.8f, 0.9f + 0.05f * (int)slot);
             Debug.Log($"[Dress] Category {slot}");
         }
@@ -752,12 +826,14 @@ namespace MoveIt.Games.Dress
                     _flash[s] = 1f;
                     _pop[s] = 0f;
                     _poofPending[s] = true;
+                    _wornAt[s] = _chaseAt = Time.unscaledTime;
                     GameAudio.Sfx("dress_poof", 0.9f, 1f + 0.04f * s);
                     ShowToast(DressStrings.ItemName(Look.Worn(slot)));
                     break;
                 case DressLook.Change.Recolored:
                     _flash[s] = 0.7f;
                     _poofPending[s] = true;
+                    _wornAt[s] = _chaseAt = Time.unscaledTime;
                     GameAudio.Sfx("dress_color", 0.9f, 0.9f + 0.06f * (Look.Shade[s] % 6));
                     var finish = Look.FinishOf(slot);
                     ShowToast(finish != Finish.Plain ? DressStrings.FinishName(finish) + "!" : DressStrings.NewColor(DressStrings.ItemName(Look.Worn(slot))));
@@ -790,14 +866,19 @@ namespace MoveIt.Games.Dress
             {
                 if (!Look.IsWorn((Slot)s)) continue;
                 _flash[s] = 1f;
-                _pop[s] = -0.06f * s;   // one after the other
+                _pop[s] = -RiseAt[s] * 1.1f / 0.38f;   // as the transformation's light rises past it
                 _poofPending[s] = true;
             }
             GameAudio.Sfx("dress_surprise");
+            Transformation();
             ShowToast(DressStrings.SurpriseLook(DressStrings.ThemeName(theme)));
             _saveLook = true;
             Debug.Log($"[Dress] Surprise ({theme}): {Look.Save()}");
         }
+
+        /// <summary>How far up the body each slot's piece sits (0 the feet, 1 the head): the transformation's light reaches
+        /// it then (Top, Bottom, Hair, Head, Face, Back, Hand).</summary>
+        static readonly float[] RiseAt = { 0.5f, 0.2f, 0.78f, 0.92f, 0.84f, 0.58f, 0.4f };
 
         public void RemoveAll()
         {
@@ -882,6 +963,14 @@ namespace MoveIt.Games.Dress
                 _photoPreview.Create();
             }
             Graphics.Blit(rt, _photoPreview);
+            // a portrait crop round the player (the framing keeps them in the middle): the results' magazine cover
+            if (_coverPhoto == null)
+            {
+                _coverPhoto = new RenderTexture(608, 810, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB) { name = "Cover photo" };
+                _coverPhoto.Create();
+            }
+            float coverW = 0.75f * h / w;
+            Graphics.Blit(rt, _coverPhoto, new Vector2(coverW, 1f), new Vector2(0.5f - coverW * 0.5f, 0f));
             _photoShownAt = Time.unscaledTime;
             var tex = new Texture2D(w, h, TextureFormat.RGB24, false);
             var active = RenderTexture.active;
@@ -922,31 +1011,6 @@ namespace MoveIt.Games.Dress
         float _photoShownAt = -99f;
         const float PhotoShowSeconds = 3.4f;
 
-        /// <summary>The photo just taken, as a polaroid: it pops up tilted, stays a moment, then flies to the corner.</summary>
-        void DrawPhotoPreview(float w)
-        {
-            float age = Time.unscaledTime - _photoShownAt;
-            if (_photoPreview == null || age < 0f || age > PhotoShowSeconds || !WordsPass) return;   // over everything: IMGUI's
-            float pop = Back01(Mathf.Clamp01(age / 0.35f));
-            float leave = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((age - (PhotoShowSeconds - 0.6f)) / 0.6f));
-            float scale = Mathf.Lerp(0.6f, 1f, pop) * Mathf.Lerp(1f, 0.25f, leave);
-            Vector2 center = Vector2.Lerp(new Vector2(w * 0.5f, 520f), new Vector2(w - 140f, 980f), leave);
-            float pw = 640f * scale, ph = 360f * scale, border = 22f * scale;
-            var frame = new Rect(center.x - pw * 0.5f - border, center.y - ph * 0.5f - border, pw + border * 2f, ph + border * 2f + 70f * scale);
-            var oldMatrix = GUI.matrix;
-            GUIUtility.RotateAroundPivot(-4f * (1f - leave), center);
-            PanelNow(new Rect(frame.x + 8f, frame.y + 14f, frame.width, frame.height), new Color(0f, 0f, 0f, 0.35f * (1f - leave)));
-            PanelNow(frame, new Color(1f, 0.99f, 0.97f, 1f));
-            if (Event.current.type == EventType.Repaint)
-                GUI.DrawTexture(new Rect(frame.x + border, frame.y + border, pw, ph), _photoPreview, ScaleMode.StretchToFill, false);
-            if (scale > 0.5f)
-            {
-                var caption = new GUIStyle(_medium) { normal = { textColor = new Color(0.33f, 0.2f, 0.42f) }, alignment = TextAnchor.MiddleCenter };
-                GUI.Label(new Rect(frame.x, frame.y + border + ph + 8f * scale, frame.width, 60f * scale), DressStrings.PhotoSaved(_photoCount), caption);
-            }
-            GUI.matrix = oldMatrix;
-        }
-
         // ---------------------------------------------------------------- the fashion show
 
         public void StartShow()
@@ -956,6 +1020,7 @@ namespace MoveIt.Games.Dress
             _lastTheme = ShowTheme;
             SetMode(Mode.ShowIntro);
             GameAudio.Sfx("dress_show", vary: 0f);
+            GameAudio.Sfx("dress_drumroll", 0.7f, 1f, 0f);
             Debug.Log($"[Dress] Show: theme {ShowTheme}");
         }
 
@@ -988,6 +1053,7 @@ namespace MoveIt.Games.Dress
             CurrentMode = mode;
             _modeTime = 0f;
             _layoutDirty = true;
+            if (mode != Mode.ShowJudges) _judges?.Hide();
             if (mode == Mode.Mirror || mode == Mode.ShowIntro || mode == Mode.ShowDressing) GameAudio.PlayMusic("dress", 0.8f);
         }
 
@@ -1007,8 +1073,18 @@ namespace MoveIt.Games.Dress
             switch (CurrentMode)
             {
                 case Mode.ShowIntro:
-                    if (_modeTime > 3.6f) SetMode(Mode.ShowDressing);
+                {
+                    // the roulette of theme cards: a tick as each passes, a fanfare as it lands on the theme
+                    int before = Mathf.FloorToInt(RouletteAt(_modeTime - dt)), now = Mathf.FloorToInt(RouletteAt(_modeTime));
+                    if (now != before && _modeTime < RouletteLands) GameAudio.Sfx("ui_move", 0.55f, 0.9f + 0.4f * Mathf.Clamp01(_modeTime / RouletteLands), 0f);
+                    if (Crossed(RouletteLands, dt))
+                    {
+                        GameAudio.Sfx("dress_reveal", 1f, 1f, 0f);
+                        _flashScreen = 0.45f;
+                    }
+                    if (_modeTime > IntroSeconds) SetMode(Mode.ShowDressing);
                     break;
+                }
                 case Mode.ShowDressing:
                 {
                     float left = dressSeconds - _modeTime;
@@ -1021,16 +1097,29 @@ namespace MoveIt.Games.Dress
                     break;
                 case Mode.ShowJudges:
                 {
-                    // a judge every 2.2 s, a star every 0.25 s after it appears
+                    // each judge in turn: thinks (a drumroll), raises the paddle (their voice), the stars count up on it
                     for (int j = 0; j < Verdicts.Length; j++)
                     {
-                        for (int s = 1; s <= Verdicts[j].Stars; s++)
+                        float think = JudgeStart + j * JudgeGap, score = think + JudgeThink;
+                        if (Crossed(think, dt))
                         {
-                            float at = 0.6f + j * 2.2f + s * 0.25f;
-                            if (_modeTime >= at && _modeTime - dt < at) GameAudio.Sfx("dress_star", 0.8f, 0.85f + 0.08f * s, 0f);
+                            _judges?.Think(j);
+                            GameAudio.Sfx("dress_drumroll", 0.55f, 1f + 0.05f * j, 0f);
                         }
+                        if (Crossed(score, dt))
+                        {
+                            _judges?.Score(j, Verdicts[j].Stars);
+                            GameAudio.Sfx(j == 0 ? "dress_mimi" : j == 1 ? "dress_lumi" : "dress_dino", 0.9f, 1f, 0f);
+                            GameAudio.Sfx("dress_paddle", 0.8f, 1f, 0f);
+                        }
+                        for (int s = 1; s <= Verdicts[j].Stars; s++)
+                            if (Crossed(score + 0.25f + s * StarGap, dt)) GameAudio.Sfx("dress_star", 0.8f, 0.85f + 0.08f * s, 0f);
                     }
-                    if (_modeTime > 0.6f + Verdicts.Length * 2.2f + 1.6f) ShowResults();
+                    if (_modeTime > JudgeStart + Verdicts.Length * JudgeGap + 1.5f)
+                    {
+                        if (HeldPart == "judges") StartJudges();   // PerfLab: the judges again, nothing saved
+                        else ShowResults();
+                    }
                     break;
                 }
                 case Mode.ShowResults:
@@ -1059,8 +1148,10 @@ namespace MoveIt.Games.Dress
                     if (counted)
                     {
                         GameAudio.Sfx("dress_pose", vary: 0f);
+                        GameAudio.Sfx("dress_cheer", 0.8f, 1f, 0f);
                         _fx.Burst(_pose.HipC * 0.5f + _pose.ShoulderC * 0.5f, 1.2f);
                         _flashScreen = 0.6f;
+                        Flash(9);
                         if (!_runwayPhoto)
                         {
                             _runwayPhoto = true;
@@ -1074,7 +1165,11 @@ namespace MoveIt.Games.Dress
             else if (_modeTime - _poseDoneAt > 1.4f)
             {
                 PoseIndex++;
-                if (PoseIndex >= Poses.Length) StartJudges();
+                if (PoseIndex >= Poses.Length)
+                {
+                    if (HeldPart == "walk") StartWalk();   // PerfLab: the runway again, nothing saved
+                    else StartJudges();
+                }
                 else
                 {
                     NewPose();
@@ -1082,6 +1177,33 @@ namespace MoveIt.Games.Dress
                 }
             }
         }
+
+        /// <summary>PerfLab's <c>show=walk|judges</c>: that part of the show held on the screen for measuring on the box. It
+        /// loops and never reaches the results, so no stars, fabrics or photos are saved (a pose isn't counted without
+        /// someone holding it).</summary>
+        static string HeldPart => PerfSwitches.Get("show");
+
+        void HoldShowPart()
+        {
+            string part = HeldPart;
+            if (part == "walk" && CurrentMode != Mode.ShowWalk)
+            {
+                ShowTheme = Theme.Princess;
+                StartWalk();
+            }
+            else if (part == "judges" && CurrentMode != Mode.ShowJudges)
+            {
+                ShowTheme = Theme.Princess;
+                PoseScores = new[] { 0.8f, 0.8f, 0.8f };
+                StartJudges();
+            }
+        }
+
+        /// <summary>Whether the show's clock passed <paramref name="at"/> seconds this frame.</summary>
+        bool Crossed(float at, float dt) => _modeTime >= at && _modeTime - dt < at;
+
+        /// <summary>The judges' timing (seconds into their part of the show).</summary>
+        const float JudgeStart = 0.9f, JudgeThink = 1.1f, JudgeGap = 2.5f, StarGap = 0.16f;
 
         /// <summary>Current pose's score (0..1) and how long it has been held (for the meter).</summary>
         public float PoseMeter => Mathf.Clamp01(_poseHeld / Mathf.Max(0.01f, poseHold));
@@ -1092,6 +1214,7 @@ namespace MoveIt.Games.Dress
             Verdicts = ShowJudge.Judge(Look, ShowTheme, poses);
             ShowStars = ShowJudge.Total(Verdicts);
             SetMode(Mode.ShowJudges);
+            _judges?.Show(_guiWidth);
             Debug.Log($"[Dress] Judges ({ShowTheme}, poses {poses:0.00}): {string.Join(", ", Verdicts.Select(v => $"{v.Judge} {v.Stars} {v.Remark}"))} = {ShowStars}");
         }
 
@@ -1101,7 +1224,7 @@ namespace MoveIt.Games.Dress
             PlayerPrefs.SetString(ProgressKey, Progress.Save());
             PlayerPrefs.Save();
             SetMode(Mode.ShowResults);
-            GameAudio.Jingle("jingle_win");
+            GameAudio.Jingle("jingle_cover");
             _fx.Confetti(_guiWidth, 140);
             _lastActivity = Time.unscaledTime;
             Debug.Log($"[Dress] Results: {ShowStars} stars, total {Progress.Stars}, unlocked {string.Join(", ", _unlocked)}");
@@ -1172,10 +1295,11 @@ namespace MoveIt.Games.Dress
         {
             for (int s = 0; s < DressCatalog.SlotCount; s++)
             {
-                _flash[s] = Mathf.Max(0f, _flash[s] - dt * 2.2f);
+                _flash[s] = _pop[s] < 0f ? 1f : Mathf.Max(0f, _flash[s] - dt * 2.2f);   // a piece waiting to pop in flashes as it does
                 _pop[s] = Mathf.Min(1f, _pop[s] + dt / 0.38f);
             }
             _flashScreen = Mathf.Max(0f, _flashScreen - dt * 2.5f);
+            AnimateHud(dt);
         }
 
         // ---------------------------------------------------------------- scene objects
@@ -1221,653 +1345,5 @@ namespace MoveIt.Games.Dress
             return tex;
         }
 
-        // ---------------------------------------------------------------- drawing
-
-        /// <summary>
-        /// The HUD. On the repaint its pictures (bubbles, icons, panels, the mirror's frame and bulbs) are collected in a
-        /// first pass and drawn as one mesh (<see cref="HudBatch"/>), then a second pass draws the words, the item
-        /// thumbnails and the cursors with IMGUI over them: one IMGUI draw per picture (~140 a frame) cost the box ~30 %
-        /// of the main thread and most of the render thread. PerfLab's <c>hud=imgui</c> draws everything with IMGUI as
-        /// before (to compare).
-        /// </summary>
-        void OnGUI()
-        {
-            if (PerfSwitches.Get("hud") == "off") return;   // PerfLab: the frame without its HUD (to measure)
-            float w = GameHud.Begin();
-            EnsureStyles();
-            if (_hud != null && Event.current.type == EventType.Repaint && PerfSwitches.Get("hud") != "imgui")
-            {
-                _pass = HudPass.Pictures;
-                _hud.Clear();
-                DrawHud(w);
-                _hud.Draw(GUI.matrix);
-                _pass = HudPass.Words;
-                DrawHud(w);
-            }
-            else
-            {
-                _pass = HudPass.Everything;
-                DrawHud(w);
-            }
-            _pass = HudPass.Everything;
-        }
-
-        enum HudPass { Everything, Pictures, Words }
-        HudPass _pass;
-        HudBatch _hud;
-        Texture2D _shapes;
-
-        /// <summary>This pass draws the HUD's pictures and panels (collected for the batch, or with IMGUI).</summary>
-        bool PicturesPass => _pass != HudPass.Words;
-        /// <summary>This pass draws the words and IMGUI's own pieces (thumbnails, bars, the cursors, the photo).</summary>
-        bool WordsPass => _pass != HudPass.Pictures;
-
-        void DrawHud(float w)
-        {
-            var brand = Brand.Current;
-            if (_feed == null || !_feed.IsLive)
-            {
-                if (MotionSystem.Instance != null && MotionSystem.Instance.IsConnected)
-                    Shadowed(new Rect(0, 1000, w, 50), DressStrings.WaitingCamera, _small);
-            }
-            if (CurrentMode == Mode.Mirror || CurrentMode == Mode.ShowDressing || CurrentMode == Mode.ShowIntro) DrawMirrorFrame(w);
-            switch (CurrentMode)
-            {
-                case Mode.Mirror:
-                case Mode.ShowDressing:
-                    DrawWardrobe(w, brand);
-                    if (CurrentMode == Mode.ShowDressing) DrawShowBanner(w, brand);
-                    break;
-                case Mode.ShowIntro: DrawShowIntro(w, brand); break;
-                case Mode.ShowWalk: DrawRunway(w, brand); break;
-                case Mode.ShowJudges: DrawJudges(w, brand); break;
-                case Mode.ShowResults: DrawResults(w, brand); break;
-            }
-            DrawCursor(_left);
-            DrawCursor(_right);
-            if (CurrentMode == Mode.Mirror && Time.unscaledTime < _introUntil) DrawIntro(w, brand);
-            if (Time.unscaledTime < _toastUntil && !string.IsNullOrEmpty(_toast))
-            {
-                float age = 2.2f - (_toastUntil - Time.unscaledTime);
-                float pop = Mathf.LerpUnclamped(0.7f, 1f, age < 0.25f ? Back01(age / 0.25f) : 1f);   // never smaller than its rounded corners
-                float fade = Mathf.Clamp01((_toastUntil - Time.unscaledTime) / 0.3f);
-                float tw = Mathf.Clamp(TextWidth(_medium, _toast) + 130f, 360f, 1100f);
-                var r = new Rect(w * 0.5f - tw * 0.5f * pop, 940f - 40f * pop + 40f, tw * pop, 80f * pop);
-                Color rim = SlotColors[(int)Category];
-                Panel(Grow(r, 4f), new Color(rim.r, rim.g, rim.b, 0.9f * fade));
-                Panel(r, new Color(0.07f, 0.06f, 0.18f, 0.9f * fade));
-                UiImage(new Rect(r.x + 22f * pop, r.center.y - 22f * pop, 44f * pop, 44f * pop), "act_magic", new Color(1f, 1f, 1f, fade));
-                if (pop > 0.95f) Shadowed(new Rect(r.x + 50f, r.y, r.width - 70f, r.height), _toast, _medium, new Color(1f, 1f, 1f, fade));
-            }
-            else DrawStatus(w);
-            if (_countdown > 0f)
-            {
-                float frac = _countdown - Mathf.Floor(_countdown);
-                float s = 1f + frac * 0.4f;
-                var r = new Rect(w * 0.5f - 160f * s, 380f - 160f * s, 320f * s, 320f * s);
-                Shadowed(r, Mathf.CeilToInt(_countdown).ToString(), _big, brand.PrimaryColor);
-            }
-            DrawPhotoPreview(w);
-            if (_flashScreen > 0f) Box(new Rect(0, 0, w, 1080f), new Color(1f, 1f, 1f, Mathf.Clamp01(_flashScreen) * 0.8f));
-        }
-
-        static readonly Color[] SlotColors =
-        {
-            new Color(1f, 0.49f, 0.78f), new Color(0.69f, 0.55f, 1f), new Color(1f, 0.79f, 0.24f), new Color(1f, 0.62f, 0.11f),
-            new Color(0.43f, 0.76f, 1f), new Color(0.39f, 0.84f, 0.65f), new Color(1f, 0.42f, 0.35f),
-        };
-
-        static readonly string[] SlotIcons = { "cat_top", "cat_bottom", "cat_hair", "cat_head", "cat_face", "cat_back", "cat_hand" };
-
-        void DrawWardrobe(float w, Brand brand)
-        {
-            // soft panels behind the two columns (the HUD is drawn twice a frame: no lists made here)
-            Button firstCat = null, lastCat = null, firstItem = null, lastItem = null;
-            foreach (var b in _buttons)
-            {
-                if (b.Kind == Kind.Slot)
-                {
-                    firstCat ??= b;
-                    lastCat = b;
-                }
-                else if (b.Kind == Kind.Item)
-                {
-                    firstItem ??= b;
-                    lastItem = b;
-                }
-            }
-            if (firstCat != null) ColumnPanel(firstCat, lastCat);
-            if (firstItem != null) ColumnPanel(firstItem, lastItem);
-            for (int i = 0; i < _buttons.Count; i++) DrawButton(_buttons[i], i == _focus && _remoteFocus, brand);
-            // the category's name above the items, in its colour
-            if (firstItem != null)
-            {
-                var first = firstItem;
-                string name = DressStrings.SlotName(Category);
-                float pw = Mathf.Max(first.Radius * 2f + 24f, TextWidth(_pill, name) + 44f);
-                var pill = new Rect(first.Center.x - pw * 0.5f, first.Center.y - first.Radius - 70f, pw, 46f);
-                Color c = SlotColors[(int)Category];
-                Panel(new Rect(pill.x, pill.y + 4f, pill.width, pill.height), new Color(0f, 0f, 0f, 0.25f));
-                Panel(pill, c);
-                Shadowed(pill, name, _pill);
-            }
-            DrawBadge();
-        }
-
-        /// <summary>The game's name in the top-left corner, like a sign on the dressing-room mirror.</summary>
-        void DrawBadge()
-        {
-            var r = new Rect(34f, 30f, TextWidth(_pill, DressStrings.Title) + 48f, 50f);
-            Panel(Grow(r, 3f), new Color(1f, 1f, 1f, 0.22f));
-            Panel(r, new Color(0.07f, 0.06f, 0.18f, 0.72f));
-            Shadowed(r, DressStrings.Title, _pill, Brand.Current.PrimaryColor);
-        }
-
-        /// <summary>
-        /// The camera picture as a dressing-room mirror: a thin glowing frame, warm bulbs around it that twinkle now and
-        /// then. The picture's darker edges (the player and the clothes stand out) are drawn with the picture itself
-        /// (Tundu/Fx _VIGNETTE, <see cref="UpdatePicture"/>): as a full-screen layer over everything they cost the
-        /// box's GPU a whole extra pass every frame.
-        /// </summary>
-        void DrawMirrorFrame(float w)
-        {
-            if (Event.current.type != EventType.Repaint || !PicturesPass) return;
-            if (_ring == null) MakeRing();
-            var frameColor = new Color(1f, 0.95f, 0.88f, 0.45f);
-            if (_pass == HudPass.Pictures)
-                _hud.Nine(new Rect(14f, 14f, w - 28f, 1052f), RingBorder, RingUv, new Vector2(RingBorder / (float)ShapesWidth, RingBorder / (float)ShapesHeight),
-                          frameColor, middle: false);
-            else
-            {
-                var old = GUI.color;
-                GUI.color = frameColor;
-                FrameEdges(new Rect(14f, 14f, w - 28f, 1052f), _ringTex, _ring.border.left);
-                GUI.color = old;
-            }
-            float t = Time.unscaledTime;
-            int n = 0;
-            void Bulb(float x, float y)
-            {
-                float twinkle = 0.5f + 0.5f * Mathf.Sin(t * 1.3f + n * 2.39f);
-                twinkle = 0.7f + 0.3f * twinkle * twinkle;
-                n++;
-                UiImage(new Rect(x - 34f, y - 34f, 68f, 68f), "glow", new Color(1f, 0.85f, 0.55f, 0.4f * twinkle));
-                UiImage(new Rect(x - 11f, y - 11f, 22f, 22f), "bulb", new Color(1f, 0.97f, 0.88f, twinkle));
-            }
-            const float Gap = 132f;
-            int across = Mathf.Max(2, Mathf.RoundToInt((w - 220f) / Gap));
-            for (int k = 0; k <= across; k++) Bulb(110f + (w - 220f) * k / across, 14f);
-            for (int k = 1; k <= 7; k++)
-            {
-                Bulb(14f, 14f + k * 132f);
-                Bulb(w - 14f, 14f + k * 132f);
-            }
-        }
-
-        GUIStyle _ring;
-        Texture2D _ringTex;
-
-        /// <summary>
-        /// A 9-slice frame without its middle: the 4 corners and 4 edges of <paramref name="tex"/> (border px wide)
-        /// around <paramref name="r"/>. As a GUI.Box the clear middle was still blended over the whole screen.
-        /// </summary>
-        static void FrameEdges(Rect r, Texture2D tex, int border)
-        {
-            float b = border, u = border / (float)tex.width, v = border / (float)tex.height;
-            float midW = r.width - 2f * b, midH = r.height - 2f * b;
-            // texture coordinates start at the bottom: the top row of the screen is the top band (1 - v .. 1)
-            void Piece(float x, float y, float pw, float ph, float u0, float v0, float u1, float v1) =>
-                GUI.DrawTextureWithTexCoords(new Rect(x, y, pw, ph), tex, new Rect(u0, v0, u1 - u0, v1 - v0), true);
-            Piece(r.x, r.y, b, b, 0f, 1f - v, u, 1f);                                  // top left
-            Piece(r.x + b, r.y, midW, b, u, 1f - v, 1f - u, 1f);                       // top
-            Piece(r.xMax - b, r.y, b, b, 1f - u, 1f - v, 1f, 1f);                      // top right
-            Piece(r.x, r.y + b, b, midH, 0f, v, u, 1f - v);                            // left
-            Piece(r.xMax - b, r.y + b, b, midH, 1f - u, v, 1f, 1f - v);                // right
-            Piece(r.x, r.yMax - b, b, b, 0f, 0f, u, v);                                // bottom left
-            Piece(r.x + b, r.yMax - b, midW, b, u, 0f, 1f - u, v);                     // bottom
-            Piece(r.xMax - b, r.yMax - b, b, b, 1f - u, 0f, 1f, v);                    // bottom right
-        }
-
-        void MakeRing()
-        {
-            const int Size = 64;
-            _ringTex = new Texture2D(Size, Size, TextureFormat.RGBA32, false) { name = "Ring", wrapMode = TextureWrapMode.Clamp };
-            var px = new Color32[Size * Size];
-            for (int y = 0; y < Size; y++)
-                for (int x = 0; x < Size; x++)
-                    px[y * Size + x] = new Color32(255, 255, 255, RingAlpha(x, y));
-            _ringTex.SetPixels32(px);
-            _ringTex.Apply(false, true);
-            _ring = new GUIStyle { normal = { background = _ringTex }, border = new RectOffset(RingBorder, RingBorder, RingBorder, RingBorder) };
-        }
-
-        /// <summary>The mirror frame's line with its glow (64 x 64, a 9-slice with 26 px corners).</summary>
-        static byte RingAlpha(int x, int y)
-        {
-            const int Size = 64, Radius = RingBorder;
-            const float Line = 2.5f, Glow = 5f;
-            float dx = Mathf.Max(0f, Mathf.Max(Radius - x - 0.5f, x + 0.5f - (Size - Radius)));
-            float dy = Mathf.Max(0f, Mathf.Max(Radius - y - 0.5f, y + 0.5f - (Size - Radius)));
-            float edge = Mathf.Abs(Radius - Glow - Mathf.Sqrt(dx * dx + dy * dy));   // distance to the line
-            float a = Mathf.Clamp01(Line - edge + 0.5f) + 0.35f * Mathf.Clamp01(1f - edge / Glow);
-            return (byte)(Mathf.Clamp01(a) * 255);
-        }
-
-        /// <summary>A panel's rounded rectangle (64 x 64, 24 px corners).</summary>
-        static byte PanelAlpha(int x, int y)
-        {
-            const int Size = 64, Radius = 24;
-            float dx = Mathf.Max(0f, Mathf.Max(Radius - x - 0.5f, x + 0.5f - (Size - Radius)));
-            float dy = Mathf.Max(0f, Mathf.Max(Radius - y - 0.5f, y + 0.5f - (Size - Radius)));
-            float a = Mathf.Clamp01(Radius - Mathf.Sqrt(dx * dx + dy * dy) + 0.5f);
-            return (byte)(a * 255);
-        }
-
-        // The batch's shapes texture: the panel at x 0..63 and the frame's ring at x 72..135, the gap between them filled
-        // with copies of their edge columns, so each filters at its edges like IMGUI's clamped textures.
-        const int ShapesWidth = 136, ShapesHeight = 64, RingX = 72, RingBorder = 26;
-        static readonly Rect PanelUv = new Rect(0f, 0f, 64f / ShapesWidth, 1f);
-        static readonly Rect RingUv = new Rect(RingX / (float)ShapesWidth, 0f, 64f / ShapesWidth, 1f);
-
-        static Texture2D MakeShapes()
-        {
-            var tex = new Texture2D(ShapesWidth, ShapesHeight, TextureFormat.RGBA32, false) { name = "HUD shapes", wrapMode = TextureWrapMode.Clamp };
-            var px = new Color32[ShapesWidth * ShapesHeight];
-            for (int y = 0; y < ShapesHeight; y++)
-            {
-                for (int x = 0; x < 64; x++)
-                {
-                    px[y * ShapesWidth + x] = new Color32(255, 255, 255, PanelAlpha(x, y));
-                    px[y * ShapesWidth + RingX + x] = new Color32(255, 255, 255, RingAlpha(x, y));
-                }
-                for (int x = 64; x < RingX; x++)
-                    px[y * ShapesWidth + x] = x < (64 + RingX) / 2 ? px[y * ShapesWidth + 63] : px[y * ShapesWidth + RingX];
-            }
-            tex.SetPixels32(px);
-            tex.Apply(false, true);
-            return tex;
-        }
-
-        static float Back01(float t)
-        {
-            t = Mathf.Clamp01(t) - 1f;
-            return t * t * (2.7f * t + 1.7f) + 1f;
-        }
-
-        void ColumnPanel(Button first, Button last)
-        {
-            float r = first.Radius;
-            float x = first.Center.x, y0 = first.Center.y - r - 12f, y1 = last.Center.y + r + 12f;
-            var rect = new Rect(x - r - 14f, y0, 2f * r + 28f, y1 - y0);
-            Panel(Grow(rect, 3f), new Color(1f, 1f, 1f, 0.2f));
-            Panel(rect, new Color(0.07f, 0.07f, 0.2f, 0.55f));
-        }
-
-        void DrawButton(Button b, bool focused, Brand brand)
-        {
-            float progress = Mathf.Max(Progress01(_left, b), Progress01(_right, b));
-            bool selected = b.Kind == Kind.Slot && (Slot)b.Index == Category;
-            bool worn = b.Kind == Kind.Item && Look.Item[(int)Category] == b.Index && b.Index >= 0;
-            float r = b.Radius * (selected || worn ? 1.06f : 1f) * (1f + 0.08f * progress);
-            var rect = new Rect(b.Center.x - r, b.Center.y - r, 2f * r, 2f * r);
-            Color bubble = b.Kind switch
-            {
-                Kind.Slot => SlotColors[b.Index],
-                Kind.Item => new Color(0.97f, 0.95f, 1f),
-                Kind.Show or Kind.Ready or Kind.Again => brand.PrimaryColor,
-                Kind.Photo => new Color(0.43f, 0.76f, 1f),
-                Kind.Remove or Kind.Leave => new Color(0.75f, 0.72f, 0.85f),
-                _ => new Color(0.69f, 0.55f, 1f),
-            };
-            if (selected || worn) UiImage(Grow(rect, 14f), "glow", worn ? new Color(1f, 0.86f, 0.4f, 0.95f) : new Color(1f, 1f, 1f, 0.9f));
-            UiImage(new Rect(rect.x + 1f, rect.y + 6f, rect.width, rect.height), "bubble_button", new Color(0f, 0f, 0.05f, 0.3f));
-            UiImage(rect, "bubble_button", bubble);
-            switch (b.Kind)
-            {
-                case Kind.Slot:
-                    UiImage(Shrink(rect, 0.56f), SlotIcons[b.Index], Color.white);
-                    break;
-                case Kind.Item:
-                    if (b.Index < 0) UiImage(Shrink(rect, 0.5f), "none", new Color(0.55f, 0.5f, 0.68f));
-                    else DrawThumb(Shrink(rect, 0.84f), Category, b.Index);
-                    if (worn) DrawShades(rect, Category);
-                    break;
-                default:
-                    UiImage(Shrink(rect, 0.52f), b.Kind switch
-                    {
-                        Kind.Magic => "act_magic", Kind.Surprise => "act_dice", Kind.Show => "act_show", Kind.Ready or Kind.Again => "act_ready",
-                        Kind.Photo => "act_photo", Kind.Leave => "cat_top", Kind.Remove when CanUndo => _art.HasUi("act_undo") ? "act_undo" : "act_ready", _ => "act_remove",
-                    }, Color.white);
-                    string label = b.Kind switch
-                    {
-                        Kind.Magic => DressStrings.Magic, Kind.Surprise => DressStrings.Surprise, Kind.Show => DressStrings.Show,
-                        Kind.Ready => DressStrings.Ready, Kind.Photo => DressStrings.Photo, Kind.Again => DressStrings.AnotherShow,
-                        Kind.Leave => DressStrings.BackToMirror, Kind.Remove when CanUndo => DressStrings.Undo, _ => DressStrings.RemoveAll,
-                    };
-                    float lw = TextWidth(_label, label) + 30f;
-                    var pill = new Rect(b.Center.x - lw * 0.5f, rect.yMax + 2f, lw, 32f);
-                    Panel(pill, new Color(0.07f, 0.06f, 0.18f, 0.62f));
-                    Shadowed(pill, label, _label);
-                    break;
-            }
-            if (progress > 0f) DwellRing(b.Center, r + 8f, progress, brand.PrimaryColor);
-            if (focused) DwellRing(b.Center, r + 8f, 1f, Color.white);
-        }
-
-        /// <summary>An item's picture, coloured like it would be worn (Tundu/Outfit on the thumbnail sheet).</summary>
-        void DrawThumb(Rect r, Slot slot, int index)
-        {
-            if (Event.current.type != EventType.Repaint || !WordsPass) return;
-            var item = DressCatalog.Items[(int)slot][index];
-            int color = Look.Item[(int)slot] == index ? Look.ColorOf(slot) : item.Colors[0];
-            DressCatalog.Rgb(color, out float cr, out float cg, out float cb);
-            var uv = _art.ThumbRect(item.Id);
-            _thumbMaterial.SetVector("_Tint", new Vector4(cr, cg, cb, 1f));
-            Graphics.DrawTexture(r, _art.Thumbs, uv, 0, 0, 0, 0, Color.white, _thumbMaterial);
-        }
-
-        /// <summary>Little dots under the worn item: its colours, the chosen one bigger (press again for the next).</summary>
-        void DrawShades(Rect rect, Slot slot)
-        {
-            var item = Look.Worn(slot);
-            if (item == null) return;
-            int n = DressLook.Choices(item, Progress.Finishes);
-            float d = 12f, gap = 3f, total = n * d + (n - 1) * gap;
-            float x = rect.center.x - total * 0.5f, y = rect.yMax - 2f;
-            for (int k = 0; k < n; k++)
-            {
-                Color c;
-                if (k < item.Colors.Length)
-                {
-                    DressCatalog.Rgb(item.Colors[k], out float r, out float g, out float b);
-                    c = new Color(r, g, b);
-                }
-                else c = Color.HSVToRGB((Time.unscaledTime * 0.3f + k * 0.2f) % 1f, 0.5f, 1f);
-                bool on = Look.Shade[(int)slot] == k;
-                float s = on ? d * 1.5f : d;
-                UiImage(new Rect(x + k * (d + gap) + d * 0.5f - s * 0.5f, y - s * 0.5f, s, s), "bubble_button", c);
-            }
-        }
-
-        void DwellRing(Vector2 c, float radius, float progress, Color color)
-        {
-            const int Dots = 18;
-            for (int k = 0; k < Dots; k++)
-            {
-                float f = k / (float)Dots;
-                float a = -Mathf.PI * 0.5f + f * Mathf.PI * 2f;
-                bool lit = f < progress;
-                float s = lit ? 16f : 9f;
-                var p = c + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * radius;
-                UiImage(new Rect(p.x - s * 0.5f, p.y - s * 0.5f, s, s), "bulb", lit ? color : new Color(1f, 1f, 1f, 0.25f));
-            }
-        }
-
-        void DrawCursor(Hand hand)
-        {
-            if (!hand.Visible || !WordsPass) return;   // over everything: IMGUI's, after the batch
-            var p = hand.Position;
-            float pulse = 1f + 0.06f * Mathf.Sin(Time.unscaledTime * 8f);
-            UiImageNow(new Rect(p.x - 34f * pulse, p.y - 34f * pulse, 68f * pulse, 68f * pulse), "glow", new Color(hand.Tint.r, hand.Tint.g, hand.Tint.b, 0.8f));
-            UiImageNow(new Rect(p.x - 20f, p.y - 20f, 40f, 40f), "act_magic", Color.white);
-        }
-
-        void DrawIntro(float w, Brand brand)
-        {
-            var r = new Rect(w * 0.5f - 560f, 300f, 1120f, 300f);
-            Panel(r, new Color(0.08f, 0.1f, 0.22f, 0.86f));
-            Shadowed(new Rect(r.x, r.y + 16f, r.width, 100f), DressStrings.Title, _big, brand.PrimaryColor);
-            Shadowed(new Rect(r.x + 30f, r.y + 120f, r.width - 60f, 50f), DressStrings.Tagline, _small);
-            Shadowed(new Rect(r.x + 30f, r.y + 172f, r.width - 60f, 50f), DressStrings.HowTo, _small);
-            Shadowed(new Rect(r.x + 30f, r.y + 222f, r.width - 60f, 50f), DressStrings.HowToColor, _small);
-        }
-
-        void DrawStatus(float w)
-        {
-            var motion = MotionSystem.Instance;
-            string status = motion == null || !motion.IsConnected
-                ? CommonStrings.T("Tastiera: 1-7 kategoritë, shigjetat + ENTER, F foto, R surprizë, E magji, S sfilatë", "Keys: 1-7 categories, arrows + ENTER, F photo, R surprise, E magic, S show")
-                : motion.ActiveBody == null ? DressStrings.NoPlayer : null;
-            if (status == null || CurrentMode == Mode.ShowWalk || CurrentMode == Mode.ShowJudges) return;
-            var r = new Rect(w * 0.5f - 760f, 1010f, 1520f, 56f);
-            Panel(r, new Color(0f, 0f, 0f, 0.45f));
-            Shadowed(r, status, _label);
-        }
-
-        void DrawShowBanner(float w, Brand brand)
-        {
-            float left = Mathf.Max(0f, dressSeconds - _modeTime);
-            var r = new Rect(w * 0.5f - 300f, 840f, 600f, 86f);
-            Panel(r, new Color(0.08f, 0.06f, 0.16f, 0.72f));
-            UiImage(new Rect(r.x + 12f, r.y + 8f, 70f, 70f), "theme_" + ThemeKey(ShowTheme), Color.white);
-            Shadowed(new Rect(r.x + 90f, r.y + 4f, r.width - 190f, 46f), DressStrings.ThemeIs(DressStrings.ThemeName(ShowTheme)), _medium, brand.PrimaryColor);
-            Shadowed(new Rect(r.x + 90f, r.y + 46f, r.width - 190f, 34f), DressStrings.ReadyHint, _label);
-            var timer = new Rect(r.xMax - 96f, r.y + 8f, 84f, 70f);
-            Shadowed(timer, Mathf.CeilToInt(left).ToString(), _medium, left <= 10f ? new Color(1f, 0.45f, 0.4f) : Color.white);
-            Box(new Rect(r.x + 8f, r.yMax - 8f, (r.width - 16f) * (left / dressSeconds), 5f), brand.PrimaryColor);
-        }
-
-        void DrawShowIntro(float w, Brand brand)
-        {
-            float t = Mathf.Clamp01(_modeTime / 0.4f);
-            var r = new Rect(w * 0.5f - 500f, 200f + (1f - t) * 80f, 1000f, 520f);
-            Panel(r, new Color(0.08f, 0.06f, 0.18f, 0.9f * t));
-            Shadowed(new Rect(r.x, r.y + 20f, r.width, 110f), DressStrings.ShowTitle, _big, brand.PrimaryColor);
-            float s = 220f * (1f + 0.04f * Mathf.Sin(_modeTime * 6f));
-            UiImage(new Rect(w * 0.5f - s * 0.5f, r.y + 140f, s, s), "theme_" + ThemeKey(ShowTheme), Color.white);
-            Shadowed(new Rect(r.x, r.y + 370f, r.width, 70f), DressStrings.ThemeIs(DressStrings.ThemeName(ShowTheme)), _medium);
-            Shadowed(new Rect(r.x, r.y + 440f, r.width, 50f), DressStrings.DressFor(Mathf.RoundToInt(dressSeconds)), _small);
-        }
-
-        void DrawRunway(float w, Brand brand)
-        {
-            // the curtains open over the first second, spotlights sweep
-            float open = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(_modeTime / 1.2f));
-            float cw = 300f, ch = 1080f;
-            var curtain = _art.UiRect("curtain");
-            float lx = Mathf.Lerp(w * 0.5f - cw, -cw * 0.45f, open);
-            float rx = Mathf.Lerp(w * 0.5f, w - cw * 0.55f, open);
-            UiPicture(new Rect(lx, 0, cw, ch), curtain, Color.white);
-            UiPicture(new Rect(rx + cw, 0, -cw, ch), curtain, Color.white);
-            if (open < 1f) return;
-            float sweep = Mathf.Sin(Time.unscaledTime * 0.8f) * 120f;
-            UiImage(new Rect(w * 0.5f - 520f + sweep, 120f, 1040f, 960f), "glow", new Color(1f, 0.95f, 0.8f, 0.12f));
-            if (PoseIndex >= Poses.Length) return;
-            var pose = Poses[PoseIndex];
-            // the pose card on the right, the meter under it
-            var card = new Rect(w - 360f, 190f, 300f, 420f);
-            Panel(card, new Color(0.08f, 0.06f, 0.18f, 0.8f));
-            Shadowed(new Rect(card.x, card.y + 10f, card.width, 40f), DressStrings.StrikePose, _label);
-            float bob = _poseDone ? 1.1f : 1f + 0.05f * Mathf.Sin(Time.unscaledTime * 5f);
-            UiImage(new Rect(card.center.x - 110f * bob, card.y + 60f, 220f * bob, 220f * bob), "pose_" + PoseKey(pose), _poseDone ? brand.PrimaryColor : Color.white);
-            string poseName = DressStrings.PoseName(pose);
-            Shadowed(new Rect(card.x, card.y + 290f, card.width, 60f), poseName,
-                     TextWidth(_medium, poseName) > card.width - 24f ? _pill : _medium, brand.PrimaryColor);
-            var meter = new Rect(card.x + 30f, card.y + 370f, card.width - 60f, 18f);
-            Box(meter, new Color(1f, 1f, 1f, 0.2f));
-            Box(new Rect(meter.x, meter.y, meter.width * (_poseDone ? 1f : PoseMeter), meter.height), brand.PrimaryColor);
-            for (int k = 0; k < Poses.Length; k++)
-                UiImage(new Rect(card.center.x - 45f + k * 32f, card.yMax + 14f, 26f, 26f), k < PoseIndex || (k == PoseIndex && _poseDone) ? "star_full" : "star_empty", Color.white);
-            if (_poseDone)
-            {
-                string text = PoseScores[PoseIndex] >= 0.75f ? (PoseIndex % 2 == 0 ? DressStrings.Beautiful : DressStrings.Wonderful) : DressStrings.NeverMind;
-                Shadowed(new Rect(0, 120f, w, 120f), text, _big, brand.PrimaryColor);
-            }
-            else if (_modeTime < 2.6f && PoseIndex == 0) Shadowed(new Rect(0, 120f, w, 120f), DressStrings.OnStage, _big, brand.PrimaryColor);
-        }
-
-        void DrawJudges(float w, Brand brand)
-        {
-            Shadowed(new Rect(0, 40f, w, 90f), DressStrings.JudgesSay, _medium, brand.PrimaryColor);
-            string[] faces = { "judge_cat", "judge_bunny", "judge_dino" };
-            float cardW = 420f, gap = 40f, x0 = w * 0.5f - (cardW * 3 + gap * 2) * 0.5f;
-            for (int j = 0; j < Verdicts.Length; j++)
-            {
-                float appear = 0.6f + j * 2.2f;
-                if (_modeTime < appear) continue;
-                float t = Mathf.Clamp01((_modeTime - appear) / 0.35f);
-                var v = Verdicts[j];
-                var card = new Rect(x0 + j * (cardW + gap), 560f + (1f - t) * 300f, cardW, 470f);
-                Panel(card, new Color(0.08f, 0.06f, 0.18f, 0.86f));
-                UiImage(new Rect(card.center.x - 110f, card.y - 120f, 220f, 220f), faces[(int)v.Judge], Color.white);
-                Shadowed(new Rect(card.x, card.y + 104f, card.width, 50f), DressStrings.JudgeName(v.Judge), _medium);
-                for (int s = 1; s <= 5; s++)
-                {
-                    bool lit = s <= v.Stars && _modeTime >= appear + s * 0.25f;
-                    float size = lit ? 68f : 56f;
-                    UiImage(new Rect(card.x + 30f + (s - 1) * 74f + 34f - size * 0.5f, card.y + 190f - size * 0.5f, size, size), lit ? "star_full" : "star_empty", Color.white);
-                }
-                if (_modeTime >= appear + v.Stars * 0.25f + 0.2f)
-                {
-                    var bubble = new Rect(card.x + 20f, card.y + 250f, card.width - 40f, 180f);
-                    Panel(bubble, new Color(1f, 1f, 1f, 0.95f));
-                    if (WordsPass)
-                    {
-                        var style = new GUIStyle(_small) { normal = { textColor = new Color(0.2f, 0.14f, 0.3f) }, alignment = TextAnchor.MiddleCenter, wordWrap = true };
-                        GUI.Label(Shrink(bubble, 0.9f), DressStrings.RemarkText(v.Remark, ShowTheme), style);
-                    }
-                }
-            }
-        }
-
-        void DrawResults(float w, Brand brand)
-        {
-            var r = new Rect(w * 0.5f - 520f, 300f, 1040f, 470f);
-            Panel(r, new Color(0.08f, 0.06f, 0.18f, 0.88f));
-            Shadowed(new Rect(r.x, r.y + 20f, r.width, 110f), DressStrings.Total(ShowStars), _big, brand.PrimaryColor);
-            for (int s = 0; s < 3; s++)
-                UiImage(new Rect(w * 0.5f - 150f + s * 100f, r.y + 140f, 90f, 90f), "star_full", Color.white);
-            string next = Progress.StarsToNext < 0 ? DressStrings.AllFinishes
-                : DressStrings.StarsTo(Progress.StarsToNext, DressStrings.FinishName((Finish)(Progress.Finishes + 1)));
-            if (_unlocked.Count > 0)
-            {
-                Shadowed(new Rect(r.x, r.y + 250f, r.width, 70f), DressStrings.Unlocked(string.Join(", ", _unlocked.Select(DressStrings.FinishName))), _medium, new Color(1f, 0.85f, 0.35f));
-                Shadowed(new Rect(r.x, r.y + 320f, r.width, 50f), DressStrings.UnlockedHint, _small);
-            }
-            else Shadowed(new Rect(r.x, r.y + 270f, r.width, 60f), next, _small);
-            if (LastPhoto != null) Shadowed(new Rect(r.x, r.y + 390f, r.width, 50f), DressStrings.PhotoSaved(_photoCount), _label);
-            for (int i = 0; i < _buttons.Count; i++) DrawButton(_buttons[i], i == _focus && _remoteFocus, brand);
-        }
-
-        static string ThemeKey(Theme t) => t.ToString().ToLowerInvariant();
-
-        static string PoseKey(ShowPose p) => p switch
-        {
-            ShowPose.Star => "star", ShowPose.Hips => "hips", ShowPose.Heart => "heart", ShowPose.Wave => "wave",
-            ShowPose.Super => "super", _ => "plane",
-        };
-
-        // ---------------------------------------------------------------- GUI helpers
-
-        void UiImage(Rect r, string name, Color tint)
-        {
-            if (_art == null || !_art.HasUi(name)) return;
-            UiPicture(r, _art.UiRect(name), tint);
-        }
-
-        /// <summary>A piece of the interface sheet (in the batch's pass, or with IMGUI when everything is IMGUI's).</summary>
-        void UiPicture(Rect r, Rect uv, Color tint)
-        {
-            if (_art == null || !PicturesPass) return;
-            if (_pass == HudPass.Pictures)
-            {
-                _hud.Image(r, uv, tint);
-                return;
-            }
-            var old = GUI.color;
-            GUI.color = tint;
-            GUI.DrawTextureWithTexCoords(r, _art.Ui, uv, true);
-            GUI.color = old;
-        }
-
-        /// <summary>A picture drawn by IMGUI now, over the words (the hands' cursors).</summary>
-        void UiImageNow(Rect r, string name, Color tint)
-        {
-            if (_art == null || !_art.HasUi(name)) return;
-            var old = GUI.color;
-            GUI.color = tint;
-            GUI.DrawTextureWithTexCoords(r, _art.Ui, _art.UiRect(name), true);
-            GUI.color = old;
-        }
-
-        /// <summary>A rounded panel: its 9 pieces in the batch, or IMGUI's own 9-slice (a small rounded texture: no seams).</summary>
-        void Panel(Rect r, Color c)
-        {
-            if (!PicturesPass) return;
-            int corner = Mathf.Clamp(Mathf.FloorToInt(Mathf.Min(r.width, r.height) * 0.5f), 0, 24);
-            if (_pass == HudPass.Pictures)
-            {
-                _hud.Nine(r, corner, PanelUv, new Vector2(corner / (float)ShapesWidth, corner / (float)ShapesHeight), c);
-                return;
-            }
-            PanelNow(r, c);
-        }
-
-        /// <summary>IMGUI's rounded panel, drawn now (the photo's polaroid lies over everything, words included).</summary>
-        void PanelNow(Rect r, Color c)
-        {
-            if (_round == null)
-            {
-                const int Size = 64, Radius = 24;
-                _roundTex = new Texture2D(Size, Size, TextureFormat.RGBA32, false) { name = "Rounded", wrapMode = TextureWrapMode.Clamp };
-                var px = new Color32[Size * Size];
-                for (int y = 0; y < Size; y++)
-                    for (int x = 0; x < Size; x++)
-                        px[y * Size + x] = new Color32(255, 255, 255, PanelAlpha(x, y));
-                _roundTex.SetPixels32(px);
-                _roundTex.Apply(false, true);
-                _round = new GUIStyle { normal = { background = _roundTex }, border = new RectOffset(Radius, Radius, Radius, Radius) };
-            }
-            int corner = Mathf.Clamp(Mathf.FloorToInt(Mathf.Min(r.width, r.height) * 0.5f), 0, 24);
-            if (_round.border.left != corner) _round.border = new RectOffset(corner, corner, corner, corner);
-            var old = GUI.color;
-            GUI.color = c;
-            GUI.Box(r, GUIContent.none, _round);
-            GUI.color = old;
-        }
-
-        GUIStyle _round;
-        Texture2D _roundTex;
-
-        void Shadowed(Rect r, string text, GUIStyle style, Color? color = null)
-        {
-            if (WordsPass) GameHud.Text(r, text, style, TextAnchor.MiddleCenter, color);
-        }
-
-        /// <summary>A plain rectangle (bars, the photo's flash): IMGUI's, with the words.</summary>
-        void Box(Rect r, Color c)
-        {
-            if (WordsPass) GameHud.Box(r, c);
-        }
-
-        /// <summary>A text's width with some room to spare: scaled down (a small window) IMGUI text comes out a
-        /// little wider than it measures. Measured once per style, size and text (measuring every label every frame
-        /// cost ~1.4 ms a frame on the box).</summary>
-        static float TextWidth(GUIStyle style, string text)
-        {
-            var key = (style, style.fontSize, text);
-            if (!_textWidths.TryGetValue(key, out float width))
-            {
-                if (_textWidths.Count > 200) _textWidths.Clear();
-                _textWidths[key] = width = style.CalcSize(new GUIContent(text)).x * 1.12f;
-            }
-            return width;
-        }
-
-        static readonly Dictionary<(GUIStyle, int, string), float> _textWidths = new Dictionary<(GUIStyle, int, string), float>();
-
-        static Rect Shrink(Rect r, float k) => new Rect(r.center.x - r.width * k * 0.5f, r.center.y - r.height * k * 0.5f, r.width * k, r.height * k);
-
-        static Rect Grow(Rect r, float d) => new Rect(r.x - d, r.y - d, r.width + 2f * d, r.height + 2f * d);
-
-        void EnsureStyles()
-        {
-            if (_label != null) return;
-            _big = new GUIStyle(GameHud.Big) { fontSize = 88, wordWrap = false, clipping = TextClipping.Overflow };
-            _medium = new GUIStyle(GameHud.Medium) { fontSize = 44, wordWrap = false, clipping = TextClipping.Overflow };
-            _small = new GUIStyle(GameHud.Small) { fontSize = 30 };
-            _label = new GUIStyle(GameHud.Small) { fontSize = 22, fontStyle = FontStyle.Bold, wordWrap = false, clipping = TextClipping.Overflow };
-            _pill = new GUIStyle(GameHud.Small) { fontSize = 28, fontStyle = FontStyle.Bold, wordWrap = false, clipping = TextClipping.Overflow };
-        }
     }
 }

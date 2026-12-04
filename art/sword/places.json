@@ -1,0 +1,94 @@
+{
+ "Platform_Lake": {
+  "tris": 2784,
+  "verts": 1536
+ },
+ "Lake_Set": {
+  "tris": 10523,
+  "verts": 5896
+ },
+ "Lake_Far": {
+  "tris": 5537,
+  "verts": 3093
+ },
+ "Lake_Water": {
+  "tris": 6264,
+  "verts": 3169
+ },
+ "Lake_Sky": {
+  "tris": 2316,
+  "verts": 1179
+ },
+ "Platform_Ship": {
+  "tris": 2784,
+  "verts": 1536
+ },
+ "Ship_Set": {
+  "tris": 10386,
+  "verts": 5825
+ },
+ "Ship_Far": {
+  "tris": 7306,
+  "verts": 4579
+ },
+ "Ship_Water": {
+  "tris": 6264,
+  "verts": 3169
+ },
+ "Ship_Sky": {
+  "tris": 2316,
+  "verts": 1179
+ },
+ "Ship_Glow": {
+  "tris": 672,
+  "verts": 344
+ },
+ "Platform_Castle": {
+  "tris": 2640,
+  "verts": 1440
+ },
+ "Castle_Set": {
+  "tris": 11979,
+  "verts": 7847
+ },
+ "Castle_Far": {
+  "tris": 3438,
+  "verts": 2060
+ },
+ "Castle_Water": {
+  "tris": 5976,
+  "verts": 3025
+ },
+ "Castle_Sky": {
+  "tris": 2316,
+  "verts": 1179
+ },
+ "Castle_Glow": {
+  "tris": 3528,
+  "verts": 1806
+ },
+ "Platform_Clouds": {
+  "tris": 2928,
+  "verts": 1632
+ },
+ "Clouds_Set": {
+  "tris": 15776,
+  "verts": 8842
+ },
+ "Clouds_Far": {
+  "tris": 4818,
+  "verts": 2730
+ },
+ "Clouds_Sea": {
+  "tris": 6000,
+  "verts": 3540
+ },
+ "Clouds_Sky": {
+  "tris": 2316,
+  "verts": 1179
+ },
+ "Clouds_Glow": {
+  "tris": 1008,
+  "verts": 516
+ }
+}

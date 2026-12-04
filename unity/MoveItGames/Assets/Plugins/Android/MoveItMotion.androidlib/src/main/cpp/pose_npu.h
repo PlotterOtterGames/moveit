@@ -15,6 +15,10 @@
 // the games gate on reacts within a frame, a sudden left/right flip is put back, a followed person survives a few
 // frames of a low pose score (MediaPipe drops them at the first: then the detector has to find them again, which took
 // seconds in a dark room), and the detector looks at averaged, brightened pictures.
+//
+// The camera's frames come as RGBA (an Android Bitmap, CameraX's converted frames) or, since 2026-12-03, as the camera's
+// own YUV (yuv_rgb.h): then only the pixels the engine reads are converted (the area under each landmark crop, the
+// detector's rows), each exactly as CameraX did: the same poses as from CameraX's RGBA frames.
 #pragma once
 
 #include <cstddef>
@@ -71,6 +75,13 @@ struct Frame {
     }
 };
 
+// The YUV landmark crop's working memory: a picture of the frame's size for each of the crop's two threads, into which
+// each converts only the camera rows it reads, and which rows those are (2026-12-03).
+struct CropScratch {
+    std::vector<uint8_t> picture[2];
+    std::vector<uint8_t> done[2];
+};
+
 class PoseNpu {
 public:
     PoseNpu();
@@ -94,14 +105,18 @@ public:
     // more often). trackId 0 (or a track no longer followed) = everyone takes turns evenly. Any thread.
     void SetFocus(int trackId, float share);
     // One camera frame: the detector (nobody followed: every frame; fewer than wanted: once per redetect interval), then
-    // the landmark model on the people due this frame. False = the NPU failed (see Error()).
+    // the landmark model on the people due this frame. False = the NPU failed (see Error()). Every call that takes a
+    // frame takes it as RGBA or as the camera's YUV.
     bool Process(const Rgba& image, int64_t timestampNs, Frame* out);
+    bool Process(const Yuv& image, int64_t timestampNs, Frame* out);
     // A frame the detector won't look at itself, for its running average (pose_trust.h DetectorEye): the frames just
     // before a look while nobody is followed and the service only looks a few times a second. Cheap (no NPU). On the
     // thread that calls Process / Prepare.
     void Watch(const Rgba& image, int64_t timestampNs);
+    void Watch(const Yuv& image, int64_t timestampNs);
     // The same for the first person only (pose_npu_test): found = false = nobody there.
     bool Process(const Rgba& image, int64_t timestampNs, Pose* out);
+    bool Process(const Yuv& image, int64_t timestampNs, Pose* out);
     // Tracking pipelined over two threads, so a frame's crops and the NPU runs of the frame before overlap (the full model
     // needs both inside a 30 fps frame). Prepare: the landmark crops of the people due this frame, made with the newest
     // crop boxes the tracking has, into a staging slot (and the detector's input, when it is due); returns the slot, or
@@ -111,6 +126,7 @@ public:
     // detector if it was due (new people start being followed); false = the NPU failed. One RunJob at a time; Process(),
     // Reset() and SetPeople() only while no RunJob runs; Prepare may run beside a RunJob.
     int Prepare(const Rgba& image, int64_t timestampNs);
+    int Prepare(const Yuv& image, int64_t timestampNs);
     bool RunJob(int slot, Frame* out);
     bool RunJob(int slot, Pose* out);   // the first person (pose_npu_test)
     bool Tracking() const;              // someone is followed
@@ -118,6 +134,16 @@ public:
     // The landmark model alone on the crop roi (centre x, y, size, rotation): no detector, no smoothing, the outputs
     // whatever the presence score (pose_npu_test --crop: a model checked on exactly the crop another runtime saw).
     bool LandmarksAt(const Rgba& image, const float roi[4], Pose* out);
+    bool LandmarksAt(const Yuv& image, const float roi[4], Pose* out);
+    // The landmark crop of roi as RGB, 256 x 256 x 3, no model (pose_npu_test --selftest: a YUV frame's crop must be the
+    // crop of the same frame as RGBA, byte for byte). scratch: the YUV path's converted area; simd false = its plain C
+    // conversion.
+    static void CropRgb(const Rgba& image, const float roi[4], uint8_t* rgb);
+    static void CropRgb(const Yuv& image, const float roi[4], uint8_t* rgb, CropScratch* scratch, bool simd = true);
+    // The same crop as the NPU takes it on the RK3566 (float16 bits, 256 x 256 x 3, x / 255); simd false = the YUV
+    // conversion's plain C.
+    static void CropHalf(const Rgba& image, const float roi[4], uint16_t* out);
+    static void CropHalf(const Yuv& image, const float roi[4], uint16_t* out, CropScratch* scratch, bool simd = true);
     // Forget everyone followed (the next frame runs the detector).
     void Reset();
     const std::string& Error() const { return error_; }
@@ -156,8 +182,20 @@ private:
         bool detect = false;     // the detector's input is staged too
         float letterbox[3];      // its scale and padding (DetectorInput)
     };
+    // Process, Prepare and LandmarksAt for either kind of frame (pose_npu.cpp).
+    template <typename Image>
+    bool ProcessImage(const Image& image, int64_t timestampNs, Frame* out);
+    template <typename Image>
+    int PrepareImage(const Image& image, int64_t timestampNs);
+    template <typename Image>
+    bool LandmarksImage(const Image& image, const float roi[4], Pose* out);
     // The detector's input: the whole picture fitted into its square, black bars; letterbox = scale, pad x, pad y.
-    void DetectorInput(const Rgba& image, int64_t timestampNs, uint8_t* dst, float letterbox[3]);
+    template <typename Image>
+    void DetectorInput(const Image& image, int64_t timestampNs, uint8_t* dst, float letterbox[3]);
+    // The whole picture as RGBA: an RGBA one as it is, a YUV frame converted into scratch_ (only the detector's test
+    // inputs TUNDU_NPU_BOOST=0 / clahe need that).
+    Rgba Whole(const Rgba& image) { return image; }
+    Rgba Whole(const Yuv& image);
     // The detector on what its input holds: up to kMaxDetections people, best first.
     bool RunDetector(const float letterbox[3], Detection* found, int* count);
     // The landmark model on what its input holds, the crop roi of a width x height picture.
@@ -214,6 +252,10 @@ private:
     bool hold_ = true, cap_ = true, rescue_ = true;
     DetectorEye eye_;
     std::vector<uint8_t> detRgb_;   // the detector's letterboxed picture as RGB, before its local contrast (kDetClahe)
+    // A YUV frame's converted pixels: RGBA pictures of the frame's size holding the rows under this frame's crops
+    // (camera thread only: Process, Prepare, LandmarksAt; Whole uses the first).
+    CropScratch scratch_;
+    YuvRows yuvRows_;
     std::string error_;
 };
 

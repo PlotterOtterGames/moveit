@@ -111,7 +111,7 @@ namespace MoveIt.Games
                           $"{100f * _missed / _frames:0.0}% missed), worst {_worst * 1000f:0} ms, " +
                           $"{100f * _over20 / _frames:0.0}% over 20 ms, {100f * _over34 / _frames:0.0}% over 34 ms{timing} | " +
                           $"GC {GC.CollectionCount(0) - _collections}, managed {GC.GetTotalMemory(false) >> 20} MB, " +
-                          $"native {Profiler.GetTotalAllocatedMemoryLong() >> 20} MB");
+                          $"native {Profiler.GetTotalAllocatedMemoryLong() >> 20} MB, res {BoxGraphics.ScreenFactorNow:0.00}");
             }
         }
     }

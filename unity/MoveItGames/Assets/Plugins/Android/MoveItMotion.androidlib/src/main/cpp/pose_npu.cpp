@@ -1,6 +1,7 @@
 #include "pose_npu.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -113,7 +114,8 @@ struct Target {
 };
 
 // Rows v0..v1 of the warp. Fixed point (16.16 positions, 8-bit weights): the float version took ~11 ms for a
-// 256 x 256 crop on the box's Cortex-A55.
+// 256 x 256 crop on the box's Cortex-A55. (A NEON version a pixel at a time, the four channels in one register, was
+// tried on 2026-12-03: 40 % slower than this plain C on the A55.)
 void WarpRows(const Rgba& src, const float m[6], const Target& dst, int dw, int v0, int v1, bool replicate) {
     const int w = src.width, h = src.height;
     const int32_t dxdu = (int32_t)std::lround(m[0] * 65536.0), dydu = (int32_t)std::lround(m[3] * 65536.0);
@@ -273,6 +275,75 @@ float CropLandmarks(const Rgba& image, const float roi[4], const Target& dst) {
     CropMatrix(roi, m);
     const double w0 = NowMs();
     Warp(image, m, dst, kLmSize, kLmSize, true);
+    return float(NowMs() - w0);
+}
+
+// The same from an RGBA picture whatever the YUV path's tools (ProcessImage and the rest call one or the other).
+float CropLandmarks(const Rgba& image, const float roi[4], const Target& dst, CropScratch&, const YuvRows&) {
+    return CropLandmarks(image, roi, dst);
+}
+
+// The landmark crop from a YUV frame (2026-12-03): exactly the crop of the same frame converted as CameraX converted
+// whole frames, by the same warp, which reads from a picture of the frame's size into which only the camera rows it
+// reads are converted. Each of the warp's two threads (the crop's top and bottom half) has its own picture and works in
+// bands of kCropBand rows: before it warps a band, it converts the camera rows those read that it hasn't yet (the band's
+// corners' rows, two over for the fixed-point steps and the bilinear neighbours, at least the edge row the warp repeats
+// when the crop reaches past the picture; across the crop's whole width, the same two over), so the warp finds them in
+// the cache and neither thread waits for the other. pose_npu_test --selftest checks it byte for byte against the RGBA
+// path, with everything else in the pictures poisoned, on crops turned, partly and wholly outside the picture.
+constexpr int kCropBand = 8;
+
+float CropLandmarks(const Yuv& image, const float roi[4], const Target& dst, CropScratch& scratch,
+                    const YuvRows& rows) {
+    float m[6];
+    CropMatrix(roi, m);
+    const double w0 = NowMs();
+    const int w = image.width, h = image.height;
+    const auto first = [](float lo, int size) {
+        return (int)std::min(std::max(std::floor(lo) - 2.f, 0.f), float(size - 1));
+    };
+    const auto end = [](float hi, int start, int size) {
+        return (int)std::max(std::min(std::floor(hi) + 3.f, float(size)), float(start + 1));
+    };
+    float minX = 1e30f, maxX = -1e30f;
+    for (int k = 0; k < 4; k++) {
+        const float u = (k & 1) ? kLmSize - 1.f : 0.f, v = (k & 2) ? kLmSize - 1.f : 0.f;
+        const float x = m[0] * u + m[1] * v + m[2];
+        minX = std::min(minX, x);
+        maxX = std::max(maxX, x);
+    }
+    const int x0 = first(minX, w), x1 = end(maxX, x0, w);
+    const auto part = [&](int t, int v0, int v1) {
+        std::vector<uint8_t>& picture = scratch.picture[t];
+        std::vector<uint8_t>& done = scratch.done[t];
+        picture.resize((size_t)w * h * 4);
+        done.assign(h, 0);
+        const Rgba view{picture.data(), w, h, w * 4};
+        for (int v = v0; v < v1; v += kCropBand) {
+            const int vb = std::min(v + kCropBand, v1);
+            float lo = 1e30f, hi = -1e30f;
+            for (const int row : {v, vb - 1})
+                for (const int u : {0, kLmSize - 1}) {
+                    const float y = m[3] * u + m[4] * row + m[5];
+                    lo = std::min(lo, y);
+                    hi = std::max(hi, y);
+                }
+            for (int y = first(lo, h), ye = end(hi, first(lo, h), h); y < ye;) {
+                if (done[y]) {
+                    y++;
+                    continue;
+                }
+                int e = y;
+                while (e < ye && !done[e]) done[e++] = 1;
+                rows.Rect(image, x0, y, x1, e, picture.data(), w * 4);
+                y = e;
+            }
+            WarpRows(view, m, dst, kLmSize, v, vb, true);
+        }
+    };
+    std::thread helper([&] { part(1, kLmSize / 2, kLmSize); });
+    part(0, 0, kLmSize / 2);
+    helper.join();
     return float(NowMs() - w0);
 }
 
@@ -651,7 +722,19 @@ void PoseNpu::Watch(const Rgba& image, int64_t timestampNs) {
     if (detInput_ == kDetAveraged) eye_.Watch(image, timestampNs);
 }
 
-void PoseNpu::DetectorInput(const Rgba& image, int64_t timestampNs, uint8_t* dst, float letterbox[3]) {
+void PoseNpu::Watch(const Yuv& image, int64_t timestampNs) {
+    if (detInput_ == kDetAveraged) eye_.Watch(image, timestampNs);
+}
+
+Rgba PoseNpu::Whole(const Yuv& image) {
+    std::vector<uint8_t>& picture = scratch_.picture[0];
+    picture.resize((size_t)image.width * image.height * 4);
+    yuvRows_.Rect(image, 0, 0, image.width, image.height, picture.data(), image.width * 4);
+    return Rgba{picture.data(), image.width, image.height, image.width * 4};
+}
+
+template <typename Image>
+void PoseNpu::DetectorInput(const Image& image, int64_t timestampNs, uint8_t* dst, float letterbox[3]) {
     // the whole picture fitted into 224 x 224, black bars
     const float s = float(kDetSize) / float(std::max(image.width, image.height));
     const float padX = (kDetSize - image.width * s) * 0.5f, padY = (kDetSize - image.height * s) * 0.5f;
@@ -668,6 +751,7 @@ void PoseNpu::DetectorInput(const Rgba& image, int64_t timestampNs, uint8_t* dst
         warpMs_[0] = float(NowMs() - w0);
         return;
     }
+    const Rgba whole = Whole(image);
     if (detInput_ == kDetClahe) {
         // the letterboxed picture as RGB first, then its local contrast (the picture's area, not the black bars), then
         // into the NPU's layout
@@ -675,14 +759,14 @@ void PoseNpu::DetectorInput(const Rgba& image, int64_t timestampNs, uint8_t* dst
         rgb.rowPixels = kDetSize;
         detRgb_.resize((size_t)kDetSize * kDetSize * 3);
         rgb.bytes = detRgb_.data();
-        Warp(image, m, rgb, kDetSize, kDetSize, false);
+        Warp(whole, m, rgb, kDetSize, kDetSize, false);
         const int x0 = (int)std::ceil(padX), x1 = std::min(kDetSize, (int)std::floor(padX + image.width * s));
         const int y0 = (int)std::ceil(padY), y1 = std::min(kDetSize, (int)std::floor(padY + image.height * s));
         LocalContrast(detRgb_.data(), kDetSize, x0, y0, x1, y1, kBoostClip);
         for (int v = 0; v < kDetSize; v++)
             for (int u = 0; u < kDetSize; u++) t.Store(u, v, detRgb_.data() + ((size_t)v * kDetSize + u) * 3);
     } else {
-        Warp(image, m, t, kDetSize, kDetSize, false);
+        Warp(whole, m, t, kDetSize, kDetSize, false);
     }
     warpMs_[0] = float(NowMs() - w0);
     letterbox[0] = s;
@@ -934,13 +1018,57 @@ bool PoseNpu::BackingOff(int64_t timestampNs) const {
     return backoff_ && youngEnds_ >= kYoungEnds && timestampNs - youngEndNs_[youngEnds_ % kYoungEnds] <= kYoungWindowNs;
 }
 
-bool PoseNpu::LandmarksAt(const Rgba& image, const float roi[4], Pose* out) {
+bool PoseNpu::LandmarksAt(const Rgba& image, const float roi[4], Pose* out) { return LandmarksImage(image, roi, out); }
+bool PoseNpu::LandmarksAt(const Yuv& image, const float roi[4], Pose* out) { return LandmarksImage(image, roi, out); }
+
+void PoseNpu::CropRgb(const Rgba& image, const float roi[4], uint8_t* rgb) {
+    Target t;
+    t.bytes = rgb;
+    t.rowPixels = kLmSize;
+    CropLandmarks(image, roi, t);
+}
+
+namespace {
+// The landmark model's input as the box's NPU takes it (float16, NHWC, x / 255) for the test hooks below.
+Target HalfTarget(uint16_t* out) {
+    Target t;
+    t.kind = Target::kFloat16;
+    t.bytes = reinterpret_cast<uint8_t*>(out);
+    t.rowPixels = kLmSize;
+    t.c2 = 3;
+    t.mean = 0.f;
+    t.scale = 1.f / 255.f;
+    return t;
+}
+}  // namespace
+
+void PoseNpu::CropHalf(const Rgba& image, const float roi[4], uint16_t* out) {
+    CropLandmarks(image, roi, HalfTarget(out));
+}
+
+void PoseNpu::CropHalf(const Yuv& image, const float roi[4], uint16_t* out, CropScratch* scratch, bool simd) {
+    YuvRows rows;
+    rows.Simd(simd);
+    CropLandmarks(image, roi, HalfTarget(out), *scratch, rows);
+}
+
+void PoseNpu::CropRgb(const Yuv& image, const float roi[4], uint8_t* rgb, CropScratch* scratch, bool simd) {
+    Target t;
+    t.bytes = rgb;
+    t.rowPixels = kLmSize;
+    YuvRows rows;
+    rows.Simd(simd);
+    CropLandmarks(image, roi, t, *scratch, rows);
+}
+
+template <typename Image>
+bool PoseNpu::LandmarksImage(const Image& image, const float roi[4], Pose* out) {
     error_.clear();
     out->detected = false;
     out->detectMs = 0;
     float aux[2][2];
     const double l0 = NowMs();
-    out->cropMs = warpMs_[1] = CropLandmarks(image, roi, lm_->target);
+    out->cropMs = warpMs_[1] = CropLandmarks(image, roi, lm_->target, scratch_, yuvRows_);
     if (!RunLandmarks(roi, image.width, image.height, out, aux)) return false;
     out->landmarkMs = out->totalMs = float(NowMs() - l0);
     std::copy(roi, roi + 4, out->roi);
@@ -948,7 +1076,11 @@ bool PoseNpu::LandmarksAt(const Rgba& image, const float roi[4], Pose* out) {
     return true;
 }
 
-bool PoseNpu::Process(const Rgba& image, int64_t timestampNs, Frame* out) {
+bool PoseNpu::Process(const Rgba& image, int64_t timestampNs, Frame* out) { return ProcessImage(image, timestampNs, out); }
+bool PoseNpu::Process(const Yuv& image, int64_t timestampNs, Frame* out) { return ProcessImage(image, timestampNs, out); }
+
+template <typename Image>
+bool PoseNpu::ProcessImage(const Image& image, int64_t timestampNs, Frame* out) {
     const double t0 = NowMs();
     error_.clear();
     *out = Frame();
@@ -1006,7 +1138,7 @@ bool PoseNpu::Process(const Rgba& image, int64_t timestampNs, Frame* out) {
     for (int k = 0; k < count; k++) {
         Pose pose;
         float aux[2][2];
-        pose.cropMs = warpMs_[1] = CropLandmarks(image, rois[k], lm_->target);
+        pose.cropMs = warpMs_[1] = CropLandmarks(image, rois[k], lm_->target, scratch_, yuvRows_);
         out->cropMs += pose.cropMs;
         if (!RunLandmarks(rois[k], image.width, image.height, &pose, aux)) {
             Reset();
@@ -1037,9 +1169,10 @@ bool PoseNpu::Process(const Rgba& image, int64_t timestampNs, Frame* out) {
     return true;
 }
 
-bool PoseNpu::Process(const Rgba& image, int64_t timestampNs, Pose* out) {
-    Frame frame;
-    const bool ok = Process(image, timestampNs, &frame);
+namespace {
+
+// A frame's first person with the frame's own fields (Process and RunJob for one person).
+bool FirstPerson(const Frame& frame, bool ok, Pose* out) {
     if (frame.count > 0) *out = frame.people[0];
     else *out = Pose();
     out->detected = frame.detected;
@@ -1051,7 +1184,25 @@ bool PoseNpu::Process(const Rgba& image, int64_t timestampNs, Pose* out) {
     return ok;
 }
 
-int PoseNpu::Prepare(const Rgba& image, int64_t timestampNs) {
+}  // namespace
+
+bool PoseNpu::Process(const Rgba& image, int64_t timestampNs, Pose* out) {
+    Frame frame;
+    const bool ok = Process(image, timestampNs, &frame);
+    return FirstPerson(frame, ok, out);
+}
+
+bool PoseNpu::Process(const Yuv& image, int64_t timestampNs, Pose* out) {
+    Frame frame;
+    const bool ok = Process(image, timestampNs, &frame);
+    return FirstPerson(frame, ok, out);
+}
+
+int PoseNpu::Prepare(const Rgba& image, int64_t timestampNs) { return PrepareImage(image, timestampNs); }
+int PoseNpu::Prepare(const Yuv& image, int64_t timestampNs) { return PrepareImage(image, timestampNs); }
+
+template <typename Image>
+int PoseNpu::PrepareImage(const Image& image, int64_t timestampNs) {
     int runs[kMaxPeople], ids[kMaxPeople], count;
     float rois[kMaxPeople][4];
     bool detect;
@@ -1084,7 +1235,7 @@ int PoseNpu::Prepare(const Rgba& image, int64_t timestampNs) {
         job.track[k] = runs[k];
         job.id[k] = ids[k];
         std::copy(rois[k], rois[k] + 4, job.roi[k]);
-        job.cropMs += warpMs_[1] = CropLandmarks(image, rois[k], lm_->Staging(slot, k));
+        job.cropMs += warpMs_[1] = CropLandmarks(image, rois[k], lm_->Staging(slot, k), scratch_, yuvRows_);
     }
     job.detect = detect;
     if (detect) DetectorInput(image, timestampNs, det_->Staging(slot, 0).bytes, job.letterbox);
@@ -1150,15 +1301,7 @@ bool PoseNpu::RunJob(int slot, Frame* out) {
 bool PoseNpu::RunJob(int slot, Pose* out) {
     Frame frame;
     const bool ok = RunJob(slot, &frame);
-    if (frame.count > 0) *out = frame.people[0];
-    else *out = Pose();
-    out->detected = frame.detected;
-    out->detectMs = frame.detectMs;
-    out->landmarkMs = frame.landmarkMs;
-    out->totalMs = frame.totalMs;
-    out->cropMs = frame.cropMs;
-    out->npuMs = frame.npuMs;
-    return ok;
+    return FirstPerson(frame, ok, out);
 }
 
 }  // namespace tundu

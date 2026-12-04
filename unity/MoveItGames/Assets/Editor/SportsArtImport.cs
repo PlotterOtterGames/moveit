@@ -10,11 +10,14 @@ namespace MoveIt.EditorTools
     /// models bring no materials (the athletes use Tundu/Athlete, coloured per region), meshes stay readable and
     /// uncompressed (the game merges an athlete's pieces into one mesh; the second UV channel holds exact region numbers),
     /// bone transforms stay (the game turns heads and bends arms on top of the clips), and the clips are named after
-    /// their Blender actions, the looping ones looped (<see cref="AthleteData.Clips"/>).
+    /// their Blender actions, the looping ones looped (<see cref="AthleteData.Clips"/>). The low-detail athlete
+    /// (Athlete_Low.fbx, art/sports/build.py --low) brings no clips: the game reads its pieces' meshes and bone names
+    /// and plays Athlete.fbx's clips on the same bones.
     /// </summary>
     sealed class SportsArtImport : AssetPostprocessor
     {
         public const string ArtDir = "Assets/Games/Sports/Art/";
+        const string LowAthlete = "Athlete_Low.fbx";
 
         void OnPreprocessTexture()
         {
@@ -55,11 +58,17 @@ namespace MoveIt.EditorTools
             importer.optimizeGameObjects = false;
             importer.animationCompression = ModelImporterAnimationCompression.Optimal;
             importer.resampleCurves = true;
+            if (System.IO.Path.GetFileName(assetPath) == LowAthlete)
+            {
+                // a rig like Athlete.fbx's (its skinned pieces keep their bones), no clips
+                importer.animationType = ModelImporterAnimationType.Generic;
+                importer.importAnimation = false;
+            }
         }
 
         void OnPreprocessAnimation()
         {
-            if (!assetPath.StartsWith(ArtDir)) return;
+            if (!assetPath.StartsWith(ArtDir) || System.IO.Path.GetFileName(assetPath) == LowAthlete) return;
             var importer = (ModelImporter)assetImporter;
             var clips = importer.defaultClipAnimations;
             if (clips == null || clips.Length == 0)

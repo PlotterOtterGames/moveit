@@ -33,6 +33,8 @@ Material:
     - _RimPower: 3.5
     - _ShadeSoftness: 0.35
     - _ShadowStrength: 0.7
+    - _StencilPass: 0
+    - _StencilRef: 0
     - _Wrap: 0.35
     m_Colors:
     - _FlashColor: {r: 1, g: 1, b: 1, a: 0}

@@ -11,6 +11,9 @@ namespace MoveIt.Games.Dress
         public static string HowToColor => T("Zgjidh të njëjtën rrobë sërish dhe ndërron ngjyrë", "Choose the same thing again to change its colour");
         public static string WaitingCamera => T("Po hapet kamera…", "Starting the camera…");
         public static string NoPlayer => StepIn;
+        public static string KeyboardHelp => T("Tastiera: 1-7 kategoritë, shigjetat + ENTER, F foto, R surprizë, E magji, S sfilatë",
+                                               "Keys: 1-7 categories, arrows + ENTER, F photo, R surprise, E magic, S show");
+        public static string CoverIssue(string theme) => T($"Numri special: {theme}", $"Special issue: {theme}");
 
         public static string Magic => T("Magji", "Magic");
         public static string Surprise => T("Surprizë", "Surprise");

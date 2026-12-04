@@ -11,7 +11,25 @@ namespace MoveIt.Games
         const int StreamMusic = 3;              // AudioManager.STREAM_MUSIC
         const int FlagActivityNewTask = 0x10000000;
 
-        public static bool IsOnline => Application.internetReachability != NetworkReachability.NotReachable;
+        /// <summary>Connected to a network. Read at most once a second: on Android every read of
+        /// <see cref="Application.internetReachability"/> goes to the system's connectivity service, and the home screen's
+        /// status line asks every frame.</summary>
+        public static bool IsOnline
+        {
+            get
+            {
+                float now = Time.unscaledTime;
+                if (now - _onlineAt >= 1f || now < _onlineAt)
+                {
+                    _online = Application.internetReachability != NetworkReachability.NotReachable;
+                    _onlineAt = now;
+                }
+                return _online;
+            }
+        }
+
+        static bool _online;
+        static float _onlineAt = -10f;
         public static string Model => SystemInfo.deviceModel;
         public static string OperatingSystem => SystemInfo.operatingSystem;
 
