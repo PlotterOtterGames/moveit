@@ -29,6 +29,8 @@ namespace MoveIt.Games.Kart.Tests
         Process _sender;
         KartGame _game;
 
+        static string CaptureDir => Path.GetFullPath(Path.Combine(Application.dataPath, "../../captures"));
+
         [UnitySetUp]
         public IEnumerator SetUp()
         {
@@ -57,6 +59,92 @@ namespace MoveIt.Games.Kart.Tests
             _sender = null;
             if (MotionSystem.Instance != null) Object.Destroy(MotionSystem.Instance.gameObject);
             yield return null;
+        }
+
+        /// <summary>
+        /// The sky drawn once into its map (SkyBake, 2026-12-04) looks as the sky worked out every pixel: from a fixed
+        /// camera, toward the sun, away from it and high up, without clouds the same pixels within a level (the gradient and
+        /// the sun's glow), and with them the baked map has its clouds (the worked-out ones drift on, the baked hold still:
+        /// not compared pixel for pixel). kart_sky_*.png both ways for a look.
+        /// </summary>
+        [UnityTest, Timeout(60000)]
+        public IEnumerator TheSky_BakedOnce_LooksAsWorkedOutEveryPixel()
+        {
+            yield return new WaitForSeconds(0.5f);
+            var sky = RenderSettings.skybox;
+            Assert.IsNotNull(sky, "no sky");
+            Assert.IsTrue(sky.IsKeywordEnabled("_SKY_BAKED"), "the sky isn't read from its baked map");
+            float clouds = sky.GetFloat("_Clouds");
+            Assert.Greater(clouds, 0f, "this track's sky has clouds");
+            var rt = new RenderTexture(640, 360, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+            var cam = new GameObject("Sky test camera").AddComponent<Camera>();
+            cam.cullingMask = 0;
+            cam.clearFlags = CameraClearFlags.Skybox;
+            cam.fieldOfView = 60f;
+            cam.targetTexture = rt;
+            cam.enabled = false;
+            var read = new Texture2D(640, 360, TextureFormat.RGB24, false, false);
+            var sun = sky.GetVector("_SunDirection");
+            float sunYaw = Mathf.Atan2(sun.x, sun.z) * Mathf.Rad2Deg;
+            var views = new (string name, float yaw, float pitch)[] { ("sun", sunYaw, -18f), ("away", sunYaw + 180f, -15f), ("high", sunYaw + 90f, -55f) };
+            Color32[] Shot(string file)
+            {
+                cam.Render();
+                RenderTexture.active = rt;
+                read.ReadPixels(new Rect(0, 0, 640, 360), 0, 0);
+                read.Apply();
+                RenderTexture.active = null;
+                if (file != null) File.WriteAllBytes(Path.Combine(CaptureDir, file), read.EncodeToPNG());
+                return read.GetPixels32();
+            }
+            static (double mean, double share) Apart(Color32[] a, Color32[] b)
+            {
+                double sum = 0;
+                int far = 0;
+                for (int i = 0; i < a.Length; i++)
+                {
+                    int d = Mathf.Abs(a[i].r - b[i].r) + Mathf.Abs(a[i].g - b[i].g) + Mathf.Abs(a[i].b - b[i].b);
+                    sum += d / 3.0;
+                    if (d > 3 * 24) far++;
+                }
+                return (sum / a.Length, far / (double)a.Length);
+            }
+            Directory.CreateDirectory(CaptureDir);
+            try
+            {
+                int cloudy = 0;
+                foreach (var (name, yaw, pitch) in views)
+                {
+                    cam.transform.rotation = Quaternion.Euler(pitch, yaw, 0f);
+                    // with the clouds: both ways for a look; the baked map's clouds against its clear sky
+                    var bakedClouds = Shot($"kart_sky_{name}_baked.png");
+                    sky.DisableKeyword("_SKY_BAKED");
+                    Shot($"kart_sky_{name}_every_pixel.png");
+                    // without them: the same pixels
+                    sky.SetFloat("_Clouds", 0f);
+                    var worked = Shot(null);
+                    SkyBake.Bake(sky);
+                    var baked = Shot(null);
+                    var (mean, share) = Apart(baked, worked);
+                    var (_, cloudShare) = Apart(bakedClouds, baked);
+                    sky.SetFloat("_Clouds", clouds);
+                    SkyBake.Bake(sky);
+                    if (cloudShare > 0.002) cloudy++;
+                    Debug.Log($"[Kart] The sky toward {name}, without clouds: baked against worked out every pixel {mean:0.00} levels apart " +
+                              $"on average, {share:P2} of the pixels more than 24 apart; the baked clouds {cloudShare:P1} of the view");
+                    Assert.Less(mean, 1.0, $"the baked sky toward {name} isn't the worked-out one");
+                    Assert.Less(share, 0.002, $"the baked sky toward {name} differs in places");
+                }
+                Assert.Greater(cloudy, 0, "the baked sky has its clouds");
+            }
+            finally
+            {
+                sky.SetFloat("_Clouds", clouds);
+                SkyBake.Bake(sky);
+                Object.Destroy(cam.gameObject);
+                Object.Destroy(rt);
+                Object.Destroy(read);
+            }
         }
 
         [UnityTest, Timeout(280000)]

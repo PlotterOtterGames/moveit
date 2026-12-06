@@ -2796,8 +2796,99 @@ The user writes informal English, wants clear recommendations rather than option
   stepping down 0.05 at a time while the GPU makes frames late, back up after 20 s on time; **off in every scene**,
   `Settings.MinScale` 0; PerfLab `dynmin=0.55` on, `dynres=0` off; the [Perf] line ends in `res <factor>`) and
   `BoxPower.java` + PerfLab `cpumax=`, `wcpu=`, `wgpu=`, `power=box|off` (root, the dev box only; nothing is set unless
-  PerfLab asks). Neither built into an APK or tried on the box yet. **Not yet**: the fan test, a continuous long run of
-  as built against the cap, dynamic resolution on the box.
+  PerfLab asks; both in the 2026-12-04 build, neither tried on the box: the heat scripts set the clocks themselves).
+  Superseded by the next bullet: the user rules out a fan and a custom case.
+- **Fixed clocks, the heat budget and rest mode (2026-12-04, the user: "i want to hold costs low, dont want custom mold,
+  dont want outside usb fan, only the outside camera ... graphics should be simple and stylized ... prevent reaching 80
+  degrees"; then "do the fixed clocks measurement first ... do all steps you think are needed")**; details and tables in
+  docs/hardware.md "Fixed clocks and the heat they hold". Everything committed first (b712207, not pushed). Measured with
+  root scripts on the box (`unity/captures/heatfix-20261204`: `heatfix.sh` 22-25 min windows, `analyse.py` the end
+  temperature each heads for; `gamefit.sh` + `analyse_games.py` every game ~70 s under caps; `target.sh` the allocator's
+  trips lowered). **Heat model** (±3 °C): T ≈ 56 °C (Android alone in that room) + 22 °C per W of the kernel-modelled
+  CPU+GPU power + 5 °C while the camera streams + ~5 °C per 100 % NPU. **The floor**: 1.7 CPU cores are busy before a game
+  draws anything (Android's composition, the camera HAL/cameraserver/USB, the AI's CPU side, Unity), so with the camera
+  and the AI the box sits at ~72 °C; each ms of main + render a frame adds 0.16 °C, each % of GPU busy at 600 MHz 0.09.
+  **Under the caps CPU ≤ 1.416 GHz, GPU ≤ 600 MHz every game keeps 30 fps** (0-1.4 % late; Sporte!'s football 9 %,
+  Gara!'s waiting screen 3.4 %) **but heads for 76.7-86.4 °C**: under 78 only Shpata!'s lake and clouds, Lunapark!'s
+  hall and Godit!, Bowling, the home screen; over by 3-8 °C Zana!'s late waves, Vishu!'s judges, Gara!, Vrapo!, Sporte!'s
+  football. **The allocator's target at 78 °C** (trips 68 / 78 instead of 75 / 85, writable with root) **held the SoC at
+  ≤ 78.1 °C under Vrapo!, which then ran 19-20 fps** (CPU ~0.75 GHz, GPU ~275 MHz); the lake right after was trimmed
+  for 20 min (28.5 → 29.6 fps): the kernel's integral winds up (`integral_cutoff` 0). **So: the firmware's policy (box-os
+  item 20 rewritten: target 78, caps 1.416 / 0.6, integral_cutoff, the GPU governor, the stock case's best cooling, the
+  camera's 640 x 480) keeps the box under 80; each game must fit its budget (≤ 78 °C: e.g. main + render ≤ 20 ms with the
+  GPU ≤ ~27 % at 600 MHz) or it stutters on a warm box.** **Rest mode, built**: the home screen (`Settings.RestFps` 10)
+  with nobody in view and no key for 30 s drops to 10 fps, after 3 min the music fades and Android's audio output stops
+  (`GameAudio.Rest`, `AudioSettings.Mobile.StopAudioOutput`); a key or a person brings it back at once (checked on the
+  box): the idle home screen heads for 67.6 °C instead of 77.7; with the camera off too 59.9 (not built: a person
+  stepping in wouldn't wake it). PerfLab `rest=0`, `restaudio=0`, `gpumax=<MHz>`, `camoff=1` (new). The box runs this
+  build (`builds/android/Tundu-2026-12-04-rest.apk`; the one before: `builds/android/Tundu-box-before-2026-12-04.apk`).
+  **Not yet**: cutting the other over-budget games to their budget, the matches of Tenis!/Volejboll!/Gara! (need
+  players), a warm room, rest for the games' waiting screens (the policy by default and Vrapo!: next bullet).
+- **The heat policy set by the app, and Vrapo! to its budget (2026-12-04 evening, the user: "yes [the product's policy on
+  the dev box]. also rework the running game to match the limitations. the box maker asks a lot of money, so i need a
+  workaround for your findings")**; details in docs/hardware.md "Vrapo! to its heat budget, and the heat policy set by the
+  app". **The policy without the box maker**: the stock firmware's `su` is open to apps, so the app sets it itself on
+  every start (`BoxGraphics.Power.Product` via `BoxPower.java`: CPU top 1.416 GHz, GPU top 600 MHz, the allocator's
+  switch-on 68 °C, target 78 °C, `integral_cutoff` 3 °C; `PowerFor` returns it for every scene; logcat `MoveItMotion:
+  Power policy: 1416000/600000000/1024/1024/68000/78000/3000`, which Android's log throttling sometimes drops; PerfLab
+  `power=box|product|off`, `cpumax=`, `gpumax=`, `wcpu=`, `wgpu=`, `tripon=`, `target=`, `icut=` in °C). box-os.md item 20
+  now says the app does (a) and (b) itself and (c) is moot under the 600 MHz cap. **Vrapo!'s lean valley**
+  (`RunnerWorld.Layout.Lean`, the default; `Layout.Full` = the console polish's, PerfLab `valley=full`): about half the
+  plants a tile (15 % bigger), half the kinds (each kind in view is a draw call), the lighter versions sooner (14 / 20 /
+  30 m), drawn 38 / 52 / 85 m ahead into a deeper haze (`FogEnd` 0.7), the far clumps every other tile to 120 m, fewer
+  clouds, the far floor a coarse one-part mesh, the eggs instanced (`RunnerWorld.Instance`). Measured with the run moving
+  and a body in view (the scripted runner over Wi-Fi), by turns: **lean ~3 °C cooler than full** (heads for 80.3-81.1
+  against 83.0-83.9 °C at the caps; main 19.5-20.2 / render 13.7-14.5 ms against 22.6-24.3 / 17.5-18.5, GPU 40 % against
+  58 %), still ~2.5 °C over 78 at full clocks by the afternoon's model. **As a family's box runs it** (the app's own policy, the
+  evening): **lean held 30 fps for 26 minutes at 77.6 °C (max 78.8) with the clocks never trimmed; the polish's valley fell
+  to 23-27 fps (21-50 % of frames late) as the allocator held 78.0 °C with the CPU at ~1 GHz and the GPU at ~400 MHz**;
+  Shpata!'s lake straight after kept 30 fps (the afternoon's run without the integral cutoff: 28.5). Also: PerfLab's autoplay in Vrapo! now runs with nobody in
+  front (it paused at "Kthehu para kamerës": every autoplay measurement of it before was of a valley standing still); the
+  lean run's main thread (`builds/profiles/runner_lean_main.txt`): URP drawing ~6.4 ms, the HUD ~4.5 (`HudBatch.AddTexts`
+  ~2.3: `GUIStyle.CalcSize` for every changed line, `Font.RequestCharactersInTexture` for every line every frame: a
+  shared fix for every batched HUD, not done), culling ~2.6, scripts ~5. The box runs this build
+  (`builds/android/Tundu-2026-12-04-lean.apk`). **Not yet**: the user's look at the lean valley on the TV, the HUD text
+  fix, the other over-budget games (Zana!'s late waves, Vishu!'s judges, Gara!, Sporte!'s football).
+- **The other over-budget games to their budget (2026-12-04/05 night, the user: "yes" to "rework the other over-budget games
+  the same way, Gara! first?")**; details and tables in docs/hardware.md "The other over-budget games to their budget".
+  Measured part by part under the caps (`unity/captures/heatfix-20261204`: `start_parts4.sh`, `start_parts5.sh`,
+  `start_kartparts.sh`; `gamefit.sh` now sets the box's trips again after each scene load: the app sets the product's
+  policy as it starts, which had trimmed the first run's later windows). **Gara!**: PerfLab `autoplay=1` (races back to
+  back on the players' autopilot, `KartRace.Autopilot`; nothing saved); the karts and drivers were ~3 °C of a race, the
+  props ~2, the sky ~1.8; now the **lean world** (`KartWorld.Layout.Lean`, PerfLab `world=full`, `reach=`, `fogend=`: fewer,
+  bigger roadside props, small ones merged into 80 m areas on layer 9 drawn within 300 m, the haze to 0.75, far clip 700 m),
+  the **baked sky**, karts lit per vertex (`kartlit=pixel`; no measurable gain, kept): the race 80.6-82.2 → 79.3-80.0 °C by
+  the model (GPU 55-61 → 42-43 %), the waiting screen 83.3 → 81.7. **The baked sky** (shared: `SkyBake`, `Tundu/Sky`
+  `_SKY_BAKED`, `Resources/TunduSkyBake.shader`, `Shaders/TunduSkyCommon.hlsl`; PerfLab `skybake=0`): whenever a game sets
+  its daylight (Gara!, Sporte!, Volejboll!; each sets its own copy of the sky material now) the sky is drawn once into a
+  1024 px stereographic map and read from it; the clouds hold still; PlayMode `TheSky_BakedOnce_LooksAsWorkedOutEveryPixel`
+  (0.04-0.06 levels apart without clouds); Gara!'s GPU 54 → 43 %. **Zana!** (82.0 °C at wave 12: its garden ~3 °C, the HUD
+  ~2): the things the playing camera sees merged once into a still mesh per material (`GardenWorld.Settle`: 399 of 537,
+  6 meshes; PerfLab `propmerge=0`), expected ~1.7 °C. **Sporte!'s football** (85.4 °C: GPU-bound, 0.6 of the screen took ~6
+  °C off, the athletes ~3.3): 0.64 of the screen (`BoxGraphics` "Sports", 0.72 before; `res=0.72`), every athlete lit per
+  vertex and low from 8 m (`athletelit=far`, `athletelod=11` as before), expected ~4-5 °C. **Vishu!'s judges** (81.6 °C) left:
+  they show ~20 s a show. **Rest for the games' quiet screens** (`BoxGraphics.MayRest`, 10 fps after 30 s with nobody and
+  no key: Gara!, Zana!, Vrapo!, Vishu!'s doll, Sporte!'s menu and results; box only; measure such screens with `rest=0`).
+  **The batched HUDs' words** cheaper (`HudBatch`: widths per digit-shape, one font request per size and style, one glyph
+  lookup). Tests: EditMode 146/146 (Common, Gara!, Zana!, Sporte!, Vrapo!, Vishu!, Motion), PlayMode 16/16 (Gara! 4 with
+  the new sky test, Zana! 6, Sporte! 4, Vrapo! 2). The box dropped off the network at ~00:40 and came back after the user
+  switched it on the next morning (it had rebooted). **Round 3** (`round3/`): the football 85.3-86.0 → 78.8 °C by the model
+  (GPU 65 → 37 %, frames late 8-15 % → 0.1-0.2 %); Zana!'s merge took ~2.5 ms off the render thread and ~1.7 off the main,
+  inside wave 12's run-to-run spread. **Under the app's own policy on a warm box** (`start_product4.sh`, `product4/`, 15 min
+  each): the football 30 fps at a flat ~74.5 °C, Zana! 29.7-30 fps heading for ~77.7, Gara! 29.1-29.4 heading for ~78.4,
+  the clocks never trimmed: Gara! sits at the policy's edge like lean Vrapo!. The box runs the round-3 build
+  (`builds/android/Tundu-2026-12-05-round3.apk`). **Not yet**: the user's look at the lean Gara!, the 0.64 football and the
+  baked skies on the TV.
+  **Gara!'s second round (2026-12-05, the user: "yes, do Gara!")**: the computer's drivers drawn still while their karts
+  are small (`KartView.UseStill`: baked once in the driving pose, in the kart's low LOD; PerfLab `kartstill=0`), the
+  player's driver in low detail while racing (`playerdriver=full` as before), no hints in self-driving races and the hints
+  batched. The waiting screen 81.9 → 80.3 °C by the model; the race barely moved (its drivers' cost was the player's own,
+  ~0.3 °C). **Under the policy in the warmer afternoon both lean Vrapo! (29.2-29.5 fps) and Gara! (28.0-28.3 fps, CPU ~1.1
+  GHz, GPU ~400 MHz) sat on the 78 °C target and were trimmed**; untrimmed in the cooler evening and morning. They're within
+  ~1-2 °C of the budget, not under it with room to spare. Levers left (each changes the look or the policy): Gara! at 0.6 of
+  the screen (-1.1 °C), simpler road and ground (~1 each), the policy's target a degree higher. A fresh boot compiles apps in
+  the background for hours (dex2oat; Google Play's updates?): it disturbed several measuring windows; families' boxes may
+  want the store's auto-updates off (`disable-packages.txt`). The box runs `builds/android/Tundu-2026-12-05-kart2.apk`.
 - **Git: on GitHub since 2026-10-10** (https://github.com/PlotterOtterGames/moveit, branch main, first commit
   be51fc6, the user asked for it). Commit and push only when the user asks.
 
@@ -3206,6 +3297,9 @@ for screens without a sheet of their own: Tenis!'s and Volejboll!'s waiting menu
   pulls, checks in Unity and merges.
 
 ## Gotchas (learned the hard way)
+- **The box's `sh` (mksh) reads `|` inside `${var%%|*}` as a pattern alternation** (2026-12-04): it removed the whole
+  value, so a measuring script's names and PerfLab lines came out wrong and 26 minutes measured the resting home screen.
+  Quote it (`${c%%"|"*}`) and check the first config's [Perf] lines before leaving a script to run.
 - **Don't build in Unity while your script holds the box** (2026-12-03): the Android build restarts adb, and the box
   then stayed "offline" to the running script, which waited for hours for a box-side job (it had stopped meanwhile).
   Build before taking the box, put `adb connect` in a script's waits, and give every wait a limit.

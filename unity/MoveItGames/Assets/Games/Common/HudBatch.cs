@@ -324,13 +324,93 @@ namespace MoveIt.Games
             if (_texts.Count == 0 || _font == null) return;
             _lineWidths.Clear();
             foreach (var t in _texts) _lineWidths.Add(ImguiWidth(t.text, t.size, t.style));
-            foreach (var t in _texts) _font.RequestCharactersInTexture(t.text, Px(t.size, scale), t.style);
+            RequestCharacters(scale);
             for (int i = 0; i < _texts.Count; i++) Glyphs(_texts[i], _lineWidths[i], scale);
             _texts.Clear();
         }
 
+        /// <summary>
+        /// Every line's characters asked of the font's texture before any glyph is looked up, each character once a frame
+        /// per size and style (one request a size and style: a request per line was ~1.2 % of Vrapo!'s main thread on the
+        /// box, its HUD repeating the same few characters, 2026-12-04).
+        /// </summary>
+        void RequestCharacters(float scale)
+        {
+            _wanted.Clear();
+            foreach (var t in _texts)
+            {
+                var key = (Px(t.size, scale), t.style);
+                if (!_wanted.TryGetValue(key, out var chars)) _wanted[key] = chars = Chars(_wanted.Count);
+                foreach (char c in t.text) chars.Add(c);
+            }
+            foreach (var pair in _wanted)
+            {
+                _request.Clear();
+                foreach (char c in pair.Value) _request.Append(c);
+                pair.Value.Clear();
+                _font.RequestCharactersInTexture(_request.ToString(), pair.Key.Item1, pair.Key.Item2);
+            }
+        }
+
+        HashSet<char> Chars(int index)
+        {
+            while (_charSets.Count <= index) _charSets.Add(new HashSet<char>());
+            return _charSets[index];
+        }
+
+        readonly Dictionary<(int, FontStyle), HashSet<char>> _wanted = new Dictionary<(int, FontStyle), HashSet<char>>();
+        readonly List<HashSet<char>> _charSets = new List<HashSet<char>>();
+        readonly System.Text.StringBuilder _request = new System.Text.StringBuilder(128);
+
         readonly List<float> _lineWidths = new List<float>(64);
-        readonly Dictionary<(string, int, FontStyle), float> _imguiWidths = new Dictionary<(string, int, FontStyle), float>();
+        readonly Dictionary<LineShape, float> _imguiWidths = new Dictionary<LineShape, float>();
+
+        /// <summary>
+        /// A line as IMGUI measures it: its text with every digit counted as a 0 (the font's digits are all as wide:
+        /// tabular figures), its size and style. A score or a clock changes every frame and was measured every frame
+        /// (GUIStyle.CalcSize, ~3 % of Vrapo!'s main thread on the box, 2026-12-04); now each shape of it once.
+        /// </summary>
+        readonly struct LineShape : IEquatable<LineShape>
+        {
+            public readonly string Text;
+            public readonly int Size;
+            public readonly FontStyle Style;
+            readonly int _hash;
+
+            public LineShape(string text, int size, FontStyle style)
+            {
+                Text = text;
+                Size = size;
+                Style = style;
+                int h = size * 31 + (int)style;
+                foreach (char c in text) h = h * 31 + Shape(c);
+                _hash = h;
+            }
+
+            static char Shape(char c) => c >= '0' && c <= '9' ? '0' : c;
+
+            public bool Equals(LineShape other)
+            {
+                if (_hash != other._hash || Size != other.Size || Style != other.Style || Text.Length != other.Text.Length) return false;
+                for (int i = 0; i < Text.Length; i++)
+                    if (Shape(Text[i]) != Shape(other.Text[i])) return false;
+                return true;
+            }
+
+            public override bool Equals(object obj) => obj is LineShape other && Equals(other);
+            public override int GetHashCode() => _hash;
+
+            /// <summary>The text as measured: its digits as 0s.</summary>
+            public string Measured()
+            {
+                bool digits = false;
+                foreach (char c in Text) digits |= c >= '1' && c <= '9';
+                if (!digits) return Text;
+                var chars = Text.ToCharArray();
+                for (int i = 0; i < chars.Length; i++) chars[i] = Shape(chars[i]);
+                return new string(chars);
+            }
+        }
         GUIStyle _measure;
         Font _measured;
 
@@ -348,13 +428,13 @@ namespace MoveIt.Games
                 _imguiWidths.Clear();
                 _measured = _font;
             }
-            var key = (text, size, style);
+            var key = new LineShape(text, size, style);
             if (_imguiWidths.TryGetValue(key, out float w)) return w;
             _measure ??= new GUIStyle { wordWrap = false, padding = new RectOffset(), margin = new RectOffset(), border = new RectOffset() };
             _measure.font = _font;
             _measure.fontSize = size;
             _measure.fontStyle = style;
-            w = _measure.CalcSize(new GUIContent(text)).x;
+            w = _measure.CalcSize(new GUIContent(key.Measured())).x;
             if (_imguiWidths.Count >= 1024) _imguiWidths.Clear();
             _imguiWidths[key] = w;
             return w;
@@ -362,13 +442,20 @@ namespace MoveIt.Games
 
         static int Px(int size, float scale) => Mathf.Max(4, Mathf.RoundToInt(size * scale));
 
+        readonly List<(bool found, CharacterInfo info)> _glyphs = new List<(bool, CharacterInfo)>(64);
+
         void Glyphs((Rect r, string text, int size, FontStyle style, Color colour, TextAnchor anchor, RectOffset padding, float grow) t,
                     float imguiWidth, float scale)
         {
             int px = Px(t.size, scale);
             float width = 0f;
+            _glyphs.Clear();
             foreach (char c in t.text)
-                if (_font.GetCharacterInfo(c, out var ci, px, t.style)) width += ci.advance;
+            {
+                bool found = _font.GetCharacterInfo(c, out var ci, px, t.style);
+                _glyphs.Add((found, ci));
+                if (found) width += ci.advance;
+            }
             // IMGUI's line width: the advances spread to it (the glyphs keep their size)
             float spread = width > 0f && imguiWidth > 0f ? imguiWidth * scale / width : 1f;
             width *= spread;
@@ -390,9 +477,9 @@ namespace MoveIt.Games
             x = Mathf.Round(x);
             float baseline = Mathf.Round(top + ascent);
             float inv = 1f / scale;
-            foreach (char c in t.text)
+            foreach (var (found, ci) in _glyphs)
             {
-                if (!_font.GetCharacterInfo(c, out var ci, px, t.style)) continue;
+                if (!found) continue;
                 if (ci.maxX > ci.minX && ci.maxY > ci.minY)
                 {
                     // each glyph on a whole pixel (the spread advances aren't whole), unless the line is popping

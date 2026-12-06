@@ -41,6 +41,57 @@ namespace MoveIt.Games.Runner
         public const float Behind = 75f, Ahead = 135f;
         public const float Curve = 0.0009f;
 
+        /// <summary>
+        /// How much scenery the valley carries, and how far it reaches (docs/hardware.md "Vrapo! to its heat budget",
+        /// 2026-12-04). The box has to stay under 80 °C with no fan: with the camera and the AI running it sits at ~72 °C
+        /// before a game draws anything, and the console polish's valley (<see cref="Full"/>) headed for ~82-84 °C, the
+        /// scenery alone ~5 °C of it. <see cref="Lean"/> carries about half the plants (each a little bigger, so the
+        /// path is still walled in green), turns to the lighter versions sooner, reaches less far into a slightly deeper
+        /// haze, and has half the far forest clumps and clouds. PerfLab valley=full draws the polish's valley (to compare).
+        /// </summary>
+        public sealed class Layout
+        {
+            public string Name;
+            public int Verge, Edge, Mid, Bank, BankGrass;   // a side, a tile
+            public int FarEvery;                            // a far forest clump a side every this many tiles
+            public float VergeReach, EdgeReach, MidReach;   // drawn this far ahead (m)
+            public float LodVerge, LodEdge, LodMid;         // the lighter versions from here (m)
+            public float ScaleBoost;                        // the plants this much bigger
+            public int Clouds, CloudsBehind;
+            public float FogEnd;                            // the haze's end, as a share of the time of day's
+            public float FarReach = 1e4f;                   // the far forest clumps drawn this far ahead (m)
+            // the kinds each band picks from: every kind in view is a draw call (and its far version another), and the box's
+            // render thread pays ~0.1 ms for each, so the lean valley uses about half of them (the near-twins Verge2,
+            // FlowerBed2, GiantLeaf2, TreeFern2 and Cycad2 and the smallest extras left out)
+            public string[] VergeKinds, EdgeKinds, MidKinds, BankKinds, BankGrassKinds, FarKinds;
+
+            public static readonly Layout Full = new Layout
+            {
+                Name = "full", Verge = 4, Edge = 3, Mid = 3, Bank = 2, BankGrass = 1, FarEvery = 1,
+                VergeReach = 62f, EdgeReach = 85f, MidReach = 125f, LodVerge = 24f, LodEdge = 30f, LodMid = 42f,
+                ScaleBoost = 1f, Clouds = 9, CloudsBehind = 3, FogEnd = 1f,
+                VergeKinds = RunnerWorld.Verge, EdgeKinds = RunnerWorld.Edge, MidKinds = RunnerWorld.Mid,
+                BankKinds = RunnerWorld.Bank, BankGrassKinds = RunnerWorld.BankGrass, FarKinds = RunnerWorld.Far,
+            };
+
+            public static readonly Layout Lean = new Layout
+            {
+                Name = "lean", Verge = 2, Edge = 2, Mid = 2, Bank = 1, BankGrass = 0, FarEvery = 2,
+                VergeReach = 38f, EdgeReach = 52f, MidReach = 85f, LodVerge = 14f, LodEdge = 20f, LodMid = 30f,
+                ScaleBoost = 1.15f, Clouds = 5, CloudsBehind = 2, FogEnd = 0.7f, FarReach = 120f,
+                VergeKinds = new[] { "Verge", "FlowerBed", "GrassTall", "RockSmall", "BushFlower", "FlowerPatch", "Verge" },
+                EdgeKinds = new[] { "GiantLeaf", "FernBig", "Bush", "BushBerry", "GiantLeaf" },
+                MidKinds = new[] { "TreeFern", "Cycad", "Palm", "TreeRound", "RockBig", "Araucaria", "TreeFern", "Palm" },
+                BankKinds = new[] { "Bush", "GiantLeaf", "FernBig", "RockBig", "Cycad" },
+                BankGrassKinds = RunnerWorld.BankGrass, FarKinds = new[] { "ForestFar", "ForestFar2" },
+            };
+
+            /// <summary>The valley's layout for this visit (PerfLab valley=full: the polish's).</summary>
+            public static Layout Current => PerfSwitches.Get("valley") == "full" ? Full : Lean;
+        }
+
+        Layout _layout = Layout.Lean;
+
         // ------------------------------------------------------------------------------------------------ the look
 
         /// <summary>One time of day (sRGB colours).</summary>
@@ -145,8 +196,9 @@ namespace MoveIt.Games.Runner
             }
             bool small = Array.IndexOf(Verge, name) >= 0;
             bool edge = Array.IndexOf(Edge, name) >= 0;
-            k.Reach = name.StartsWith("ForestFar") || name == "Cliff" ? 1e4f : small ? 62f : edge ? 85f : 125f;
-            k.Band = k.Reach > 1e3f ? 3 : small ? 0 : edge ? 1 : 2;
+            k.Reach = name == "Cliff" ? 1e4f : name.StartsWith("ForestFar") ? _layout.FarReach
+                : small ? _layout.VergeReach : edge ? _layout.EdgeReach : _layout.MidReach;
+            k.Band = name == "Cliff" || name.StartsWith("ForestFar") ? 3 : small ? 0 : edge ? 1 : 2;
             if (mesh != null && !name.EndsWith("Far") && MeshOf(name + "Far") != null) k.FarKind = KindOf(name + "Far");
             k.Shadow = name.StartsWith("Tree") || name == "Palm" || name == "Araucaria" ? 1.6f
                 : name.StartsWith("RockBig") ? 1.9f : name.StartsWith("Cycad") ? 1.1f
@@ -176,11 +228,16 @@ namespace MoveIt.Games.Runner
             public MeshFilter Filter;
             public MeshRenderer Renderer;
             public bool Near;                   // drawn with the detailed floor near the path (else all _LITE)
+            public int Variant;                 // which of the floor's variants
             public readonly List<(Kind kind, Matrix4x4 local, Vector3 at)> Things = new List<(Kind, Matrix4x4, Vector3)>(32);
         }
 
         readonly List<Tile> _tiles = new List<Tile>();
         readonly List<Mesh> _groundMeshes = new List<Mesh>();
+        /// <summary>The floor's variants as drawn far away (the lean layout): rows 2.5 m apart instead of 1, fewer columns
+        /// by the path, one part (one draw: far tiles drew their two parts with the same material).</summary>
+        readonly List<Mesh> _groundFarMeshes = new List<Mesh>();
+        Material[] _groundFar;
 
         sealed class Wall
         {
@@ -216,6 +273,11 @@ namespace MoveIt.Games.Runner
             28f, 36f, 48f, 70f,
         };
 
+        /// <summary>The far floor's columns: the trails' middles and edges, the path's edge, and every one of the banks' (the
+        /// scenery stands on <see cref="FloorHeight"/>: fewer there and it would float above or sink into the slope).</summary>
+        static readonly float[] FarColumns =
+            { 0f, 0.75f, 1.45f, 2.2f, 2.95f, 3.6f, 3.95f, 4.4f, 5.2f, 6.5f, 8f, 10f, 13f, 17f, 22f, 28f, 36f, 48f, 70f };
+
         /// <summary>Where the floor's detail (the path's pebbles and ragged edge, the grass's dabs) ends: the tile's first
         /// part (submesh 0) reaches this far to each side, the banks beyond are submesh 1 (always lit at the vertices);
         /// tiles further than <see cref="DetailFar"/> draw both parts lit at the vertices (Tundu/Valley _GROUND _LITE).
@@ -225,12 +287,13 @@ namespace MoveIt.Games.Runner
         /// <summary>A floor tile's mesh: columns dense at the path, rows a metre apart (the bend stays smooth); the grass's
         /// colour drifting in big soft patches (four variants, picked as tiles come round again). Two parts: the path and
         /// its verges (to <see cref="DetailSide"/>), the banks.</summary>
-        Mesh GroundMesh(int variant)
+        Mesh GroundMesh(int variant, bool far = false)
         {
+            var columns = far ? FarColumns : Columns;
             var xs = new List<float>();
-            for (int i = Columns.Length - 1; i > 0; i--) xs.Add(-Columns[i]);
-            xs.AddRange(Columns);
-            int rows = Mathf.RoundToInt(TileLength) + 1;
+            for (int i = columns.Length - 1; i > 0; i--) xs.Add(-columns[i]);
+            xs.AddRange(columns);
+            int rows = far ? 5 : Mathf.RoundToInt(TileLength) + 1;
             var verts = new List<Vector3>(xs.Count * rows);
             var normals = new List<Vector3>(xs.Count * rows);
             var colours = new List<Color>(xs.Count * rows);
@@ -268,19 +331,23 @@ namespace MoveIt.Games.Runner
                 for (int c = 0; c < xs.Count - 1; c++)
                 {
                     int a = r * xs.Count + c, b = a + 1, d = a + xs.Count, e = d + 1;
-                    var tris = Mathf.Abs(xs[c]) <= DetailSide + 0.01f && Mathf.Abs(xs[c + 1]) <= DetailSide + 0.01f ? inner : outer;
+                    var tris = !far && Mathf.Abs(xs[c]) <= DetailSide + 0.01f && Mathf.Abs(xs[c + 1]) <= DetailSide + 0.01f ? inner : outer;
                     tris.Add(a); tris.Add(d); tris.Add(e);
                     tris.Add(a); tris.Add(e); tris.Add(b);
                 }
-            var mesh = new Mesh { name = $"Valley floor {variant}" };
+            var mesh = new Mesh { name = $"Valley floor {variant}{(far ? " far" : "")}" };
             mesh.SetVertices(verts);
             mesh.SetNormals(normals);
             mesh.SetColors(colours);
             mesh.SetUVs(0, uv0);
             mesh.SetUVs(1, uv1);
-            mesh.subMeshCount = 2;
-            mesh.SetTriangles(inner, 0);
-            mesh.SetTriangles(outer, 1);
+            if (far) mesh.SetTriangles(outer, 0);
+            else
+            {
+                mesh.subMeshCount = 2;
+                mesh.SetTriangles(inner, 0);
+                mesh.SetTriangles(outer, 1);
+            }
             // the bend moves it far from its flat bounds: never culled by them
             mesh.bounds = new Bounds(Vector3.zero, new Vector3(160f, 200f, TileLength + 2f));
             _made.Add(mesh);
@@ -291,29 +358,41 @@ namespace MoveIt.Games.Runner
         void Scatter(Tile t)
         {
             t.Things.Clear();
+            var l = _layout;
+            float b = l.ScaleBoost;
+            _scattered++;
             for (int side = -1; side <= 1; side += 2)
             {
-                for (int k = 0; k < 4; k++)
-                    Place(t, Verge, side * Random.Range(4.15f, 5.3f), -5f + (k + Random.Range(0f, 0.85f)) * 2.5f, 0.9f, 1.25f);
-                for (int k = 0; k < 3; k++)
-                    Place(t, Edge, side * Random.Range(5.6f, 8.4f), -5f + (k + Random.Range(0f, 0.9f)) * 3.33f, 0.9f, 1.3f);
-                for (int k = 0; k < 3; k++)
-                    Place(t, Mid, side * Random.Range(8.6f, 18f), -5f + (k + Random.Range(0f, 0.9f)) * 3.33f, 0.85f, 1.2f);
+                // the plants evenly along the tile (each a little jittered), so fewer of them still leave no gaps
+                for (int k = 0; k < l.Verge; k++)
+                    Place(t, l.VergeKinds, side * Random.Range(4.15f, 5.3f), -5f + (k + Random.Range(0f, 0.85f)) * (10f / l.Verge), 0.9f * b, 1.25f * b);
+                for (int k = 0; k < l.Edge; k++)
+                    Place(t, l.EdgeKinds, side * Random.Range(5.6f, 8.4f), -5f + (k + Random.Range(0f, 0.9f)) * (10f / l.Edge), 0.9f * b, 1.3f * b);
+                for (int k = 0; k < l.Mid; k++)
+                    Place(t, l.MidKinds, side * Random.Range(8.6f, 18f), -5f + (k + Random.Range(0f, 0.9f)) * (10f / l.Mid), 0.85f * b, 1.2f * b);
                 // the banks between the trees: bushes, big leaves, rocks, ferns, tufts (no bare green slopes)
-                for (int k = 0; k < 2; k++)
-                    Place(t, Bank, side * Random.Range(9.5f, 15f), Random.Range(-5f, 5f), 1f, 1.5f);
-                // the far clumps: one a side a tile (they're 14-18 m wide: two every 10 m overlapped three times over)
+                for (int k = 0; k < l.Bank; k++)
+                    Place(t, l.BankKinds, side * Random.Range(9.5f, 15f), Random.Range(-5f, 5f), 1f * b, 1.5f * b);
+                // the far clumps: one a side a tile (they're 14-18 m wide: two every 10 m overlapped three times over), or
+                // every other tile, the sides by turns
+                if ((_scattered + (side > 0 ? 1 : 0)) % l.FarEvery == 0)
                 {
                     float x = side * Random.Range(16f, 28f);
-                    var kind = KindOf(Far[Random.Range(0, Far.Length)]);
-                    if (kind.Mesh == null) continue;
-                    var at = new Vector3(x, FloorHeight(x) - 0.3f, Random.Range(-4.5f, 4.5f));
-                    t.Things.Add((kind, Matrix4x4.TRS(at, Quaternion.Euler(0f, (side > 0 ? 90f : -90f) + Random.Range(-20f, 20f), 0f),
-                        Vector3.one * Random.Range(0.9f, 1.4f)), at));
+                    var kind = KindOf(l.FarKinds[Random.Range(0, l.FarKinds.Length)]);
+                    if (kind.Mesh != null)
+                    {
+                        var at = new Vector3(x, FloorHeight(x) - 0.3f, Random.Range(-4.5f, 4.5f));
+                        float s = Random.Range(0.9f, 1.4f) * (l.FarEvery > 1 ? 1.15f : 1f);
+                        t.Things.Add((kind, Matrix4x4.TRS(at, Quaternion.Euler(0f, (side > 0 ? 90f : -90f) + Random.Range(-20f, 20f), 0f),
+                            Vector3.one * s), at));
+                    }
                 }
-                Place(t, BankGrass, side * Random.Range(9f, 16f), Random.Range(-5f, 5f), 1f, 1.4f);
+                for (int k = 0; k < l.BankGrass; k++)
+                    Place(t, l.BankGrassKinds, side * Random.Range(9f, 16f), Random.Range(-5f, 5f), 1f, 1.4f);
             }
         }
+
+        int _scattered;
 
         void Place(Tile t, string[] names, float x, float z, float s0, float s1)
         {
@@ -345,6 +424,8 @@ namespace MoveIt.Games.Runner
 
         void Build()
         {
+            _layout = Layout.Current;
+            Debug.Log($"[Runner] The valley's layout: {_layout.Name}");
             _props = Copy(_art.prop, "Valley props");
             if (_props != null) _props.SetFloat("_Cull", 0f);
             _lite = Copy(_art.prop, "Valley small and far");
@@ -379,13 +460,18 @@ namespace MoveIt.Games.Runner
             if (_groundLite != null) _groundLite.renderQueue = 2060;
             _groundNear = new[] { _ground, _groundLite };
             _groundAway = new[] { _groundLite, _groundLite };
+            _groundFar = new[] { _groundLite };
             _sky = Copy(_art.sky, "Valley sky");
             if (_sky != null) _sky.renderQueue = 2450;
             _shadow = Copy(_art.shadow, "Valley shadows");
             _stars = Copy(_art.glow, "Valley stars");
             if (_stars != null) _stars.SetFloat("_Curve", 0f);
 
-            for (int v = 0; v < 4; v++) _groundMeshes.Add(GroundMesh(v));
+            for (int v = 0; v < 4; v++)
+            {
+                _groundMeshes.Add(GroundMesh(v));
+                if (_layout != Layout.Full) _groundFarMeshes.Add(GroundMesh(v, true));
+            }
             int count = Mathf.CeilToInt((Behind + Ahead) / TileLength) + 1;
             for (int i = 0; i < count; i++)
             {
@@ -393,12 +479,11 @@ namespace MoveIt.Games.Runner
                 root.SetParent(transform, false);
                 root.position = new Vector3(0f, 0f, -Behind + TileLength * (i + 0.5f));
                 var filter = root.gameObject.AddComponent<MeshFilter>();
-                filter.sharedMesh = _groundMeshes[Random.Range(0, _groundMeshes.Count)];
                 var renderer = root.gameObject.AddComponent<MeshRenderer>();
-                renderer.sharedMaterials = _groundAway;
                 renderer.shadowCastingMode = ShadowCastingMode.Off;
                 renderer.receiveShadows = false;
-                var tile = new Tile { Root = root, Filter = filter, Renderer = renderer };
+                var tile = new Tile { Root = root, Filter = filter, Renderer = renderer, Variant = Random.Range(0, _groundMeshes.Count) };
+                ShowFloor(tile);
                 Scatter(tile);
                 _tiles.Add(tile);
             }
@@ -453,14 +538,14 @@ namespace MoveIt.Games.Runner
                 // behind the runner (the title view looks back): flat there, no bend
                 _backdrop.Add((mountains, Matrix4x4.TRS(new Vector3(0f, -6f, -220f), Quaternion.identity, Vector3.one * 1.2f)));
             }
-            for (int i = 0; i < 9; i++)
+            for (int i = 0; i < _layout.Clouds; i++)
             {
                 var kind = KindOf($"Cloud{i % 3 + 1}");
                 if (kind.Mesh == null) continue;
                 var at = new Vector3(Random.Range(-140f, 140f), Random.Range(32f, 62f), Random.Range(110f, 260f));
                 _cloudList.Add((kind, at, Random.Range(2.2f, 4.2f), Random.Range(-30f, 30f), Random.Range(0.6f, 1.4f)));
             }
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < _layout.CloudsBehind; i++)
             {
                 var kind = KindOf($"Cloud{i % 3 + 1}");
                 if (kind.Mesh == null) continue;
@@ -595,7 +680,9 @@ namespace MoveIt.Games.Runner
             Shader.SetGlobalColor("_ValleyRimShade", l.RimShade);
             Shader.SetGlobalColor("_ValleyHaze", l.Haze);
             Shader.SetGlobalColor("_ValleyHazeFar", l.HazeFar);
-            Shader.SetGlobalVector("_ValleyFog", l.Fog);
+            var fog = l.Fog;
+            fog.y = fog.x + (fog.y - fog.x) * _layout.FogEnd;   // a deeper haze where the valley reaches less far
+            Shader.SetGlobalVector("_ValleyFog", fog);
             Shader.SetGlobalVector("_ValleyWind", new Vector4(0.75f, 0.55f, 0.07f, 1.2f));
             Shader.SetGlobalFloat("_ValleyNight", l.Night);
             Shader.SetGlobalColor("_ValleySkyTop", l.SkyTop);
@@ -621,6 +708,16 @@ namespace MoveIt.Games.Runner
 
         // ------------------------------------------------------------------------------------------------ every frame
 
+        /// <summary>A tile's floor as it should be drawn: near, the detailed mesh (the path and its verges with the detail,
+        /// the banks lit at the vertices); away, the coarse one in one part (the full layout: the detailed one, both parts
+        /// lit at the vertices).</summary>
+        void ShowFloor(Tile t)
+        {
+            bool coarse = !t.Near && _groundFarMeshes.Count > 0;
+            t.Filter.sharedMesh = coarse ? _groundFarMeshes[t.Variant] : _groundMeshes[t.Variant];
+            t.Renderer.sharedMaterials = t.Near ? _groundNear : coarse ? _groundFar : _groundAway;
+        }
+
         /// <summary>Moves the floor, the walls and their scenery <paramref name="move"/> metres toward the camera.</summary>
         public void Move(float move)
         {
@@ -633,7 +730,8 @@ namespace MoveIt.Games.Runner
                 if (p.z + TileLength / 2f < -Behind)
                 {
                     p.z += span;
-                    t.Filter.sharedMesh = _groundMeshes[Random.Range(0, _groundMeshes.Count)];
+                    t.Variant = Random.Range(0, _groundMeshes.Count);
+                    ShowFloor(t);
                     Scatter(t);
                 }
                 t.Root.position = p;
@@ -649,9 +747,8 @@ namespace MoveIt.Games.Runner
         readonly Plane[] _planes = new Plane[6];
         readonly int[] _order = new int[64];
         readonly float[] _orderKey = new float[64];
-        /// <summary>From here on things are drawn in their lighter versions (m from the camera): the trees (art/runner's
-        /// hand-made ...Far versions), the plants beside the path and at its edge (built again at half the detail).</summary>
-        public const float LodDistance = 42f, LodDistanceEdge = 30f, LodDistanceVerge = 24f;
+        // From the layout's Lod... on things are drawn in their lighter versions (m from the camera): the trees (art/runner's
+        // hand-made ...Far versions), the plants beside the path and at its edge (built again at half the detail).
         bool _groundShown = true;
 
         /// <summary>Draws everything for this frame (call once, after the world has moved): the sky, the stars, the
@@ -671,6 +768,8 @@ namespace MoveIt.Games.Runner
                         Matrix4x4.Translate(eye));
             }
             foreach (var k in _kindList) k.Batch.Clear();
+            foreach (var (kind, world) in _pending) kind.Batch.Add(world);
+            _pending.Clear();
             bool far = PerfSwitches.Get("far") != "0", props = PerfSwitches.Get("props") != "0";
             // PerfLab: each band of scenery on its own (verge=0, edge=0, mid=0), the floor (ground=0)
             bool verge = PerfSwitches.Get("verge") != "0", edgeBand = PerfSwitches.Get("edge") != "0", mid = PerfSwitches.Get("mid") != "0";
@@ -687,7 +786,7 @@ namespace MoveIt.Games.Runner
                 bool near = detail == "1" || detail != "0" && Mathf.Abs(t.Root.position.z - eye.z) - TileLength / 2f < DetailFar;
                 if (near == t.Near) continue;
                 t.Near = near;
-                t.Renderer.sharedMaterials = near ? _groundNear : _groundAway;
+                ShowFloor(t);
             }
             if (far)
             {
@@ -730,7 +829,7 @@ namespace MoveIt.Games.Runner
                     {
                         float z = origin.z + at.z;
                         if (Mathf.Abs(z - eye.z) > kind.Reach) continue;
-                        if (!far && kind.Reach > 1e3f) continue;
+                        if (!far && kind.Band == 3) continue;
                         if (!verge && kind.Band == 0 || !edgeBand && kind.Band == 1 || !mid && kind.Band == 2) continue;
                         var world = Matrix4x4.Translate(origin) * local;
                         // roughly in view (the bend only pushes things down: the flat frustum keeps everything it shows)
@@ -741,7 +840,7 @@ namespace MoveIt.Games.Runner
                         var draw = kind;
                         if (kind.FarKind != null && lod != "0" && (lod != "trees" || kind.Band == 2))
                         {
-                            float from = kind.Band == 0 ? LodDistanceVerge : kind.Band == 1 ? LodDistanceEdge : LodDistance;
+                            float from = kind.Band == 0 ? _layout.LodVerge : kind.Band == 1 ? _layout.LodEdge : _layout.LodMid;
                             if (Mathf.Abs(z - eye.z) > from) draw = kind.FarKind;
                         }
                         draw.Batch.Add(world);
@@ -768,6 +867,16 @@ namespace MoveIt.Games.Runner
                             Shadow(origin + at, kind.Shadow * local.lossyScale.x, 0.32f);
                 }
             DrawShadows();
+        }
+
+        readonly List<(Kind kind, Matrix4x4 world)> _pending = new List<(Kind, Matrix4x4)>(64);
+
+        /// <summary>Draws a kit piece this frame along with its kind's instances (the eggs: dozens of them in view, one draw
+        /// call instead of one each). Call before <see cref="Draw"/>.</summary>
+        public void Instance(string name, Matrix4x4 world)
+        {
+            var kind = KindOf(name);
+            if (kind.Mesh != null) _pending.Add((kind, world));
         }
 
         bool InView(Vector3 c, float r)

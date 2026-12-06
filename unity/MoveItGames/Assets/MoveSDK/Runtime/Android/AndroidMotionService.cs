@@ -224,6 +224,33 @@ namespace MoveIt.Motion
 #endif
         }
 
+        static bool _cameraOff;
+
+        /// <summary>The camera and its pose AI off (true) or on again: PerfLab's camoff=1, for measuring what the always-on
+        /// camera costs the box (docs/hardware.md "Fixed clocks and the heat they hold"). The app's next pause and resume
+        /// turns it on again.</summary>
+        public static void SetCameraOff(bool off)
+        {
+            if (off == _cameraOff) return;
+            _cameraOff = off;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            try
+            {
+                if (off)
+                {
+                    using var service = new AndroidJavaClass("al.moveit.motion.MotionService");
+                    service.CallStatic("pause");
+                    Debug.Log("[AndroidMotion] Camera off (PerfLab)");
+                }
+                else Runner.Instance?.StartWithPermission();
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"[AndroidMotion] camera off/on failed: {e.Message}");
+            }
+#endif
+        }
+
         sealed class Runner : MonoBehaviour
         {
             public static Runner Instance;

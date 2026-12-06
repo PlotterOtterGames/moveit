@@ -115,23 +115,36 @@ Send the ODM `logo.bmp`, `bootanimation.zip`, the release APK and this list. Ask
     firmware's 2022 driver 0.7.2 (a warning only), the node is open to apps and SELinux is permissive; in a user build
     with SELinux enforcing, apps must still be allowed to use the NPU node. A recent RKNPU driver (0.9.x) is welcome:
     Rockchip recommends it for runtime 2.x.
-20. **Cool enough for hours of play, and clocks that come down when the work does.** The X98K Pro reached 82–83 °C
-    after a long session (its first passive trip point is 75 °C) and then throttled the GPU to 200–400 MHz and the CPU
-    to 1.4 GHz. Its GPU governor (`simple_ondemand` on `/sys/class/devfreq/fde60000.gpu`) holds the top clock and
-    voltage (700 MHz) from about 40 % load: over ~17 minutes of home screen and games it spent 972 s at 700 MHz and
-    ~10 s anywhere between 300 and 600 (`trans_stat`), so a half-busy GPU burns full power. The CPU governor
-    (`interactive`: `target_loads` 65, `timer_rate` 20 ms, `min_sample_time` 40 ms) keeps all four cores at 1.8 GHz,
-    the top clock and voltage, for any game: one thread busy ~13 ms of a 20 ms window is enough, and a 30 fps game's
-    main thread is (100 % of the time at 1.8 GHz on the home screen at 30 fps, 2026-10-31). Ask for,
-    most important first: **a heatsink that touches the SoC and vents in the shell, and a 1-hour test at our heaviest
-    game staying under 80 °C** (measured 2026-12-03: the X98K Pro falls off a cliff at ~82-83 °C, where the power
-    allocator drops the GPU from ~500 to ~290 MHz and a fifth of Vrapo!'s frames come late; below it the games run as on
-    a cool box: docs/hardware.md "Where the box's power goes"); a GPU governor that clocks down a half-busy GPU (Linux's
-    default `simple_ondemand` thresholds: up at 90 %); and the CPU at its top clocks while the SoC is cool, held to
-    1.4 GHz only near the cliff (Unity's main and render threads need the top clocks: capped at 1.416 GHz all the time,
-    Vrapo! at its 30 fps cap ran 2.2 °C cooler with the GPU at a full 700 MHz but 6.1 % of frames late against 3.7 %). The app can't change any of this (it needs
-    root, which the shipped firmware must not have, item 15), and Rockchip's power HAL only knows "interactive" and a
-    performance boost, so Android's sustained-performance hint would raise the clocks, not cap them.
+20. **A thermal policy that keeps the SoC under 80 °C whatever the game, the room and the session, and clocks that
+    come down when the work does.** Measured 2026-12-04 (docs/hardware.md "Fixed clocks and the heat they hold"): with
+    the camera and the AI running the X98K Pro sits at ~72 °C before a game draws anything, our games head for 77-86 °C,
+    and as built the power allocator lets the SoC climb to its 85 °C target, where it pulls the GPU to ~290 MHz (the
+    cliff at ~82-83 °C: a fifth of Vrapo!'s frames late; "Where the box's power goes"). Our constraints: no fan, no
+    custom case, only the outside camera. **Since 2026-12-04 the app sets (a) and (b) itself** on every start through the
+    stock firmware's `su` (`BoxPower.java`, `BoxGraphics.Power.Product`; the same way it already sets the camera's
+    brightness, item 13), so on the X98K Pro nothing here needs the box maker; (c) is moot under (b)'s 600 MHz cap (200-600
+    MHz all run at 0.85 V: a half-busy GPU at 600 costs what a fully busy one at 300 does). Ask only if a firmware is made
+    anyway (and for a box whose `su` is closed, item 15), most important first:
+    **(a) the power allocator's control trip at 78 °C and its switch-on at 68 °C** (`thermal_zone0` trip points 1 and 0,
+    now 85 and 75; on the dev box with root the SoC then held 77.5 °C under Vrapo!, the game slower instead: 19-20 fps)
+    and its `integral_cutoff` at a few degrees (now 0: the integral only grows while the SoC is over the target and
+    clears below the switch-on trip, so after a heavy game a light one stays trimmed for 20 minutes and more);
+    **(b) the CPU's top clock 1.416 GHz and the GPU's 600 MHz** (a CPU cycle at 1.608 or 1.8 GHz costs 1.38-1.53x the
+    energy of one at 1.104, at 1.416 1.18x; the GPU's 700 MHz needs 0.9 V against 0.85: ~30 % more energy a cycle for
+    17 % more clock; under these caps every game but Sporte!'s football and Gara! keeps its 30 fps with 0-1.4 % of frames
+    late); **(c) a GPU governor that clocks down a half-busy GPU** (its `simple_ondemand` holds the top clock from ~40 %
+    load: over ~17 minutes of home screen and games it spent 972 s at 700 MHz and ~10 s between 300 and 600; Linux's
+    default thresholds go up at 90 %); **(d) the stock case's best cooling**: a heatsink or thermal pad touching the SoC,
+    vents, if the ODM has a variant (the shell's mold stays theirs); and a 1-hour test at our heaviest game under (a) and
+    (b); **(e) the camera's 640 x 480 at 30 fps allowed** by the external camera HAL (`/vendor/etc/external_camera_config.xml`,
+    its `FpsList`: now only 1024 x 768 and up reach Android, and the camera costs ~5 °C just by streaming; what 640 x 480
+    would save isn't measured). The CPU governor (`interactive`: `target_loads` 65, `timer_rate` 20 ms,
+    `min_sample_time` 40 ms) keeps all four cores at the top clock for any game (100 % of the time at 1.8 GHz on the home
+    screen at 30 fps, 2026-10-31); with (b) that top is 1.416. (The advice here until 2026-12-03, the top clocks while
+    cool and 1.4 GHz only near the cliff, was for the frame rate; for staying under 80 °C the caps all the time win.) The
+    app can't change any of this (it needs root, which the shipped firmware must not have, item 15), and Rockchip's power
+    HAL only knows "interactive" and a performance boost, so Android's sustained-performance hint would raise the clocks,
+    not cap them.
 
 With item 3 (a system app signed with the firmware's platform key), MoveIt can later have its **own Wi-Fi screen**
 and restart/power-off buttons. Ask the ODM whether they can sign our APK with their platform key, or whether they'll

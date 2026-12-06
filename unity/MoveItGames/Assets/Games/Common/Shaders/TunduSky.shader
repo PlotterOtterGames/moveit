@@ -15,6 +15,7 @@ Shader "Tundu/Sky"
         _CloudColor ("Cloud Colour", Color) = (1, 1, 1, 1)
         _CloudShade ("Cloud Shade", Color) = (0.78, 0.84, 0.95, 1)
         _CloudScale ("Cloud Scale", Range(0.2, 6)) = 1.6
+        [NoScaleOffset] _SkyMap ("Baked Sky (SkyBake, at runtime)", 2D) = "white" {}
     }
 
     SubShader
@@ -31,6 +32,10 @@ Shader "Tundu/Sky"
             // TUNDU_LITE (global, set by BoxGraphics for the TV box's two-player split screens): the clouds from two
             // octaves of noise instead of four (four texture reads a sky pixel instead of eight), a little softer
             #pragma multi_compile _ TUNDU_LITE
+            // _SKY_BAKED (2026-12-04, the box's heat budget): the sky above the horizon read from a map drawn once when the
+            // daylight was set (SkyBake: the same colours, the clouds held still) instead of worked out every pixel: the
+            // gradient, the sun and eight noise reads were ~13 % of Gara!'s GPU at the product's 600 MHz
+            #pragma multi_compile_local _ _SKY_BAKED
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 
             CBUFFER_START(UnityPerMaterial)
@@ -47,30 +52,10 @@ Shader "Tundu/Sky"
                 half _CloudScale;
             CBUFFER_END
 
-            TEXTURE2D(_TunduNoise);  // 256x256 random values, global (SkyNoise)
-            SAMPLER(sampler_TunduNoise);
+            #include "Assets/Games/Common/Shaders/TunduSkyCommon.hlsl"
 
-            // Value noise: one bilinear sample of the table, placed so the blend between the four corners follows the
-            // smoothstep curve. Four sin() hashes per octave made Sporte!'s clouds cost ~14 ms a frame on the X98K Pro.
-            float Noise(float2 p)
-            {
-                float2 i = floor(p), f = frac(p);
-                f = f * f * (3.0 - 2.0 * f);
-                return SAMPLE_TEXTURE2D_LOD(_TunduNoise, sampler_TunduNoise, (i + f + 0.5) / 256.0, 0).r;
-            }
-
-            float Fbm(float2 p)
-            {
-                float v = 0.0, a = 0.5;
-                #if defined(TUNDU_LITE)
-                    // two octaves, scaled to the four's range (0 .. 0.94) so the cover stays about the same
-                    for (int k = 0; k < 2; k++) { v += Noise(p) * a; p *= 2.03; a *= 0.5; }
-                    return v * 1.25;
-                #else
-                    for (int k = 0; k < 4; k++) { v += Noise(p) * a; p *= 2.03; a *= 0.5; }
-                    return v;
-                #endif
-            }
+            TEXTURE2D(_SkyMap);
+            SAMPLER(sampler_SkyMap);
 
             struct Attributes { float4 positionOS : POSITION; };
             struct Varyings { float4 positionCS : SV_POSITION; float3 dir : TEXCOORD0; };
@@ -86,24 +71,15 @@ Shader "Tundu/Sky"
             half4 frag(Varyings i) : SV_Target
             {
                 float3 d = normalize(i.dir);
-                half up = saturate(d.y);
-                half3 sky = lerp(_HorizonColor.rgb, _TopColor.rgb, pow(up, _Exponent));
-                sky = d.y < 0 ? lerp(_HorizonColor.rgb, _BottomColor.rgb, saturate(-d.y * 4)) : sky;
-                half sun = pow(saturate(dot(d, normalize(_SunDirection.xyz))), _SunSize);
-                sky += _SunColor.rgb * sun * 0.6;
-                if (_Clouds > 0.001 && d.y > 0.0)
-                {
-                    // puffy cartoon clouds on a plane above: soft-edged blobs, lit on top, bluish underneath,
-                    // thinning toward the horizon; drifting slowly
-                    float2 p = d.xz / (d.y + 0.18) * _CloudScale + float2(_Time.y * 0.012, _Time.y * 0.004);
-                    float n = Fbm(p);
-                    float cover = smoothstep(1.0 - _Clouds * 0.62, 1.0 - _Clouds * 0.62 + 0.12, n);
-                    float lightSide = saturate((Fbm(p + float2(0.06, 0.09)) - n) * 6.0 + 0.6);
-                    half3 cloud = lerp(_CloudShade.rgb, _CloudColor.rgb, lightSide);
-                    half fade = smoothstep(0.02, 0.2, d.y);
-                    sky = lerp(sky, cloud, cover * fade);
-                }
-                return half4(sky, 1);
+                #if defined(_SKY_BAKED)
+                    if (d.y >= 0.0) return half4(SAMPLE_TEXTURE2D(_SkyMap, sampler_SkyMap, TunduSkyMapUv(d)).rgb, 1);
+                    // below the horizon (mostly behind the ground): the pale band and the sun's glow, worked out
+                    half3 below = lerp(_HorizonColor.rgb, _BottomColor.rgb, saturate(-d.y * 4));
+                    half sun = pow(saturate(dot(d, normalize(_SunDirection.xyz))), _SunSize);
+                    return half4(below + _SunColor.rgb * sun * 0.6, 1);
+                #else
+                    return half4(TunduSkyColour(d, _Time.y), 1);
+                #endif
             }
             ENDHLSL
         }

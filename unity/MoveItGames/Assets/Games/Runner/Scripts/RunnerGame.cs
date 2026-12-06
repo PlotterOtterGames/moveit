@@ -31,6 +31,7 @@ namespace MoveIt.Games.Runner
             public Transform Model;
             public float Depth;
             public bool Done;
+            public bool Instanced;      // drawn by the world with its kind's instances (the eggs), not its own renderer
         }
 
         [Header("Scene")]
@@ -147,6 +148,8 @@ namespace MoveIt.Games.Runner
         void Update()
         {
             if (GameNavigation.HandleCommonKeys()) return;
+            // the title, the results and a run waiting for its runner rest when nobody's there (BoxGraphics.MayRest)
+            if (_state is State.Waiting or State.GameOver || _paused) BoxGraphics.MayRest();
             // a crash's hit-stop: the world freezes for a beat (real time), then goes on
             if (_hitStop > 0f)
             {
@@ -189,7 +192,9 @@ namespace MoveIt.Games.Runner
                         Invincible = false;
                         _madeInvincible = false;
                     }
-                    _paused = PlayerGate.ShouldPause(_input);
+                    // (PerfLab's autoplay runs on with nobody in front: it paused at "Kthehu para kamerës" and every
+                    // measurement of it before 2026-12-04 was of a valley standing still)
+                    _paused = PerfSwitches.Get("autoplay") != "1" && PlayerGate.ShouldPause(_input);
                     if (!_paused) Run(dt);
                     break;
 
@@ -384,7 +389,11 @@ namespace MoveIt.Games.Runner
             renderer.sharedMaterial = _world.MaterialOf(name);
             renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             renderer.receiveShadows = false;
-            return new Item { Piece = piece, Root = root, Model = model, Depth = RunnerTrack.DepthOf(piece) };
+            // the eggs are drawn with their kind's instances (PlaceItems hands the world each one's place): dozens of them
+            // in view were a draw call each
+            bool egg = piece is Piece.Egg or Piece.EggGold;
+            if (egg && PerfSwitches.Get("valley") != "full") renderer.enabled = false;
+            return new Item { Piece = piece, Root = root, Model = model, Depth = RunnerTrack.DepthOf(piece), Instanced = egg && !renderer.enabled };
         }
 
         /// <summary>Puts every thing where the course has it (its distance less the distance run), with its little life:
@@ -405,6 +414,7 @@ namespace MoveIt.Games.Runner
                     case Rule.GoldEgg:
                         item.Model.localPosition = new Vector3(0f, s.Height + 0.1f * Mathf.Sin(t * 4f + s.At * 0.3f), 0f);
                         item.Model.localRotation = Quaternion.Euler(0f, t * 140f + s.At * 7f, 8f * Mathf.Sin(t * 3f + s.At));
+                        if (item.Instanced) _world.Instance(item.Piece == Piece.EggGold ? "EggGold" : "Egg", item.Model.localToWorldMatrix);
                         if (z < 70f) _world.Shadow(item.Root.position, rule == Rule.GoldEgg ? 0.3f : 0.24f, 0.28f);
                         break;
                     case Rule.Dodge:

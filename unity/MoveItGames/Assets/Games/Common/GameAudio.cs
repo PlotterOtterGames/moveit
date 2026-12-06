@@ -70,6 +70,18 @@ namespace MoveIt.Games
         /// <summary>Plays Resources/Sfx/&lt;name&gt;. vary: random pitch spread (0.05 = ±5%) so repeats don't sound robotic.</summary>
         public static void Sfx(string name, float volume = 1f, float pitch = 1f, float vary = 0.04f) =>
             Rig.Sfx(name, volume, pitch * (1f + Random.Range(-vary, vary)));
+
+        /// <summary>
+        /// Nobody there for a while (<see cref="BoxGraphics"/>'s rest): the music fades out over a few seconds, then on
+        /// Android the audio output stops, so neither Unity's mixer nor the box's audio service keeps working for silence
+        /// (on the empty home screen they took ~25 % of a core between them, 2026-12-04). false, or any sound asked for,
+        /// starts the output again and the music fades back in where it paused. Cheap to call every frame.
+        /// </summary>
+        public static void Rest(bool rest)
+        {
+            if (_rig == null && !rest) return;
+            Rig.SetRest(rest);
+        }
     }
 
     sealed class AudioRig : MonoBehaviour
@@ -83,7 +95,27 @@ namespace MoveIt.Games
         AudioSource[] _sfx;
         int _active, _nextVoice;
         string _track;
-        float _fade = 1f, _fadeSpeed = 1f, _duck = 1f;
+        float _fade = 1f, _fadeSpeed = 1f, _duck = 1f, _restLevel = 1f;
+        bool _resting, _outputStopped;
+        const float RestFadeSeconds = 3f;
+
+        public void SetRest(bool rest)
+        {
+            if (rest == _resting) return;
+            _resting = rest;
+            if (!rest) Wake();
+        }
+
+        /// <summary>Someone's back (or a sound is wanted): the output on again, the music where it paused.</summary>
+        void Wake()
+        {
+            _resting = false;
+            if (!_outputStopped) return;
+            _outputStopped = false;
+            if (Application.platform == RuntimePlatform.Android) AudioSettings.Mobile.StartAudioOutput();
+            foreach (var m in _music) m.UnPause();
+            Debug.Log("[GameAudio] Audio output on again");
+        }
 
         void Awake()
         {
@@ -115,6 +147,7 @@ namespace MoveIt.Games
         public void PlayMusic(string track, float fadeSeconds)
         {
             if (track == _track) return;
+            Wake();
             _track = track;
             var clip = track != null ? Clip("Music", track) : null;
             _active = 1 - _active;                 // the old source fades out, the new one fades in
@@ -130,6 +163,7 @@ namespace MoveIt.Games
         {
             var clip = Clip("Music", name);
             if (clip == null) return;
+            Wake();
             _jingle.clip = clip;
             _jingle.volume = GameAudio.MusicVolume;
             _jingle.Play();
@@ -140,6 +174,7 @@ namespace MoveIt.Games
         {
             var clip = Clip("Sfx", name);
             if (clip == null) return;
+            Wake();
             var voice = _sfx[_nextVoice];
             _nextVoice = (_nextVoice + 1) % SfxVoices;
             voice.pitch = pitch;
@@ -148,14 +183,31 @@ namespace MoveIt.Games
 
         void Update()
         {
+            if (_outputStopped) return;
             float dt = Time.unscaledDeltaTime;
             _fade = Mathf.MoveTowards(_fade, 1f, _fadeSpeed * dt);
             if (!_jingle.isPlaying) _duck = Mathf.MoveTowards(_duck, 1f, dt * 1.5f);
-            float level = GameAudio.MusicVolume * _duck;
+            _restLevel = Mathf.MoveTowards(_restLevel, _resting ? 0f : 1f, dt / RestFadeSeconds);
+            float level = GameAudio.MusicVolume * _duck * _restLevel;
             _music[_active].volume = level * _fade;
             var old = _music[1 - _active];
             old.volume = level * (1f - _fade);
             if (_fade >= 1f && old.isPlaying) old.Stop();
+            if (_resting && _restLevel <= 0f && !_jingle.isPlaying && !AnySfxPlaying()) StopOutput();
+        }
+
+        bool AnySfxPlaying()
+        {
+            foreach (var s in _sfx) if (s.isPlaying) return true;
+            return false;
+        }
+
+        void StopOutput()
+        {
+            foreach (var m in _music) m.Pause();
+            if (Application.platform == RuntimePlatform.Android) AudioSettings.Mobile.StopAudioOutput();
+            _outputStopped = true;
+            Debug.Log("[GameAudio] Nobody there: music faded out, audio output stopped");
         }
     }
 }

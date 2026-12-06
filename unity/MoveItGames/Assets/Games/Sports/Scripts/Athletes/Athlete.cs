@@ -29,8 +29,12 @@ namespace MoveIt.Games.Sports
         /// of a 15-22 thousand triangle body can't be told from one worked out per pixel, and the football's eleven
         /// athletes were a third of its GPU frame at the hot box's 200 MHz (2026-11-26: 13.5 fps uncapped, 20.4 without
         /// them). Back to per pixel within <see cref="NearAgain"/> (no flicker at the border). 0 = always per pixel.
+        /// Since 2026-12-04 every athlete (the box's heat budget: the football's athletes were ~3 °C at the product's clocks;
+        /// lit at the vertices up close they look the same at TV distance, as Superboks!'s boxers did); PerfLab
+        /// <c>athletelit=far</c> only beyond 11 m as before, <c>athletelit=pixel</c> none.
         /// </summary>
-        public static float VertexLitBeyond = 11f;
+        public static float VertexLitBeyond = 0.01f;
+        const float VertexLitBeyondBefore = 11f;
         const float NearAgain = 1.5f;
 
         /// <summary>
@@ -39,9 +43,10 @@ namespace MoveIt.Games.Sports
         /// thousand for a dressed athlete instead of 19-24), back to the full one within <see cref="NearAgain"/>, like the
         /// light. Where Sporte!'s cameras switch (11 m at 44 degrees, 15 m in the sprint's telephoto at 30) an athlete is
         /// 220-270 px tall on a 1080 px screen, where the two can't be told apart (2026-11-28). 0 = always the full model.
-        /// PerfLab on the box: athletelod=0 never, athletelod=&lt;metres&gt; from there.
+        /// PerfLab on the box: athletelod=0 never, athletelod=&lt;metres&gt; from there. 8 m since 2026-12-04 (the heat
+        /// budget; 11 before): an athlete there is ~300 px tall on the TV.
         /// </summary>
-        public static float LowBeyond = 11f;
+        public static float LowBeyond = 8f;
 
         /// <summary>The distance switches (<see cref="VertexLitBeyond"/>, <see cref="LowBeyond"/>) in the editor too, not
         /// only on the TV box (tests).</summary>
@@ -634,7 +639,8 @@ namespace MoveIt.Games.Sports
             float d = (cam.transform.position - (_hips != null ? _hips.position : transform.position)).magnitude;
             ReadSwitches();
             // PerfLab athletelit=pixel: every athlete per pixel, as before (to compare)
-            bool far = VertexLitBeyond > 0f && _litSwitch != "pixel" && Beyond(d, VertexLitBeyond, _isFar);
+            float litBeyond = _litSwitch == "far" ? VertexLitBeyondBefore : VertexLitBeyond;
+            bool far = litBeyond > 0f && _litSwitch != "pixel" && Beyond(d, litBeyond, _isFar);
             if (far != _isFar)
             {
                 _isFar = far;

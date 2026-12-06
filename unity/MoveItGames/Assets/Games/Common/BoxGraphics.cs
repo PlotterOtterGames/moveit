@@ -56,11 +56,17 @@ namespace MoveIt.Games
             /// screen's resolution may step down from <see cref="Scale"/> to this while the GPU can't keep the frame
             /// rate (0 = a fixed resolution).</summary>
             public readonly float MinScale;
+            /// <summary>The frame rate once nobody has been in front of the camera or pressed a key for
+            /// <see cref="RestAfter"/> s (0 = the scene never rests): a screen that shows nothing new while nobody is there
+            /// needn't be drawn 30 times a second (<see cref="Resting"/>). Someone stepping in or a key brings the scene's
+            /// rate back at once.</summary>
+            public readonly int RestFps;
 
             public Settings(float scale, bool post, int fps, bool shadows = true, bool bodyKeepsFps = true,
                             string model = "auto", float twoPlayerRuns = 30f, float splitScale = 0f, bool screenScale = false,
-                            bool liteSky = false, float minScale = 0f)
+                            bool liteSky = false, float minScale = 0f, int restFps = 0)
             {
+                RestFps = restFps;
                 MinScale = minScale;
                 Scale = scale;
                 Post = post;
@@ -132,15 +138,19 @@ namespace MoveIt.Games
             // and up to nine athletes in a full stadium need a little less resolution. (The sky's lighter clouds were tried
             // on 2026-11-26: the football's sky is ~7 ms of a frame at the hot box's 200 MHz, but its clouds' four octaves
             // only ~0.5 ms of it, 14.9 against 15.1 fps: not worth the softer clouds)
-            "Sports" => new Settings(0.72f, false, 30, shadows: false, model: "lite", screenScale: true),
+            // Since 2026-12-04 at 0.64 of the screen (0.72 before): the box's heat budget. The football headed for 85 °C at the
+            // product's clocks, the GPU its limit with the CPU threads waiting on it; 0.6 took ~6 °C off (docs/hardware.md
+            // "The other over-budget games to their budget"). PerfLab res=0.72 as before
+            "Sports" => new Settings(0.64f, false, 30, shadows: false, model: "lite", screenScale: true),
             // Vishu!: the camera picture behind the clothes is 640 px wide, so 70 % loses nothing there (the clothes get a
             // touch softer, the labels too since the screen scale: legible); at full size the GPU barely made 30 fps and
             // any throttling took it to 10-17
             "Dress" => new Settings(0.7f, false, 30, screenScale: true),
             // the home screen: 60 fps while the remote is in use (the selection slides); steps and raised hands arrive at
             // the camera's 30 fps, and with someone in front its main thread needed ~17 ms a frame (43 fps, 39 % of the
-            // frames late), so a steady 30 then
-            "Menu" => new Settings(1f, false, 60, bodyKeepsFps: false),
+            // frames late), so a steady 30 then. Nobody there for half a minute: 10 (Resting; the box sat at 77.5 °C on an
+            // empty home screen, 2026-12-04: docs/hardware.md "Fixed clocks and the heat they hold")
+            "Menu" => new Settings(1f, false, 60, bodyKeepsFps: false, restFps: 10),
             // the camera test (Settings → Kamera): its IMGUI (the full-screen skeleton, the latency graph, the panel)
             // needs 18-21 ms of the main thread, so at 60 it ran 34-45 fps with 53-70 % of the frames late, and the
             // skeleton juddered on the TV (a screen recording: a joint stalled or lurched in ~27 % of the moving frames)
@@ -158,28 +168,52 @@ namespace MoveIt.Games
         public static Settings Current { get; private set; } = For("");
 
         /// <summary>
-        /// The box's power policy, for measuring (PerfLab's cpumax=, wcpu=, wgpu=): the CPU's top clock in kHz (0 = the
-        /// box's own top) and the kernel power allocator's weights for the CPU and the GPU (1024 = the box's default). Set
-        /// through root (BoxPower.java), so on the development box only. Every scene runs the box as it comes: capping the
-        /// CPU gave the GPU its clock back on a hot box but cost frames, because Unity's main and render threads need the
-        /// CPU's top clocks (docs/hardware.md "Where the box's power goes", 2026-11-28).
+        /// The box's heat policy (docs/hardware.md "Fixed clocks and the heat they hold", 2026-12-04): the CPU's top
+        /// clock in kHz and the GPU's in MHz (0 = the box's own top), the kernel power allocator's weights for the CPU and
+        /// the GPU (1024 = the box's), its switch-on and target temperatures and its integral cutoff (millidegrees).
+        /// Every scene runs <see cref="Product"/>: the SoC held at ~78 °C at most, the CPU never above 1.416 GHz, the GPU
+        /// never above 600 MHz. Set through the box's su (BoxPower.java) on every start: the stock firmware of the
+        /// X98K Pro lets apps use it, so no firmware of the box maker's is needed; a box without one keeps its own policy.
+        /// PerfLab's cpumax=, gpumax=, wcpu=, wgpu=, tripon=, target=, icut= and power=box|product|off change it.
         /// </summary>
         public readonly struct Power
         {
-            public readonly int CpuMaxKhz, CpuWeight, GpuWeight;
+            public readonly int CpuMaxKhz, CpuWeight, GpuWeight, GpuMaxMhz, SwitchOnMilli, TargetMilli, IntegralCutoffMilli;
 
-            public Power(int cpuMaxKhz, int cpuWeight = 1024, int gpuWeight = 1024)
+            public Power(int cpuMaxKhz, int cpuWeight = 1024, int gpuWeight = 1024, int gpuMaxMhz = 0,
+                         int switchOnMilli = 75000, int targetMilli = 85000, int integralCutoffMilli = 0)
             {
                 CpuMaxKhz = cpuMaxKhz;
                 CpuWeight = cpuWeight;
                 GpuWeight = gpuWeight;
+                GpuMaxMhz = gpuMaxMhz;
+                SwitchOnMilli = switchOnMilli;
+                TargetMilli = targetMilli;
+                IntegralCutoffMilli = integralCutoffMilli;
             }
 
-            /// <summary>The box as it comes: the CPU up to 1.8 GHz, the CPU and the GPU weighted alike.</summary>
+            /// <summary>The box as it comes: the CPU up to 1.8 GHz, the GPU up to 700 MHz, weighted alike, the allocator
+            /// switched on at 75 °C aiming at 85, no integral cutoff.</summary>
             public static readonly Power BoxDefault = new Power(0);
 
+            /// <summary>What a family's box runs: the SoC held under ~78 °C (the allocator from 68 °C, aiming at 78, its
+            /// integral let unwind below the target so a light game after a heavy one gets its clocks back), the CPU at
+            /// most 1.416 GHz (1.18x a 1.104 GHz cycle's energy; 1.608 and 1.8 cost 1.38-1.53x), the GPU at most 600 MHz
+            /// (the last clock at 0.85 V).</summary>
+            public static readonly Power Product = new Power(1416000, gpuMaxMhz: 600, switchOnMilli: 68000, targetMilli: 78000,
+                                                             integralCutoffMilli: ProductIntegralCutoff);
+
+            /// <summary>The integral cutoff of <see cref="Product"/> (m°C): the box's 0 lets the integral only grow while
+            /// the SoC is over the target, so after a heavy game a light one stayed trimmed for 20 minutes and more.</summary>
+            public const int ProductIntegralCutoff = 3000;
+
+            public bool AsBuilt => CpuMaxKhz == 0 && GpuMaxMhz == 0 && CpuWeight == 1024 && GpuWeight == 1024 &&
+                                   SwitchOnMilli == 75000 && TargetMilli == 85000 && IntegralCutoffMilli == 0;
+
             public override string ToString() =>
-                $"CPU top {(CpuMaxKhz > 0 ? $"{CpuMaxKhz / 1000} MHz" : "the box's")}, weights CPU {CpuWeight} GPU {GpuWeight}";
+                $"CPU top {(CpuMaxKhz > 0 ? $"{CpuMaxKhz / 1000} MHz" : "the box's")}, " +
+                $"GPU top {(GpuMaxMhz > 0 ? $"{GpuMaxMhz} MHz" : "the box's")}, weights CPU {CpuWeight} GPU {GpuWeight}, " +
+                $"allocator {SwitchOnMilli / 1000f:0.#}-{TargetMilli / 1000f:0.#} °C, integral cutoff {IntegralCutoffMilli / 1000f:0.#} °C";
         }
 
         /// <summary>PerfLab's say over the power policy: null = the scene's (<see cref="PowerFor"/>).</summary>
@@ -188,8 +222,9 @@ namespace MoveIt.Games
         /// <summary>PerfLab's power=off: the box's power settings are left as they are (a script on the box sets them).</summary>
         public static bool PowerUntouched;
 
-        /// <summary>The power policy for the loaded scene (and the split screen, which draws everything twice).</summary>
-        public static Power PowerFor(string scene, bool split) => Power.BoxDefault;
+        /// <summary>The power policy for the loaded scene (and the split screen, which draws everything twice): the
+        /// product's everywhere.</summary>
+        public static Power PowerFor(string scene, bool split) => Power.Product;
 
         static bool _powerChanged;
 
@@ -199,13 +234,13 @@ namespace MoveIt.Games
         {
             if (Application.platform != RuntimePlatform.Android || PowerUntouched) return;
             var p = PowerOverride ?? PowerFor(_sceneName, _split);
-            bool asBuilt = p.CpuMaxKhz == 0 && p.CpuWeight == 1024 && p.GpuWeight == 1024;
-            if (asBuilt && !_powerChanged) return;
-            _powerChanged = !asBuilt;
+            if (p.AsBuilt && !_powerChanged) return;
+            _powerChanged = !p.AsBuilt;
             try
             {
                 using var power = new AndroidJavaClass("al.moveit.motion.BoxPower");
-                power.CallStatic("apply", p.CpuMaxKhz, p.CpuWeight, p.GpuWeight);
+                power.CallStatic("apply", p.CpuMaxKhz, p.CpuWeight, p.GpuWeight, p.GpuMaxMhz, p.SwitchOnMilli, p.TargetMilli,
+                    p.IntegralCutoffMilli);
             }
             catch (System.Exception e)
             {
@@ -224,6 +259,39 @@ namespace MoveIt.Games
 
         /// <summary>True while a 60 fps scene runs at <see cref="IdleFps"/> because nobody uses it.</summary>
         public static bool Idle { get; private set; }
+
+        /// <summary>
+        /// Nobody in front of the camera and no key for this long: a scene with <see cref="Settings.RestFps"/> runs at that
+        /// rate (<see cref="Resting"/>); for <see cref="AudioRestAfter"/> s more, the music fades out and the audio output
+        /// stops (<see cref="GameAudio.Rest"/>). Both come back with the first key or the first body seen.
+        /// </summary>
+        public const float RestAfter = 30f, AudioRestAfter = 150f;
+
+        /// <summary>True while the scene runs at its <see cref="Settings.RestFps"/> (or a game's
+        /// <see cref="GameRestFps"/>) because nobody is there.</summary>
+        public static bool Resting { get; private set; }
+
+        /// <summary>A game's screens that show nothing new until someone comes rest at this rate (see <see cref="MayRest"/>).</summary>
+        public const int GameRestFps = 10;
+
+        static int _restAllowedFrame = -100;
+
+        /// <summary>
+        /// A game's screen where nothing happens until someone comes (its waiting screen with the menu, its results, its
+        /// pause for a player who left): call every frame while it shows. Nobody in front of the camera and no key for
+        /// <see cref="RestAfter"/> s, the scene rests at <see cref="GameRestFps"/> like the home screen, the music later;
+        /// the first key or the first body seen brings it back at once (2026-12-04, the box's heat budget: a waiting screen
+        /// left on drew a 3D world 30 times a second for nobody; Gara!'s headed for 83 °C at the product's clocks).
+        /// </summary>
+        public static void MayRest() => _restAllowedFrame = Time.frameCount;
+
+        /// <summary>The rate this scene may rest at now (0: it doesn't rest).</summary>
+        static int RestFpsNow => Current.RestFps > 0 ? Current.RestFps : Time.frameCount - _restAllowedFrame <= 2 ? GameRestFps : 0;
+
+        /// <summary>PerfLab's rest=0: the scene never rests (to compare); restaudio=0: the music never rests.</summary>
+        public static bool RestOff, AudioRestOff;
+
+        static float _lastPresent;
 
         /// <summary>
         /// True while a 60 fps scene runs at <see cref="IdleFps"/> because its frames can't keep 60 (2026-11-26: on a hot box
@@ -414,7 +482,7 @@ namespace MoveIt.Games
         {
             if (Application.platform != RuntimePlatform.Android) return;
             SceneManager.sceneLoaded += (scene, mode) => Apply(scene.name);
-            InputSystem.onAnyButtonPress.Call(_ => _lastActive = Time.unscaledTime);
+            InputSystem.onAnyButtonPress.Call(_ => _lastActive = _lastPresent = Time.unscaledTime);
             var go = new GameObject("Box Graphics") { hideFlags = HideFlags.HideAndDontSave };
             Object.DontDestroyOnLoad(go);
             go.AddComponent<IdleWatch>();
@@ -436,11 +504,13 @@ namespace MoveIt.Games
             if (GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urp) urp.renderScale = RenderScale;
             Application.targetFrameRate = _appliedFps = Current.Fps;
             Idle = false;
+            Resting = false;
+            GameAudio.Rest(false);
             Struggling = false;
             _struggles = 0;
             _windowStart = Time.unscaledTime;
             _windowFrames = _windowLate = 0;
-            _lastActive = Time.unscaledTime;
+            _lastActive = _lastPresent = Time.unscaledTime;
             foreach (var cam in Camera.allCameras)
             {
                 var data = cam.GetUniversalAdditionalCameraData();
@@ -505,28 +575,52 @@ namespace MoveIt.Games
         }
 
         /// <summary>Back to the scene's own frame rate (idle or not), after something else set one (PerfLab).</summary>
-        public static void RestoreFps() => Application.targetFrameRate = _appliedFps = Idle || Struggling ? IdleFps : Current.Fps;
+        public static void RestoreFps() => Application.targetFrameRate = _appliedFps = SceneFps;
+
+        /// <summary>The scene's frame rate now: resting, idle or struggling, or its own.</summary>
+        static int SceneFps => Resting && RestFpsNow > 0 ? RestFpsNow : Idle || Struggling ? IdleFps : Current.Fps;
 
         sealed class IdleWatch : MonoBehaviour
         {
             void Update()
             {
                 if (_volumesLater) StillVolumes();
-                WatchResolution(Time.unscaledTime);
-                // a frame rate set by someone else (PerfLab) is left alone
-                if (Current.Fps <= IdleFps || FpsSetElsewhere || Application.targetFrameRate != _appliedFps) return;
-                if (Current.BodyKeepsFps && MotionSystem.Instance != null && MotionSystem.Instance.ActiveBody != null)
-                    _lastActive = Time.unscaledTime;
                 float now = Time.unscaledTime;
-                bool idle = now - _lastActive > IdleAfter;
-                if (idle != Idle)
+                WatchResolution(now);
+                bool body = MotionSystem.Instance != null && MotionSystem.Instance.ActiveBody != null;
+                if (body) _lastPresent = now;
+                if (body && Current.BodyKeepsFps) _lastActive = now;
+                WatchRest(now);
+                // a frame rate set by someone else (PerfLab) is left alone
+                if (FpsSetElsewhere || Application.targetFrameRate != _appliedFps) return;
+                if (Current.Fps > IdleFps)
                 {
-                    Idle = idle;
-                    ResetWindow(now);
+                    bool idle = now - _lastActive > IdleAfter;
+                    if (idle != Idle)
+                    {
+                        Idle = idle;
+                        ResetWindow(now);
+                    }
+                    if (!Idle && !Resting) WatchPace(now);
                 }
-                if (!Idle) WatchPace(now);
-                int fps = Idle || Struggling ? IdleFps : Current.Fps;
+                int fps = SceneFps;
                 if (fps != _appliedFps) Application.targetFrameRate = _appliedFps = fps;
+            }
+
+            /// <summary>Nobody there (<see cref="RestAfter"/>): the scene's <see cref="Settings.RestFps"/>, later the music
+            /// rests too; anyone back, both come back.</summary>
+            static void WatchRest(float now)
+            {
+                float away = now - Mathf.Max(_lastActive, _lastPresent);
+                int rate = RestFpsNow;
+                bool resting = rate > 0 && !RestOff && away > RestAfter;
+                if (resting != Resting)
+                {
+                    Resting = resting;
+                    Debug.Log($"[BoxGraphics] {SceneManager.GetActiveScene().name}: " +
+                              (resting ? $"nobody for {RestAfter:0} s, resting at {rate} fps" : rate > 0 ? "someone's back" : "the game goes on"));
+                }
+                GameAudio.Rest(resting && !AudioRestOff && away > RestAfter + AudioRestAfter);
             }
 
             /// <summary>At 60: can its frames keep up? (<see cref="Struggling"/>)</summary>

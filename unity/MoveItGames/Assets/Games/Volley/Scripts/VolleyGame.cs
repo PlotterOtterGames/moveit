@@ -194,7 +194,13 @@ namespace MoveIt.Games.Volley
             SportsArt.Register(art);
 
             // the beach and its daylight (no real-time shadows: VolleyFx draws the sun's as soft shapes on the sand)
-            var kit = new ActivityKit { Cam = cam, Sun = sun, Sky = skyMaterial, Water = waterMaterial };
+            // the sky a copy of its own (its map is baked onto it: SkyBake)
+            if (skyMaterial != null)
+            {
+                _sky = new Material(skyMaterial);
+                RenderSettings.skybox = _sky;
+            }
+            var kit = new ActivityKit { Cam = cam, Sun = sun, Sky = _sky, Water = waterMaterial };
             Daylight.Beach.Apply(kit);
             if (sun != null) sun.shadows = LightShadows.None;
             var world = new GameObject("Beach").transform;
@@ -220,8 +226,11 @@ namespace MoveIt.Games.Volley
             GameAudio.PlayMusic("volley");
         }
 
+        Material _sky;
+
         void OnDestroy()
         {
+            if (_sky != null) Destroy(_sky);
             _menuBatch?.Dispose();
             foreach (var t in new[] { _dot, _cup, _shadowAtlas, _icons[1], _icons[2], _icons[3] })
                 if (t != null) Destroy(t);

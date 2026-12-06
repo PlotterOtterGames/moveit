@@ -145,13 +145,21 @@ namespace MoveIt.Games
                 BoxGraphics.ApplyScreen();
                 BoxGraphics.LiteOverride = _settings.ContainsKey("lite") ? (Flag("lite", true) ? 1 : 0) : -1;
                 BoxGraphics.ApplyLite();
-                // the box's power policy: cpumax= the CPU's top clock in kHz (0 = the box's), wcpu= / wgpu= the power
-                // allocator's weights (1024 = the box's); power=box the box as it comes, power=off leaves its settings
-                // alone (a script on the box sets them)
+                // the box's heat policy (the product's unless asked): cpumax= the CPU's top clock in kHz (0 = the box's),
+                // gpumax= the GPU's in MHz (0 = the box's), wcpu= / wgpu= the power allocator's weights (1024 = the box's),
+                // tripon= / target= its switch-on and target in °C, icut= its integral cutoff in °C; power=box the box as it
+                // comes, power=product the product's, power=off leaves its settings alone (a script on the box sets them)
                 BoxGraphics.PowerUntouched = Text("power") == "off";
+                var product = BoxGraphics.Power.Product;
                 BoxGraphics.PowerOverride = Text("power") == "box" ? BoxGraphics.Power.BoxDefault
-                    : _settings.ContainsKey("cpumax") || _settings.ContainsKey("wcpu") || _settings.ContainsKey("wgpu")
-                        ? new BoxGraphics.Power((int)Number("cpumax", 0f), (int)Number("wcpu", 1024f), (int)Number("wgpu", 1024f))
+                    : _settings.ContainsKey("cpumax") || _settings.ContainsKey("gpumax") || _settings.ContainsKey("wcpu") ||
+                      _settings.ContainsKey("wgpu") || _settings.ContainsKey("tripon") || _settings.ContainsKey("target") ||
+                      _settings.ContainsKey("icut")
+                        ? new BoxGraphics.Power((int)Number("cpumax", product.CpuMaxKhz), (int)Number("wcpu", 1024f),
+                                                (int)Number("wgpu", 1024f), (int)Number("gpumax", product.GpuMaxMhz),
+                                                Mathf.RoundToInt(Number("tripon", product.SwitchOnMilli / 1000f) * 1000f),
+                                                Mathf.RoundToInt(Number("target", product.TargetMilli / 1000f) * 1000f),
+                                                Mathf.RoundToInt(Number("icut", product.IntegralCutoffMilli / 1000f) * 1000f))
                         : (BoxGraphics.Power?)null;
                 BoxGraphics.ApplyPower();
                 if (_urp != null)
@@ -161,6 +169,9 @@ namespace MoveIt.Games
                     _urp.mainLightShadowmapResolution = (int)Number("shadowres", _shadowRes);
                     _urp.shadowDistance = Number("shadowdist", _shadowDistance);
                 }
+                // rest=0: a scene with a resting rate never rests; restaudio=0: the music never rests (to compare)
+                BoxGraphics.RestOff = !Flag("rest", true);
+                BoxGraphics.AudioRestOff = !Flag("restaudio", true);
                 BoxGraphics.FpsSetElsewhere = _settings.ContainsKey("fps");
                 if (BoxGraphics.FpsSetElsewhere) Application.targetFrameRate = (int)Number("fps", BoxGraphics.Current.Fps);
                 else BoxGraphics.RestoreFps();  // the scene's own rate, idle or not
@@ -168,6 +179,7 @@ namespace MoveIt.Games
                 MoveIt.Motion.AndroidMotionService.SetModel(model == "" ? BoxGraphics.Current.Model : model);
                 MoveIt.Motion.AndroidMotionService.SetCameraSize(Text("camera"));   // e.g. camera=1280x1024
                 MoveIt.Motion.AndroidMotionService.SetCameraFrames(Text("yuv"));    // yuv=1 the camera's YUV, yuv=0 RGBA
+                MoveIt.Motion.AndroidMotionService.SetCameraOff(Flag("camoff", false));  // camoff=1: no camera, no pose AI
                 MoveIt.Motion.CameraFeed.WidthOverride = (int)Number("video", 0f);  // the camera picture's width for the game
                 MoveIt.Motion.CameraFeed.CopyFrames = Text("feed") == "copy";        // the picture copied through the game
                 MoveIt.Motion.MotionDebugOverlay.Batched = Text("mirrorbatch") != "0"; // the skeleton mirror's quads by IMGUI

@@ -40,6 +40,66 @@ namespace MoveIt.Games.Kart
     /// </summary>
     public sealed class KartWorld : MonoBehaviour
     {
+        /// <summary>
+        /// How much scenery a track gets and how far it's drawn (2026-12-04, the box's heat budget: the product keeps the box
+        /// under 78 °C, and a game over its budget stutters there). <see cref="Full"/> is the world as built on 2026-11-08;
+        /// <see cref="Lean"/>, the default, the one that fits: fewer, bigger props, the small ones drawn only within
+        /// <see cref="Reach"/> of the camera, a deeper haze. PerfLab <c>world=full</c> builds the old one on the box (read
+        /// as a track is built).
+        /// </summary>
+        public sealed class Layout
+        {
+            public string Name;
+            /// <summary>Metres between the props beside the barrier along a side (plus up to <see cref="NearGapRandom"/>).</summary>
+            public float NearGap = 9f, NearGapRandom = 4f;
+            /// <summary>The chance of a prop further out beside each near one.</summary>
+            public float FarChance = 0.7f;
+            /// <summary>The props' size against the models' (fewer props, each a little bigger, keep the roadside full).</summary>
+            public float Scale = 1f;
+            /// <summary>Metres between the tyre stacks outside the tight corners.</summary>
+            public float TyreGap = 6f;
+            /// <summary>How far the merged small props are drawn (m; 0 = to the far clip). Landmarks are always drawn.</summary>
+            public float Reach;
+            /// <summary>The haze ends at this share of the daylight's distance (the far props melt into it before they go).</summary>
+            public float FogEnd = 1f;
+            /// <summary>The camera's far clip (m).</summary>
+            public float FarClip = 900f;
+            /// <summary>The merged scenery's area (m): smaller areas are culled closer to their reach.</summary>
+            public float Area = 120f;
+
+            public static readonly Layout Full = new Layout { Name = "full" };
+            public static readonly Layout Lean = new Layout
+            {
+                Name = "lean", NearGap = 13f, NearGapRandom = 5f, FarChance = 0.4f, Scale = 1.15f, TyreGap = 10f,
+                Reach = 300f, FogEnd = 0.75f, FarClip = 700f, Area = 80f,
+            };
+
+            public static Layout Current
+            {
+                get
+                {
+                    var l = PerfSwitches.Get("world") == "full" ? Full : Lean;
+                    // PerfLab's single numbers on top (one part of the layout at a time)
+                    bool reach = Number("reach", out float r), fog = Number("fogend", out float f);
+                    if (!reach && !fog) return l;
+                    var c = (Layout)l.MemberwiseClone();
+                    c.Name = l.Name + "+";
+                    if (reach) c.Reach = r;
+                    if (fog) c.FogEnd = f;
+                    return c;
+                }
+            }
+
+            static bool Number(string key, out float value) =>
+                float.TryParse(PerfSwitches.Get(key), NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+        }
+
+        /// <summary>The layer the merged small props are on (its draw distance is <see cref="Layout.Reach"/>; the layer has no
+        /// name in the project's settings and nothing else uses it).</summary>
+        public const int SceneryLayer = 9;
+
+        public Layout Plan { get; private set; }
+
         public KartTrack Track { get; private set; }
         public Fans Fans { get; private set; }
         /// <summary>The countdown lamps on the gantry (coloured by the game).</summary>
@@ -76,6 +136,8 @@ namespace MoveIt.Games.Kart
         {
             Track = track;
             _art = art;
+            Plan = Layout.Current;
+            Debug.Log($"[Kart] The world's layout: {Plan.Name} (reach {Plan.Reach:0} m, haze to {Plan.FogEnd:0.00}, far clip {Plan.FarClip:0} m)");
             _rng = new Random(seed * 7919 + (int)track.Theme);
             _props = new Dictionary<string, Mesh>();
             if (art.kartProps != null)
@@ -516,18 +578,19 @@ namespace MoveIt.Games.Kart
                     break;
             }
             // along both sides: near the barrier every ~10 m, further out every ~16 m
-            for (float s = 6f; s < t.Length; s += 9f + (float)_rng.NextDouble() * 4f)
+            var plan = Plan;
+            for (float s = 6f; s < t.Length; s += plan.NearGap + (float)_rng.NextDouble() * plan.NearGapRandom)
                 foreach (int side in new[] { 1, -1 })
                 {
                     if (NearFeature(s, 18f)) continue;
                     Place(root, near, s, side, t.Wall + 2.2f, t.Wall + 7f);
-                    if (_rng.NextDouble() < 0.7) Place(root, far, s + 4f, side, t.Wall + 10f, t.Wall + 40f);
+                    if (_rng.NextDouble() < plan.FarChance) Place(root, far, s + 4f, side, t.Wall + 10f, t.Wall + 40f);
                 }
             // pennants along the start straight, tyre stacks at the outside of the tight corners
             for (float s = -70f; s < 70f; s += 14f)
                 foreach (int side in new[] { 1, -1 })
                     TryPlace(root, "Pennant", s, side * (t.Wall + 1.2f), 1f, Quaternion.LookRotation(Dir(s)));
-            for (float s = 0f; s < t.Length; s += 6f)
+            for (float s = 0f; s < t.Length; s += plan.TyreGap)
             {
                 float k = t.Curvature(s);
                 if (Mathf.Abs(k) < 1f / 32f) continue;
@@ -616,11 +679,8 @@ namespace MoveIt.Games.Kart
         /// </summary>
         static bool Merged => PerfSwitches.Get("merge") != "0";
 
-        /// <summary>Area (m) of the scenery's merged meshes: about as much track as a camera sees ahead at a time.</summary>
-        const float SceneryArea = 120f;
-
         /// <summary>
-        /// The props that never move as one mesh per <see cref="SceneryArea"/> square (and per material), in place of the
+        /// The props that never move as one mesh per <see cref="Layout.Area"/> square (and per material), in place of the
         /// props themselves; props bigger than an area's third (the volcano, the lighthouse, the stands) stay on their own,
         /// so an area isn't drawn whenever the big one is in view.
         /// </summary>
@@ -634,8 +694,9 @@ namespace MoveIt.Games.Kart
                 var mesh = go.GetComponent<MeshFilter>().sharedMesh;
                 if (r == null || r.sharedMaterial == null) continue;
                 var b = r.bounds;
-                if (Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z)) > SceneryArea / 3f) continue;
-                var key = (Mathf.FloorToInt(b.center.x / SceneryArea), Mathf.FloorToInt(b.center.z / SceneryArea), r.sharedMaterial);
+                float area = Plan.Area;
+                if (Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z)) > area / 3f) continue;
+                var key = (Mathf.FloorToInt(b.center.x / area), Mathf.FloorToInt(b.center.z / area), r.sharedMaterial);
                 if (!groups.TryGetValue(key, out var list)) groups[key] = list = new List<CombineInstance>();
                 for (int sub = 0; sub < mesh.subMeshCount; sub++)
                 {
@@ -656,7 +717,7 @@ namespace MoveIt.Games.Kart
                 mesh.CombineMeshes(parts, true, true);
                 mesh.UploadMeshData(true);
                 _meshes.Add(mesh);
-                var go = new GameObject(mesh.name);
+                var go = new GameObject(mesh.name) { layer = SceneryLayer };
                 go.transform.SetParent(root, false);
                 go.AddComponent<MeshFilter>().sharedMesh = mesh;
                 var r = go.AddComponent<MeshRenderer>();
@@ -704,7 +765,7 @@ namespace MoveIt.Games.Kart
                 if (!_props.ContainsKey(c.name)) continue;
                 if ((r -= c.weight) > 0f) continue;
                 float d = side * Mathf.Lerp(from, to, (float)_rng.NextDouble());
-                float scale = c.scale * (0.85f + 0.35f * (float)_rng.NextDouble());
+                float scale = c.scale * Plan.Scale * (0.85f + 0.35f * (float)_rng.NextDouble());
                 TryPlace(root, c.name, s, d, scale, Quaternion.Euler(0f, (float)_rng.NextDouble() * 360f, 0f));
                 return;
             }
@@ -847,6 +908,17 @@ namespace MoveIt.Games.Kart
             r.receiveShadows = false;
             r.lightProbeUsage = LightProbeUsage.Off;
             r.reflectionProbeUsage = ReflectionProbeUsage.Off;
+        }
+
+        /// <summary>The plan's draw distances on a camera: the small props' reach, the far clip.</summary>
+        public void Frame(Camera camera)
+        {
+            if (camera == null) return;
+            var distances = camera.layerCullDistances;
+            distances[SceneryLayer] = Plan.Reach;
+            camera.layerCullDistances = distances;
+            camera.layerCullSpherical = true;
+            camera.farClipPlane = Plan.FarClip;
         }
 
         // ------------------------------------------------------------------------------------------------ every frame

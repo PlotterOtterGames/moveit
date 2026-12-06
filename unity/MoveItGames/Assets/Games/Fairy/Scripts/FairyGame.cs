@@ -211,6 +211,7 @@ namespace MoveIt.Games.Fairy
             }
             _sheet = FairyArt.Sheet(uiJson);
             _world = GardenWorld.Create(art);
+            _world.Settle(CameraAt, CameraLook, 50f, cam != null ? cam.aspect : 16f / 9f);
             _world.SetDecorations(_progress.Decorations);
             _views = GloomViews.Create(gloom, _sheet);
             _fx = FairyFx.Create(sparkMaterial, dotMaterial);
@@ -380,6 +381,8 @@ namespace MoveIt.Games.Fairy
         void Update()
         {
             if (GameNavigation.HandleCommonKeys()) return;
+            // the menu and a run's end rest when nobody's there (BoxGraphics.MayRest)
+            if (Current is Phase.Waiting or Phase.Over) BoxGraphics.MayRest();
             float dt = Mathf.Min(Time.deltaTime, 0.1f);
             _phaseTime += dt;
             // who is player 1 and 2: the one on the left is 1 while waiting, locked in a run

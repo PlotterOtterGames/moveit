@@ -48,11 +48,34 @@ namespace MoveIt.Games.Kart
             return _lowWhole;
         }
 
-        /// <summary>Frees the meshes made at runtime (the scene's going).</summary>
+        Material _paintVertex;
+
+        /// <summary>
+        /// The karts' paint as drawn: lit per vertex (2026-12-04, the box's heat budget: the karts and their drivers were
+        /// ~2 °C of a race at the product's clocks, the player's kart big on the screen and lit per pixel; the kart is
+        /// smooth toy shapes, its light per vertex looks the same at TV distance). PerfLab <c>kartlit=pixel</c> as before.
+        /// </summary>
+        public Material Paint
+        {
+            get
+            {
+                if (!KartView.VertexLit || paint == null) return paint;
+                if (_paintVertex == null)
+                {
+                    _paintVertex = new Material(paint) { name = paint.name + " (lit per vertex)" };
+                    _paintVertex.EnableKeyword("_VERTEX_LIT");
+                }
+                return _paintVertex;
+            }
+        }
+
+        /// <summary>Frees the meshes and materials made at runtime (the scene's going).</summary>
         public void Release()
         {
             if (_lowWhole != null) Object.Destroy(_lowWhole);
             _lowWhole = null;
+            if (_paintVertex != null) Object.Destroy(_paintVertex);
+            _paintVertex = null;
         }
 
         Mesh Find(ref Mesh cache, string name)
@@ -77,6 +100,10 @@ namespace MoveIt.Games.Kart
         /// <summary>The driver's size against the chibis' 1.52 m (big head, short arms: a toy in a toy kart).</summary>
         public const float DriverScale = 0.74f;
 
+        /// <summary>The karts and their drivers lit per vertex (see <see cref="KartModels.Paint"/>); PerfLab
+        /// <c>kartlit=pixel</c> lights them per pixel as before 2026-12-04 (read as a kart is made).</summary>
+        public static bool VertexLit => PerfSwitches.Get("kartlit") != "pixel";
+
         static readonly Vector3[] WheelAt =
         {
             new Vector3(-0.63f, 0.25f, 0.70f), new Vector3(0.63f, 0.25f, 0.70f),     // front left, front right
@@ -100,8 +127,12 @@ namespace MoveIt.Games.Kart
         readonly Renderer[] _wheelRenderers = new Renderer[4];
         // the low-detail kart beside the full one: each camera draws the one its size on the screen asks for (a LODGroup:
         // in the two-player split screen a player's own kart stays full in their half, small ones are low)
-        Renderer[] _lowRenderers;
+        Renderer[] _lowRenderers, _fullRenderers;
         LODGroup _lod;
+        // the computer's drivers drawn still while their karts are small (UseStill)
+        MeshRenderer _still;
+        Mesh _stillMesh;
+        bool _wantStill;
         string _forcedDetail = "";
         /// <summary>The kart's height on the screen (a share of it) from which the full model is drawn.</summary>
         const float FullDetailFrom = 0.22f;
@@ -127,7 +158,8 @@ namespace MoveIt.Games.Kart
             _pivot.SetParent(transform, false);
             _body = new GameObject("Body").transform;
             _body.SetParent(_pivot, false);
-            _bodyRenderer = Part(_body, m.Body, m.paint);
+            var paintMaterial = m.Paint;
+            _bodyRenderer = Part(_body, m.Body, paintMaterial);
             for (int i = 0; i < 4; i++)
             {
                 _wheels[i] = new GameObject($"Wheel {i}").transform;
@@ -137,23 +169,24 @@ namespace MoveIt.Games.Kart
                 var turn = new GameObject("Spin").transform;
                 turn.SetParent(_wheels[i], false);
                 if (WheelAt[i].x > 0f) turn.localRotation = Quaternion.Euler(0f, 180f, 0f);   // the hub cap outward
-                _wheelRenderers[i] = Part(turn, m.Wheel, m.paint);
+                _wheelRenderers[i] = Part(turn, m.Wheel, paintMaterial);
             }
             _steering = new GameObject("Steering").transform;
             _steering.SetParent(_body, false);
             _steering.localPosition = SteeringAt;
-            _steeringRenderer = Part(_steering, m.Steering, m.paint);
+            _steeringRenderer = Part(_steering, m.Steering, paintMaterial);
             var whole = m.LowWhole(WheelAt, SteeringAt, SteeringTilt);
             if (whole != null)
             {
                 // the low-detail kart in one piece on the body (it leans, squashes and spins with it)
-                _lowRenderers = new[] { Part(Child(_body), whole, m.paint) };
+                _lowRenderers = new[] { Part(Child(_body), whole, paintMaterial) };
                 _lod = _pivot.gameObject.AddComponent<LODGroup>();
                 _lod.fadeMode = LODFadeMode.None;
                 var full = new Renderer[6];
                 full[0] = _bodyRenderer;
                 for (int i = 0; i < 4; i++) full[1 + i] = _wheelRenderers[i];
                 full[5] = _steeringRenderer;
+                _fullRenderers = full;
                 _lod.SetLODs(new[] { new LOD(FullDetailFrom, full), new LOD(0f, _lowRenderers) });
                 _lod.RecalculateBounds();
             }
@@ -184,6 +217,7 @@ namespace MoveIt.Games.Kart
             if (driver != null)
             {
                 Driver = Chibi.Create("Driver", driver, _body);
+                Driver.VertexLit = VertexLit;
                 Driver.transform.localScale = Vector3.one * DriverScale;
                 Driver.transform.localPosition = new Vector3(0f, 0.58f - 0.47f * DriverScale + 0.04f, -0.2f);
                 foreach (var r in Driver.GetComponentsInChildren<Renderer>(true)) r.shadowCastingMode = ShadowCastingMode.Off;
@@ -191,6 +225,7 @@ namespace MoveIt.Games.Kart
             if (passenger != null)
             {
                 Passenger = Chibi.Create("Passenger", passenger, _body);
+                Passenger.VertexLit = VertexLit;
                 Passenger.transform.localScale = Vector3.one * (DriverScale * 0.92f);
                 Passenger.transform.localPosition = new Vector3(0f, 0.66f - 0.47f * DriverScale, -0.66f);
                 foreach (var r in Passenger.GetComponentsInChildren<Renderer>(true)) r.shadowCastingMode = ShadowCastingMode.Off;
@@ -381,7 +416,56 @@ namespace MoveIt.Games.Kart
             _flash = Mathf.MoveTowards(_flash, 0f, dt * 2.5f);
             // to the renderers only when the flash changed (every frame it was ~12 property blocks a kart)
             if (_flash != _appliedFlash) Recolour();
-            PoseDriver(k, shown, dt);
+            // the driver posed while it's drawn live (a still one stands in: the live one isn't drawn, nor posed)
+            if (_still == null || Driver == null || Driver.Renderer.isVisible) PoseDriver(k, shown, dt);
+            if (_wantStill && _still == null) MakeStill();
+        }
+
+        /// <summary>
+        /// The driver drawn still while the kart is small on the screen (the low-detail kart): a copy of it baked once in its
+        /// driving pose (posed on the grid: the hands on the wheel's grips, the wheel straight), a child of its renderer, so
+        /// it leans, bounces, spins and flips with the kart; the live driver (skinned, posed every frame) only where the
+        /// full kart is drawn (2026-12-04, the box's heat budget: the six drivers were ~1.8 °C of a race at the product's
+        /// clocks, a skinning pass and two draws each, posed every frame; the computer's are tens of pixels tall nearly all
+        /// race). For the computer's karts; PerfLab <c>kartstill=0</c> draws them live as before (read here).
+        /// </summary>
+        public void UseStill()
+        {
+            if (Driver != null && _lod != null && _fullRenderers != null && PerfSwitches.Get("kartstill") != "0") _wantStill = true;
+        }
+
+        void MakeStill()
+        {
+            _wantStill = false;
+            if (!(Driver.Renderer is SkinnedMeshRenderer skinned)) return;
+            _stillMesh = new Mesh { name = "Driver (still)" };
+            skinned.BakeMesh(_stillMesh);   // in its renderer's frame, its scale left to the transform
+            _stillMesh.RecalculateBounds();
+            _stillMesh.UploadMeshData(true);
+            var go = new GameObject("Driver (still)");
+            go.transform.SetParent(skinned.transform, false);
+            go.AddComponent<MeshFilter>().sharedMesh = _stillMesh;
+            _still = go.AddComponent<MeshRenderer>();
+            _still.sharedMaterials = skinned.sharedMaterials;
+            var block = new MaterialPropertyBlock();
+            skinned.GetPropertyBlock(block);
+            _still.SetPropertyBlock(block);
+            _still.shadowCastingMode = ShadowCastingMode.Off;
+            _still.receiveShadows = false;
+            _still.lightProbeUsage = skinned.lightProbeUsage;
+            // near: the full kart and the live driver (either of its models, whichever the chibi shows); small: the low
+            // kart and the still driver
+            var near = new System.Collections.Generic.List<Renderer>(_fullRenderers);
+            if (Driver.FullRenderer != null) near.Add(Driver.FullRenderer);
+            if (Driver.LowRenderer != null) near.Add(Driver.LowRenderer);
+            var small = new System.Collections.Generic.List<Renderer>(_lowRenderers) { _still };
+            _lod.SetLODs(new[] { new LOD(FullDetailFrom, near.ToArray()), new LOD(0f, small.ToArray()) });
+            _lod.RecalculateBounds();
+        }
+
+        void OnDestroy()
+        {
+            if (_stillMesh != null) Destroy(_stillMesh);
         }
 
         float _lookYaw;

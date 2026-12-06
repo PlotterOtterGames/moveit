@@ -42,7 +42,7 @@ namespace MoveIt.Games.Sports.Tests
         public IEnumerator TearDown()
         {
             Athlete.EveryPlatform = false;
-            Athlete.LowBeyond = 11f;
+            Athlete.LowBeyond = DefaultLowBeyond;
             Time.timeScale = 1f;
             if (_sender != null && !_sender.HasExited) _sender.Kill();
             _sender?.Dispose();
@@ -135,6 +135,8 @@ namespace MoveIt.Games.Sports.Tests
         /// ones the full model. The same frame, held still, with and without (sports_football_lod_low.png /
         /// sports_football_lod_full.png) to compare.
         /// </summary>
+        static readonly float DefaultLowBeyond = Athlete.LowBeyond;
+
         [UnityTest, Timeout(150000)]
         public IEnumerator FarAthletes_DrawTheLowModel_NearOnesTheFull()
         {

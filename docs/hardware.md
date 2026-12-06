@@ -2710,6 +2710,425 @@ in the app).
 "offline" to the script for the rest of its run (2026-12-03 17:10). `adb logcat -s TAG:I TAG:W TAG:E` keeps only the
 last level given for a tag (errors only): give each tag once (`TAG:V`).
 
+### Fixed clocks and the heat they hold (2026-12-04)
+
+The question (the user, after the performance pass gained a few percent): keep the box under 80 °C with no fan, no
+custom case and only the outside camera, the games simple and stylized: what does each part cost in degrees, and what
+can a game spend? **Answer: with the camera and the AI running, the box sits at ~72 °C before a game draws anything; a
+game has ~6 °C left under 78. Fixed clock caps make the heat predictable but don't by themselves keep the heavy games
+under 80; a thermal target of 78 °C does (the box never passes ~78), and then the heavy games lose frames instead.**
+
+**How** (`unity/captures/heatfix-20261204`, scripts on the box as root, independent of adb): `heatfix.sh` holds a scene
+and clock caps for 22-25 minutes each and samples the temperature, the clocks, the loads, the NPU and the CPU's time
+every 2 s with shell builtins; `analyse.py` fits each window's approach (one time constant for all, 11-14 min) to the
+temperature it heads for and puts the kernel's own power models on the clocks and loads (P = C·f·V², C 187 a CPU core,
+953 the GPU; the OPP voltages in "Where the box's power goes"); `gamefit.sh` + `analyse_games.py` run every game for ~70
+s under the caps. Where a game runs, the NPU is loaded like one followed person (PerfLab `people=1`, `npubench=1`). The
+stock launcher was stopped at every switch: on the dev box it took half a core in the background (the product's firmware
+won't have it).
+
+**The long windows** (run1/ in the morning and midday, run2/ in the afternoon; "heads for" = the fitted end point):
+
+| what | CPU / GPU tops | heads for | fps (frames late) | CPU cores busy at MHz | GPU MHz (busy) | NPU |
+|---|---|---|---|---|---|---|
+| home screen, nobody in view, as built | 1.8 / 0.7 GHz | 77.7 °C | 30 (0.2 %) | 1.68 at 1772 | 303 (27 %) | 10 % |
+| the same, capped | 1.104 / 0.4 | 72.4 | 30 (0.2 %) | 2.20 at 1104 | 299 (27 %) | 10 % |
+| Tundu paused (Android alone, the camera off) | 1.104 / 0.4 | 56.7 | | 0.19 | 200 (0 %) | 0 |
+| **home screen resting** (new, below), as built | 1.8 / 0.7 | **67.6** | 10 | 1.27 at 1621 | 200 (13 %) | 9 % |
+| home screen resting, capped | 1.104 / 0.4 | 65.5 | 10 | 1.46 at 1104 | 200 (13 %) | 9 % |
+| home screen resting, the camera off (PerfLab `camoff=1`) | 1.104 / 0.4 | 59.9 | 10 | 1.11 at 1104 | 200 (14 %) | 0 |
+| Vrapo! at its 30 fps cap | 1.416 / 0.6 | 84.3 | 28.0 (13 %) | 3.17 at 1387 | 538 (64 %) | 73 % |
+| Vrapo! uncapped, the GPU pinned at 300 MHz | 1.104 / 0.3 | 80.8 | 24.4 | 2.97 at 1104 | 300 (87 %) | 69 % |
+| Vrapo! uncapped | 1.416 / 0.4 | 84.7 | 29.4 | 2.95 at 1413 | 394 (83 %) | 72 % |
+| the same without the AI | 1.416 / 0.4 | 78.8 | 33.6 | 2.21 at 1416 | 400 (88 %) | 10 % |
+
+**The heat model** (least squares over those eleven windows, within ±3 °C): **T ≈ 56 °C + 22 °C per W of modelled
+CPU+GPU power + 5 °C while the camera streams + ~5 °C per 100 % NPU load.** 56 °C is Android alone with the screen on, in
+this room on this day: a warmer room adds degree for degree. Three things it says:
+
+- **The empty home screen headed for 77.7 °C.** It drew 30 fps for nobody, played its music, kept the camera and the AI
+  looking, and the CPU's governor ran it at 1.8 GHz. Rest mode (built today, below) takes it to 67.6.
+- **The camera costs ~5 °C just by streaming**, whatever the AI does (resting: 65.5 with it, 59.9 without). Only ~1 °C
+  of it is CPU time the kernel's models see (the camera HAL decoding the MJPEG stream, cameraserver, the USB interrupts:
+  ~0.35 cores); the rest is power outside the CPU and GPU models (the USB controller, memory traffic, the camera's own
+  power through the box). The camera's 1024 x 768 MJPEG is the only 30 fps mode Android allows on this firmware
+  (hardware notes on the HAL's `FpsList`); a 640 x 480 mode would need the ODM's camera config, and nobody measured
+  what it would save.
+- **The CPU is three quarters of the modelled power in every game.** A cycle at 1.8 GHz costs 1.53x the energy of one at
+  1.104 GHz, at 1.416 1.18x: capping the CPU's top saves energy for the same work but stretches the frame (Vrapo! at
+  1.104 GHz: 24.4 fps uncapped).
+
+**Every game under the caps** (`gamefit.sh 1416000 600000000 cap`: the CPU's top 1.416 GHz, the GPU's governor free under
+600 MHz, each game at its own 30 fps, ~70 s each after a 25 s warm-up, the box at 74-82 °C; "heads for" from the model
+above; Tenis!, Volejboll! and Gara! on their waiting screens, the rest playing by themselves; `games_1416_600/`):
+
+| screen | fps (late) | main / render ms | CPU cores | GPU busy (MHz) | NPU | heads for |
+|---|---|---|---|---|---|---|
+| Shpata!, the lake | 29.8 (0.8 %) | 11.2 / 7.4 | 2.27 | 28 % (600) | 34 % | 76.7 °C |
+| Lunapark!'s hall | 30.0 (0.2 %) | 15.5 / 7.0 | 2.36 | 29 % (600) | 32 % | 77.2 |
+| Bowling | 30.0 (0 %) | 13.4 / 7.1 | 2.34 | 33 % (400) | 48 % | 77.2 |
+| the home screen (`rest=0`) | 30.0 (0.3 %) | 15.5 / 10.6 | 2.55 | 27 % (295) | 61 % | 78.2 |
+| Lunapark!, Godit! | 30.0 (0 %) | 11.9 / 7.4 | 2.39 | 33 % (429) | 61 % | 78.3 |
+| Shpata!, the clouds | 30.0 (0 %) | 11.8 / 8.2 | 2.40 | 32 % (533) | 56 % | 78.5 |
+| Yjet!, flying | 29.6 (0.5 %) | 12.4 / 6.4 | 2.28 | 49 % (600) | 37 % | 78.9 |
+| Superboks!, the stars | 30.0 (0 %) | 14.0 / 9.8 | 2.54 | 30 % (600) | 57 % | 79.4 |
+| Pikturo! | 30.0 (0.2 %) | 10.7 / 5.9 | 2.28 | 43 % (600) | 65 % | 79.6 |
+| Tenis!, waiting | 29.9 (0.5 %) | 15.3 / 9.8 | 2.51 | 47 % (600) | 35 % | 79.7 |
+| Lunapark!, Muri! | 30.0 (0 %) | 12.2 / 8.2 | 2.48 | 34 % (600) | 64 % | 79.8 |
+| Vishu!, the doll in the boutique | 30.0 (0.1 %) | 15.4 / 9.5 | 2.65 | 41 % (600) | 34 % | 79.8 |
+| Volejboll!, waiting | 30.0 (0 %) | 16.4 / 10.9 | 2.53 | 52 % (600) | 33 % | 80.2 |
+| Superboks!, the gym | 30.0 (0 %) | 14.1 / 9.4 | 2.54 | 42 % (600) | 57 % | 80.5 |
+| Zana!, wave 12 | 29.9 (0.2 %) | 18.7 / 13.8 | 2.73 | 51 % (600) | 34 % | 81.1 |
+| Vishu!, the judges | 29.9 (0.3 %) | 17.6 / 9.9 | 2.85 | 55 % (600) | 45 % | 82.6 |
+| Gara!, waiting | 29.4 (3.4 %) | 20.2 / 14.9 | 2.88 | 61 % (600) | 44 % | 83.3 |
+| Vrapo! | 29.8 (1.4 %) | 22.8 / 18.1 | 2.99 | 57 % (600) | 43 % | 83.5 |
+| Sporte!, football | 28.7 (9.0 %) | 22.9 / 18.9 | 3.20 | 73 % (600) | 53 % | 86.4 |
+
+Under the caps every screen keeps its 30 fps but Sporte!'s football and Gara!'s (the CPU's 1.416 GHz is enough: before,
+the games' frames came late on a hot box because the allocator had pulled the clocks down, not because 1.416 was too
+slow). **The CPU's busy cores follow one line: 1.71 + 0.034 per millisecond of main + render thread time a frame.** 1.7
+cores are busy before a game does anything (Android's composition, the camera's services and interrupts, the AI's CPU
+side, Unity's own threads): at 1.416 GHz ~0.39 W, ~8.6 °C. With the camera and the AI that puts the floor at ~72 °C.
+**Rule of thumb, in a room like today's, the caps above, the camera and the AI on: heads for ≈ 72.4 °C + 0.16 °C per ms
+of main + render a frame + 0.09 °C per % of GPU busy at 600 MHz** (within 1.3 °C of the model for every screen). Under 78
+°C: e.g. main + render ≤ 20 ms with the GPU ≤ ~27 % busy (≈ 9 ms of GPU work a frame at 600 MHz), or 15 ms with ≤ 37 %.
+The full pose model costs ~1.5 °C more than lite (its NPU share; the scenes on "auto" run full).
+
+**The thermal target at 78 °C** (`target.sh`: the power allocator's switch-on trip at 68 °C and its control trip at 78
+instead of 75 / 85, the caps 1.416 / 0.6 GHz, the NPU loaded like one followed person; Vrapo! for 20 minutes, then
+Shpata!'s lake for 20; `target78/`; the trips back to 75 / 85 after):
+
+| game | minutes | SoC (max) | CPU MHz | GPU MHz (busy) | fps (frames late) | main / render ms |
+|---|---|---|---|---|---|---|
+| Vrapo! | 1-10 | 77.4 °C (78.1) | 799 | 282 (83 %) | 20.4 (70 %) | 29.2 / 25.6 |
+| | 10-20 | 77.3 (77.5) | 723 | 272 (80 %) | 19.1 (79 %) | 32.5 / 28.5 |
+| Shpata!, the lake, straight after | 1-10 | 77.1 (77.5) | 866 | 283 (62 %) | 28.5 (10 %) | 19.9 / 14.7 |
+| | 10-20 | 76.9 (77.5) | 1005 | 338 (56 %) | 29.6 (2.8 %) | 16.5 / 11.6 |
+
+**The target holds: the SoC never passed 78.1 °C.** A game over its budget pays in frames: Vrapo!, which heads for 83.5
+°C at the caps, got the CPU at ~0.75 GHz and the GPU at ~275 MHz and ran 19-20 fps with three quarters of its frames
+late. A game within its budget is left alone, but not straight after a heavy one: the lake (76.7 °C at the caps) was
+still trimmed 20 minutes later (28.5 fps, then 29.6). Linux's power allocator adds to its integral term only while the
+SoC is over the target (`integral_cutoff` 0) and clears it only below the switch-on trip, so once a heavy game has
+pushed the box to the target the integral stays wound up; an `integral_cutoff` of a few degrees would let it unwind
+below the target (not tried). During Vrapo! at the target `top` showed Tundu 2.25 cores, the camera's provider,
+cameraserver and the uvcvideo workers ~0.5, surfaceflinger and the composer ~0.33, the audio HAL 0.16, interrupts 0.35
+(at 0.7-0.8 GHz: the same work takes more of a core). **So the target keeps the box under 80 °C, and every game has to
+fit its budget, or it stutters on a warm box.**
+
+**What it means for the games** (today's room; the room's temperature wasn't measured: a room 5 °C warmer adds 5 °C to
+every number): under 78 °C as they are: Shpata!'s lake and clouds, Lunapark!'s hall and Godit!, Bowling, the home screen.
+Within 2 °C over (the target trims them a little): Yjet!, Superboks!'s stars, Pikturo!, Tenis!'s and Volejboll!'s
+waiting screens, Muri!, Vishu!'s doll, Superboks!'s gym. Over by 3-8 °C (they'd stutter): Zana!'s later waves (81.1),
+Vishu!'s judges (82.6), Gara! (83.3 on its waiting screen; a race is heavier), Vrapo! (83.5), Sporte!'s football (86.4).
+Tenis!'s, Volejboll!'s and Gara!'s matches (heavier than their waiting screens) weren't measured: they need players. By
+the rule of thumb, Vrapo! needs ~5.5 °C less: e.g. main + render 41 → 20 ms and the GPU 57 → 30 % (the whole valley
+drawn for less than half the CPU). Simpler stylized art saves GPU time and the render thread's draw calls; the main
+thread's share is URP's culling and drawing per object and the game's own code (Vrapo!'s profile in "Where the box's
+power goes"): fewer, bigger meshes and fewer objects are what move both. The fixed floor (1.7 cores, the camera's ~5 °C)
+is the same for every game: the levers there are the firmware's (the camera's 640 x 480, a cooler stock case) and resting
+whenever nobody plays.
+
+**Rest mode** (`BoxGraphics`: `Settings.RestFps`, `RestAfter` 30 s, `AudioRestAfter` 150 s; `GameAudio.Rest`): a scene
+with a resting rate (the home screen: 10 fps) drops to it once nobody has touched the remote or been in view for 30 s;
+2.5 minutes later the music fades out over 3 s and Android's audio output stops
+(`AudioSettings.Mobile.StopAudioOutput`: the audio HAL was ~0.06 of a core in `top`). A key or a person in view
+brings it back at once (on the box: a key, the next frame at 60 fps, "[GameAudio] Audio output on again"); any music or
+sound asked for starts the output again. Tundu took 0.48 cores resting against 1.1-1.3. PerfLab `rest=0` /
+`restaudio=0` switch them off. Also new on PerfLab: `gpumax=<MHz>` (the GPU's top, via `BoxPower`), `camoff=1` (the
+camera and the AI off; back on when the key goes).
+
+**Also learned**: the box's `sh` (mksh) reads `|` in `${c%%|*}` as a pattern alternation (it removed everything): quote it
+(`${c%%"|"*}`); the first per-game run measured the resting home screen for 26 minutes because of it. Check a
+measuring script's first config in the log before leaving it to run.
+
+### Vrapo! to its heat budget, and the heat policy set by the app (2026-12-04 evening)
+
+The user, after the heat budget above: run the dev box with the product's policy by default, "rework the running game to
+match the limitations", and "the box maker asks a lot of money, so I need a workaround for your findings"
+(`unity/captures/heatfix-20261204`: `runner_parts/`, `leanab2/`, `leanab3/`, `product/`, `shots/`).
+
+**The policy without the box maker.** The X98K Pro's stock firmware lets any app use its `su` (the camera's brightness
+already goes that way), so the app sets the policy itself on every start: `BoxGraphics.Power.Product` through
+`BoxPower.java` (the CPU's top 1.416 GHz, the GPU's 600 MHz, the allocator's switch-on 68 °C and target 78 °C, its
+integral cutoff 3 °C; the settings don't survive a restart, so every start sets them again). On the box:
+`MoveItMotion: Power policy: 1416000/600000000/1024/1024/68000/78000/3000`. PerfLab: `power=box` (as it comes),
+`power=product`, `power=off` (a script sets them), and `cpumax=`, `gpumax=`, `wcpu=`, `wgpu=`, `tripon=`, `target=`, `icut=`
+(°C) for one setting at a time. The GPU governor's ask (item 20 (c)) is moot under the 600 MHz cap: 200-600 MHz all run at
+0.85 V, so a half-busy GPU at 600 MHz costs what a fully busy one at 300 does. Android's power HAL logs `Error writing to
+.../scaling_min_freq: Invalid argument` when its touch boost asks for more than the cap: the boost is refused, as meant.
+A box whose `su` is closed keeps its own policy (logged once); no workaround for that without root.
+
+**What Vrapo!'s parts cost** (`start_runnerparts.sh`: each part off by PerfLab, the caps above, ~60 s each at the start of
+a run; this autoplay run stood still at "Kthehu para kamerës": the valley drawn, the world not moving):
+
+| switched off | main / render ms | GPU busy (600 MHz) | heads for |
+|---|---|---|---|
+| nothing | 16.9 / 14.0 | 55 % | 81.8 °C |
+| all the scenery (`props=0`) | 12.0 / 7.1 | 26 % | 76.8 |
+| the floor (`ground=0`) | 15.5 / 10.7 | 39 % | 79.3 |
+| the trees beside the path (`mid=0`) | 15.2 / 11.1 | 42 % | 79.6 |
+| the edge's big leaves and bushes (`edge=0`) | 15.7 / 11.7 | 47 % | 80.2 |
+| the verge (`verge=0`), far things (`far=0`) | 15.6-16.3 / 11.4-12.5 | 46-52 % | 80.6 |
+| Dino (`hero=0`) | 15.9 / 13.3 | 51 % | 80.8 |
+| sky, shadows, effects, HUD | within the noise (±1 °C) | | |
+| everything (`empty`) | 8.2 / 3.5 | 8 % (200 MHz) | 72.7 |
+
+**The lean valley** (`RunnerWorld.Layout.Lean`, the default; `Layout.Full` = the console polish's, PerfLab `valley=full`):
+about half the plants a tile (verge 2 a side instead of 4, edge 2 instead of 3, beside the path 2 instead of 3, the banks 1
+instead of 2 and no tufts), each 15 % bigger so the path stays walled in green, half the kinds (the near-twins Verge2,
+FlowerBed2, GiantLeaf2, TreeFern2, Cycad2 and the smallest extras left out: every kind in view is a draw call and its far
+version another), the lighter versions from 14 / 20 / 30 m instead of 24 / 30 / 42, drawn 38 / 52 / 85 m ahead instead of
+62 / 85 / 125 into a haze that ends at 0.7 of the time of day's distance, the far forest clumps every other tile a side and
+to 120 m, 5 + 2 clouds instead of 9 + 3; the far floor tiles a coarse mesh in one part (rows 2.5 m apart, one draw instead
+of two with the same material); the eggs drawn with their kind's instances (one draw for all of them instead of one each).
+Also fixed: PerfLab's autoplay now runs with nobody in front (it paused, so every autoplay measurement of Vrapo! before
+was of a valley standing still).
+
+**Lean against full** (`start_leanab3.sh`, the run moving with the scripted runner sending a body over Wi-Fi, the caps
+above with the allocator as it comes, by turns three times, ~90 s each):
+
+| valley | main / render ms | GPU busy (600 MHz) | heads for |
+|---|---|---|---|
+| full | 22.6-24.3 / 17.5-18.5 | 58 % | 83.0-83.9 °C |
+| lean (the first try, all the kinds) | 20.2-21.2 / 14.8-15.4 | 38-40 % | 80.3-81.0 |
+| lean, half the kinds | 19.5-20.2 / 13.7-14.5 | 40-41 % | 80.3-81.1 |
+| lean at `res=0.72` | 25.5-26.4 / 18.2-19.2 | 53 % | 84.1-84.6 (PerfLab's `res=` adds a copy on top of the render scale: not a test of resolution) |
+
+The lean valley is ~3 °C cooler than the polish's; with the camera, the AI and a body in view that is still ~2.5 °C over
+78. Where the lean run's main thread goes (`builds/profiles/runner_lean_main.txt`, 20 s, 17.6 ms a frame): URP drawing
+~6.4 ms, the HUD ~4.5 ms (`HudBatch.AddTexts` ~2.3 ms: `GUIStyle.CalcSize` for every line whose words changed, the score
+every frame, and `Font.RequestCharactersInTexture` for every line every frame), culling ~2.6 ms, the scripts ~5 ms
+(`RunnerWorld.Draw` ~2.5).
+
+**As a family's box runs it** (`start_product.sh`: the app's own policy as set at its start, heatfix.sh sampling, the
+scripted runner sending a body, the NPU loaded like one followed person; 13-minute windows, the evening of 2026-12-04, a
+cooler room than the afternoon's; `product_lean/`, `product_full/`):
+
+| game | minutes | fps (frames late) | main / render ms | SoC mean (max) | CPU MHz | GPU MHz (busy) |
+|---|---|---|---|---|---|---|
+| Vrapo!, lean | 0.5-4 | 29.9 (0.4 %) | 19.7 / 13.9 | 77.6 °C (78.1) | 1416 | 600 (38 %) |
+| | 4-8 | 30.0 (0.3 %) | 19.6 / 13.8 | 77.6 (78.1) | 1416 | 600 (38 %) |
+| | 8-13 | 29.8 (1.0 %) | 20.0 / 14.1 | 77.6 (78.8) | 1416 | 600 (38 %) |
+| | 13-26 (it ran on: the next window's scene wasn't reloaded) | 29.9-30.0 (0.3-0.7 %) | 19.8-19.9 / 14.0-14.2 | 77.6-77.9 (78.1) | 1416 | 600 (38-39 %) |
+| Shpata!'s lake, straight after | 0.5-13 | 30.0 (0 %) | 11.4-12.2 / 7.2-7.4 | 77.0 (78.1) | 1416 | 593-599 (28 %) |
+| Vrapo!, the polish's valley (`valley=full`, the scene reloaded) | 0.5-4 | 26.9 (21 %) | 26.6 / 21.6 | 78.0 (78.8) | 1255 | 485 (71 %) |
+| | 4-8 | 25.1 (36 %) | 28.9 / 23.5 | 78.0 (78.1) | 1096 | 433 (75 %) |
+| | 8-13 | 23.1 (50 %) | 31.7 / 26.0 | 78.0 (78.1) | 1008 | 392 (73 %) |
+| Shpata!'s lake, straight after | 0.5-13 | 30.0 (0.1-0.2 %) | 13.5-13.7 / 8.2-8.7 | 78.0 (78.1) | 1250-1308 | 347-368 (49-59 %) |
+
+**The policy holds the box at 78 °C, and the lean valley fits under it: 30 fps for 26 minutes with the clocks never
+trimmed; the polish's valley, on the same evening under the same policy, fell to 23-27 fps with a fifth to a half of its
+frames late as the allocator pulled the CPU to ~1 GHz and the GPU to ~400 MHz.** (The model said lean heads for ~80.7 °C at
+the caps: its 56 °C floor is the afternoon's room; the evening's was cooler. A warm room will trim even the lean valley a
+little: it has a few degrees of margin in this one, not more.) After the heavy valley the light game kept 30 fps with the
+clocks still a little trimmed and the SoC at 78 °C (its own heat at the caps would settle ~77): the afternoon's run without
+the integral cutoff left the lake at 28.5 fps there (CPU 866 MHz, GPU 283), so the 3 °C cutoff looks right, though the two
+rooms differed.
+
+**Also learned**: heatfix.sh switched scenes by PerfLab's `scene=` only, which doesn't reload the scene that is open: a
+config that changes something read as a scene starts (Vrapo!'s `valley=`) needs the hop through the home screen
+(`HEATFIX_HOP=1`); the first "full" window measured lean going on. A scripted body sent over Wi-Fi keeps playing whatever is
+on the screen: its "both hands up" on the home screen opened Vrapo! (`fake_sender` now runs under `timeout` to stop before a
+measurement's end).
+
+### The other over-budget games to their budget (2026-12-04/05)
+
+The user, after Vrapo!'s lean valley: "rework the other over-budget games the same way, Gara! first" (Gara!, Sporte!'s
+football, Vishu!'s judges, Zana!'s later waves; "Fixed clocks and the heat they hold" above). Measured part by part as
+Vrapo! was (`unity/captures/heatfix-20261204`: `start_parts4.sh` and `start_parts5.sh` + `start_kartparts.sh` on
+`gamefit.sh`, each part switched off by PerfLab, ~60 s each under the caps (CPU 1.416 GHz, GPU 600 MHz) with the allocator
+as the box comes; "heads for" is the rule of thumb's model of the afternoon's room, which the evening's cooler room ran
+~3 °C under: lean Vrapo!, 80.3-81.1 by it, held 30 fps at 77.6 °C under the product's policy).
+
+**A measuring gotcha first**: the app sets the product's policy as it starts (the allocator's target at 78 °C), after
+`gamefit.sh` had set the box's own trips, so the first run's later windows (from Gara!'s repeat on, the SoC at ~78 °C) had
+their clocks trimmed. `gamefit.sh` now sets the trips again after every scene load; that run's Zana!/Vishu!/Sporte! windows
+were thrown away and measured again (`parts5/`).
+
+**Gara!** gets a race that drives itself (PerfLab `autoplay=1`: the players' karts on the computer's autopilot,
+`KartRace.Autopilot`, races back to back, one at a time: nothing saved; the rule tests' balance is unchanged to the
+decimal). Its parts on the coast (`parts4_kart/`):
+
+| switched off | main / render ms | GPU busy (600 MHz) | heads for |
+|---|---|---|---|
+| nothing (the race) | 15.2 / 10.5 | 62 % | 81.2 °C |
+| the karts and their drivers, their dust, sparks and shadows (`hide=kart`) | 11.8 / 6.3 | 46 % | 78.1 |
+| the roadside props (`hide=scenery`) | 13.7 / 9.0 | 48 % | 79.2 |
+| the sky (`sky=0`) | 14.1 / 9.9 | 49 % | 79.4 |
+| the karts' effects alone, the crowd, the road, the ground | | | 79.8-80.3 each |
+| 0.6 of the screen (`res=0.6`) | 15.4 / 11.2 | 47 % | 80.1 |
+| (the waiting screen as it was, round 2) | 19.4 / 14.9 | 68 % | 83.3 |
+
+Changes: (1) **the lean world** (`KartWorld.Layout.Lean`, the default; PerfLab `world=full` as before, `reach=`, `fogend=`):
+the roadside props 13-18 m apart instead of 9-13, 15 % bigger, 40 % chance of one further out instead of 70 %, tyre stacks
+every 10 m round the tight corners instead of 6; the small props merged into 80 m areas (120 before) on a layer of their
+own drawn only within 300 m (`camera.layerCullDistances`, landmarks always), the haze ending at 0.75 of the daylight's
+distance, the far clip 700 m (900); (2) **the sky drawn once** (below); (3) the karts and their drivers lit per vertex
+(`KartModels.Paint`, PerfLab `kartlit=pixel`): it changed nothing measurable (the karts' cost is the CPU's, their draws and
+posing, not their pixels), kept since it costs nothing either; (4) the waiting screen, the results and a paused race rest
+when nobody's there (below). Round 2 (`parts5/`), new against old by turns:
+
+| Gara! | main / render ms | GPU busy (600 MHz) | heads for |
+|---|---|---|---|
+| the race, as before (`world=full;kartlit=pixel;skybake=0`), twice | 15.2-16.6 / 10.3-12.7 | 55-61 % | 80.6, 82.2 |
+| the race now, twice | 15.0-15.7 / 10.3-11.3 | 42-43 % | 80.0, 79.3 |
+| only the sky worked out every pixel again (`skybake=0`) | 15.4 / 11.3 | 54 % | 80.5 |
+| only the old world (`world=full`) | 16.3 / 11.3 | 47 % | 80.8 |
+| the waiting screen as before / now | 19.4 / 14.9 → 18.5 / 14.1 | 68 → 50 % | 83.3 → 81.7 |
+
+The race now heads for ~79.6 °C by the model, under lean Vrapo!'s 80.3-81.1, which held 30 fps under the policy; the
+waiting screen is heavier (its IMGUI titles, hints and the moves' cards, the orbiting camera seeing the whole loop) but
+short, and rests when nobody's there. Look on the TV (`shots/kart_lean_baked_*.png` against `kart_old_*.png`): the
+roadside still full, the far mountains a little deeper in the haze.
+
+**The sky drawn once** (`SkyBake`, `Tundu/Sky`'s `_SKY_BAKED`, `Resources/TunduSkyBake.shader`, `TunduSkyCommon.hlsl`): when
+a game sets its daylight (`Daylight.Apply`: Gara!, Sporte!, Volejboll!) the sky is drawn once into a 1024 px map (the upper
+half seen from below, a stereographic layout: ~9 texels a degree at the horizon) and each pixel then reads it instead of
+working out the gradient, the sun's glow and eight noise reads; below the horizon (behind the ground) as before. The
+clouds hold still (they drifted a few centimetres a second on the screen). PlayMode `TheSky_BakedOnce_LooksAsWorkedOutEveryPixel`:
+without clouds 0.04-0.06 levels apart on average toward the sun, away from it and high up, the clouds there
+(`kart_sky_*_baked.png` / `_every_pixel.png`). In Gara!'s race 54 → 43 % of the GPU, ~1 °C; in Sporte!'s football nothing
+(its cameras show little sky). PerfLab `skybake=0` as before. The games set their own copy of the sky material now (the
+keyword and the map go on it).
+
+**Zana!, wave 12** (82.0 °C by the model; `parts5/`):
+
+| switched off | main / render ms | GPU busy (600 MHz) | heads for |
+|---|---|---|---|
+| nothing | 19.5 / 14.5 | 50 % | 82.0 °C |
+| the garden's things (`props=0`) | 15.0 / 8.5 | 37 % | 79.0 |
+| the HUD (`hud=0`) | 16.0 / 11.7 | 41 % | 79.9 |
+| the creatures (`creatures=0`) | 18.3 / 13.2 | 45 % | 81.0 |
+| 0.6 of the screen | 18.6 / 13.7 | 41 % | 80.2 |
+| the sky, the effects, the ground | | | 81.2-82.4 |
+
+The garden's 537 things were culled and batched by kind every frame into ~40 instanced draws: ~10 ms of the main and render
+threads. Zana!'s camera hardly moves, so now **the things the playing camera sees are merged once into a still mesh per
+material** (`GardenWorld.Settle`: 399 of the 537, 6 meshes, 66 thousand vertices; a thing's size, which its sway grows with,
+goes into its vertices' sway; the grown decorations stay instanced; PerfLab `propmerge=0` as before). On the TV the garden
+looks as before (`shots/fairy_merged.png`). Round 3 (`start_round3.sh`, `round3/`, the next morning: the box had gone off
+the network at ~00:40 and rebooted when the user switched it on again), new against before by turns: main / render 15.7 /
+10.3 and 18.2 / 11.7 ms against 19.2 / 14.0 and 18.2 / 13.1, the GPU the same (48-52 %), heads for 80.0 and 81.9 against
+81.7 and 80.8: the render thread ~2.5 ms lighter, the main ~1.7, but wave 12's run-to-run spread (the creatures, the spells
+drawn, the NPU's load) is as big as the gain. Under the policy (below) its threads stayed at 16.6-17.2 / 10.8-11.6 ms.
+
+**Vishu!'s judges** (81.6 °C by the model): the judges in 3D 1.4 °C, the HUD as a whole 2.1 (the stage's spotlights,
+curtains and audience 0.7 of it), 0.6 of the screen 1.2. Left as they are: the screen shows ~20 s a show, and the box takes
+11-14 minutes to warm, so it moves the temperature by a fraction of a degree. The doll posing for nobody rests (below).
+
+**Sporte!'s football** (85.4 °C, repeated at 85.1; 4 % of its frames late at the caps):
+
+| switched off | main / render ms | GPU busy (600 MHz) | heads for |
+|---|---|---|---|
+| nothing | 21.9 / 18.2 | 68 % | 85.4 °C |
+| 0.6 of the screen (0.72 as built) | 14.7 / 11.9 | 41 % | 79.2 |
+| the athletes (`hide=skinned`) | 17.2 / 13.2 | 53 % | 82.1 |
+| the crowd (`hide=fans`) | 20.5 / 16.2 | 60 % | 83.9 |
+| the seats, the sky | | | 84.5-85.0 |
+
+The GPU is its limit, and the CPU threads wait on it: 0.6 of the screen took ~6 °C off, the threads' times with it. Now
+**0.64 of the screen** (`BoxGraphics` "Sports", 0.72 before; PerfLab `res=0.72`) and **every athlete lit per vertex, the
+low model from 8 m** (`Athlete.VertexLitBeyond`, `LowBeyond`; 11 m before; PerfLab `athletelit=far`, `athletelod=11`); the
+crowd as it was (emptier stands for ~1 °C weren't worth it). Round 3, new against before by turns:
+
+| football | fps (frames late) | main / render ms | GPU busy (600 MHz) | heads for |
+|---|---|---|---|---|
+| as before (`res=0.72;athletelit=far;athletelod=11`), twice | 28.8, 27.9 (8 %, 15 %) | 23.0-24.8 / 20.9-22.0 | 65 % | 85.3, 86.0 °C |
+| now, twice | 30.0 (0.1 %, 0.2 %) | 15.0 / 10.9-11.4 | 37-38 % | 78.8, 78.8 |
+
+**~6.8 °C cooler, and its frames on time.** The 0.64 picture not seen on the TV yet: the editor doesn't apply the box's
+resolution.
+
+**Rest for the games' quiet screens** (`BoxGraphics.MayRest`, `GameRestFps` 10): a game calls it every frame while a screen
+shows nothing new until someone comes; nobody in view and no key for 30 s, the scene rests at 10 fps like the home screen,
+the music 2.5 minutes later; the first key or body seen brings it back at once. Called by Gara! (the menu, the results, the
+standings, a paused race), Zana! (the menu, a run's end), Vrapo! (the title, the results, a paused run), Vishu! (the doll in
+the boutique) and Sporte! (the choice of activities, the results). Box only. Measuring a waiting screen with nobody in
+front now needs PerfLab `rest=0`.
+
+**The batched HUDs' words** (`HudBatch`, every game with a batched HUD): a line's IMGUI width measured once per shape (its
+digits counted as 0s: the font's digits are all as wide), each character asked of the font once a frame per size and style,
+each glyph looked up once (was twice). In Vrapo!'s lean profile these were ~7 % of the main thread (CalcSize 3.4 %, the
+glyphs 2.1, the requests 1.2); not measured after.
+
+**As a family's box runs them** (`start_product3.sh`, `product3/`: the app's own policy, 13 minutes each, the NPU loaded
+like one followed person; the box cold after its night off, so these windows are still warming, ~62 -> 73 °C):
+
+| game | minutes | fps (frames late) | main / render ms | SoC mean (max) | CPU MHz | GPU MHz (busy) |
+|---|---|---|---|---|---|---|
+| Gara!'s race | 0.5-13 | 29.1-29.5 (0.3-0.6 %) | 15.9-16.0 / 11.8-12.0 | 62.4 -> 67.0 (68.1) | 1416 | 588-594 (42-44 %) |
+| Zana!, wave 12 | 0.5-13 | 29.7-30.0 (0.1-0.4 %) | 16.6-17.2 / 10.8-11.6 | 69.2 -> 71.6 (72.2) | 1416 | 597-600 (50-51 %) |
+| Sporte!'s football | 0.5-13 | 30.0 (0.1-0.2 %) | 15.0-15.2 / 11.1 | 71.9 -> 72.8 (73.3) | 1416 | 600 (38 %) |
+
+The clocks were never trimmed; fitted from the warming curves (a time constant of 22 minutes, three windows only) they head
+for 76.9 (Gara!), 76.7 (Zana!) and 74.6 °C (the football).
+
+**On the warm box** (`start_product4.sh`, `product4/`, straight after, 15 minutes each, the box at ~73 °C to start):
+
+| game | minutes | fps (frames late) | main / render ms | SoC mean (max) | CPU MHz | GPU MHz (busy) |
+|---|---|---|---|---|---|---|
+| Sporte!'s football | 0.5-5 | 25.6 (23 %) | 25.8 / 19.1 | 75.0 (76.2) | 1416 | 579 (37 %) |
+| | 5-15 | 30.0 (0.3 %) | 15.3 / 11.4 | 74.4-74.5 (75.6) | 1416 | 600 (38 %) |
+| Zana!, wave 12 | 0.5-15 | 29.7-30.0 (0.2-0.3 %) | 16.3-16.4 / 10.5-10.9 | 75.3 -> 76.0 (76.9) | 1416 | 596-600 (50-51 %) |
+| Gara!'s race | 0.5-15 | 29.1-29.4 (0.2-0.4 %) | 15.2-15.6 / 10.8-11.6 | 76.1 -> 76.8 (77.5) | 1416 | 588-592 (41-43 %) |
+
+**All three hold their frame rate with the clocks never trimmed in this room** (the same day's football before the change
+headed for ~85 °C by the model). The football settles at ~74.5 °C; Zana! heads for ~77.7 and Gara! for ~78.4 by the fit, so
+Gara! sits at the policy's edge, as lean Vrapo! did (77.6 °C last evening): in a warmer room the allocator would trim it a
+little. The football's first 4 minutes ran 17-28 fps with the clocks untrimmed and Tundu's threads slower, then snapped back
+to a flat 30: something else took the CPU (the box had rebooted ~1.5 hours before, and Android was compiling apps in the
+background: dex2oat for Chrome and others in the log). Zana!'s one slower window is a 10-second dip to 23 fps as a run ended
+and the next loaded ("[Fairy] Over", the self-playing mode's restart). Gara!'s ~29.3 fps with few frames late is its
+self-driving races restarting every ~2 minutes.
+
+**Gara!'s karts and drivers, a second round** (the user: "yes, do Gara!": it sat at the policy's edge). Its main thread in a
+self-driving race (`builds/profiles/kart_main.txt`, `kart_render.txt`): the HUD ~17 % (the big calls with IMGUI's outlines
+~8 %), the karts ~10 % (posing the drivers, skinning, the effects); the render thread the Mali driver's work per draw. The
+karts split (`kartsplit/`, the round-3 build):
+
+| switched off | main / render ms | GPU busy (600 MHz) | heads for |
+|---|---|---|---|
+| nothing (twice) | 14.3-14.9 / 10.2-11.3 | 42-44 % | 79.2, 79.5 °C |
+| the drivers (`hide=driver,passenger`) | 13.8 / 8.3 | 34 % | 77.7 |
+| every driver in low detail (`chibi=low`: the player's too) | 13.9 / 11.1 | 40 % | 78.9 |
+| every kart body in low detail, the effects, the dust and smoke, the shadows | | | 79.2-79.8 |
+
+Changes: (1) **the computer's drivers drawn still while their karts are small** (`KartView.UseStill`: a copy baked once in
+the driving pose on the grid, a child of the driver's renderer so it leans, spins and flips with the kart, in the kart's
+low-detail LOD; the live driver, skinned and posed, only in the full one, and not posed while it isn't drawn; PerfLab
+`kartstill=0` as before); (2) **the player's driver in low detail while racing** (`KartGame.ApplyDetail`; full on the
+waiting screen's close orbit and the results; PerfLab `playerdriver=full` as before; on the TV the two can't be told apart
+at race size: `shots/kart_player_low_vs_full.png`); (3) the races that drive themselves show no hints (nobody to tell), and
+the hints go into the batch. Measured new against before by turns (`round4/`, `round5/`):
+
+| Gara! | heads for |
+|---|---|
+| the race, drivers still / live (twice each) | 79.5, 79.4 / 79.6, 78.8 °C |
+| the waiting screen, drivers still / live | 80.3 / 81.9 |
+| the race, the player's driver low / full | 78.4 / 78.7 (a second pair disturbed: Android compiling apps in the background) |
+
+The still drivers help where the karts stand close together (the waiting screen, -1.6 °C), not in the race: there the
+computer's karts are mostly off the screen or a few dozen pixels tall, and the drivers' cost was the player's own, close to
+the camera; its low model ~0.3 °C. **Under the policy that afternoon** (`start_product5.sh`, `product5/`: lean Vrapo! 15
+minutes to warm the box, then Gara! 15; the room warmer than the evening before and the morning):
+
+| game | minutes | fps (frames late) | main / render ms | SoC mean (max) | CPU MHz | GPU MHz (busy) |
+|---|---|---|---|---|---|---|
+| Vrapo!, lean | 0.5-5 | 30.0 (0.4 %) | 17.8 / 13.2 | 77.5 (78.1) | 1414 | 589 (38 %) |
+| | 5-15 | 29.2-29.5 (3.6-5.6 %) | 19.6-21.2 / 15.2-16.7 | 78.0 (78.1) | 1165-1292 | 418-426 (63-65 %) |
+| Gara! | 0.5-15 | 28.0-28.3 (5.9-9.5 %) | 18.4-19.5 / 15.0-15.9 | 77.9-78.0 (78.8) | 1060-1158 | 395-425 (60-66 %) |
+
+**In that room both sat on the 78 °C target and were trimmed** (Vrapo! a little, Gara! to ~28 fps); the same games ran
+untrimmed in the cooler evening and morning. They are within ~1-2 °C of the budget, not under it with room to spare: a warm
+afternoon (or a box in a cabinet) costs frames. Gara!'s remaining measured levers each change the look: 0.6 of the screen
+(-1.1 °C in the first parts run), the road's and the ground's detail (~1 °C each); or the policy's target a degree higher.
+
+**Also learned**: after the night the laptop's waiting script from the evening, whose adb calls had hung with the box gone,
+pushed its file the moment the box was back (its start command never got through): check a box that comes back for
+leftover scripts on both sides. A fresh boot's first half hour ran one window a core heavier (Gara!'s round-3 window: 3.4
+cores busy, 5 % of frames late, native memory 372 MB against 294; the same game under the policy straight after: normal).
+
 ## Recognition benchmarks (fill in as devices are tested)
 
 | Device | Backend | Model | Camera fps | AI fps | AI time | Capture→game latency | Notes |

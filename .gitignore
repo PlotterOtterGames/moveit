@@ -81,3 +81,8 @@ tools/*/out/
 # test runs' logs written next to the project, and dumps a game wrote from the editor's working folder
 unity/logs/
 unity/MoveItGames/tools/
+
+# disc images kept beside the project for study (never committed)
+*.iso
+*.rvz
+*.wbfs

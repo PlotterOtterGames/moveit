@@ -135,6 +135,7 @@ namespace MoveIt.Games.Kart
             public float NoWheelFor;       // seconds without both hands on the wheel
             public string Hint;
             public float HintUntil;
+            public string HintShown, HintText;   // the line drawn for Hint (made again only when it changes)
             public int HintedWheel, HintedJump, HintedItem;
             public float PlaceFlash;
             public int LastPlace;
@@ -212,8 +213,11 @@ namespace MoveIt.Games.Kart
             GameAudio.PlayMusic("kart");
         }
 
+        Material _sky;
+
         void OnDestroy()
         {
+            if (_sky != null) Destroy(_sky);
             foreach (var t in new[] { _dot, _cupIcon, _shadowAtlas, _wheelTex, _minimap, _padTex })
                 if (t != null) Destroy(t);
             foreach (var t in _itemIcons) if (t != null) Destroy(t);
@@ -271,10 +275,20 @@ namespace MoveIt.Games.Kart
             TrackIndex = track;
             var t = KartTracks.Get(track);
             _world = KartWorld.Build(t, world, null, track + 1);
-            var kit = new ActivityKit { Cam = cam, Sun = sun, Sky = skyMaterial, Water = world.water };
+            // the sky a copy of its own (its map is baked onto it: SkyBake)
+            if (_sky == null && skyMaterial != null)
+            {
+                _sky = new Material(skyMaterial);
+                RenderSettings.skybox = _sky;
+            }
+            var kit = new ActivityKit { Cam = cam, Sun = sun, Sky = _sky, Water = world.water };
             DaylightOf(t.Theme).Apply(kit);
             if (sun != null) sun.shadows = LightShadows.None;
-            if (cam != null) cam.farClipPlane = 900f;
+            // the world's layout: the haze, the small props' reach, the far clip
+            RenderSettings.fogEndDistance = RenderSettings.fogStartDistance +
+                                            (RenderSettings.fogEndDistance - RenderSettings.fogStartDistance) * _world.Plan.FogEnd;
+            _world.Frame(cam);
+            _world.Frame(_cam2);
             if (_minimap != null) Destroy(_minimap);
             _minimap = KartArt.Minimap(t, 256, out _minimapBounds, readable: true);
             _hudAtlas?.SetMap(_minimap);
@@ -322,7 +336,7 @@ namespace MoveIt.Games.Kart
             var drivers = new List<int>(_drivers ?? KartCup.DrawDrivers(5, 1));
             int ai = Mode == KartMode.Versus ? 4 : 5;
             while (drivers.Count > ai) drivers.RemoveAt(drivers.Count - 1);
-            _race = new KartRace(KartTracks.Get(track), level, Mode, laps, drivers, SoloSeed) { QuietComputer = Practice };
+            _race = new KartRace(KartTracks.Get(track), level, Mode, laps, drivers, SoloSeed) { QuietComputer = Practice, Autopilot = Autoplay };
             _race.Events += OnRaceEvent;
             int count = _race.Karts.Length;
             while (_views.Count < count)
@@ -359,6 +373,8 @@ namespace MoveIt.Games.Kart
                     _viewKeys[i] = key;
                 }
                 _views[i].gameObject.SetActive(true);
+                // the computer's drivers drawn still while their karts are small (KartView.UseStill)
+                if (!k.IsHuman) _views[i].UseStill();
             }
             ApplyDetail();
             foreach (var h in _humans) h.Reset();
@@ -366,16 +382,20 @@ namespace MoveIt.Games.Kart
                       $"(strength {level.Strength:0.0}, assist {level.Assist:0.00}){(Practice ? " (practice)" : "")}");
         }
 
-        /// <summary>The players' karts in full detail, the computer's in low (small on the screen; in the split screen
-        /// everything is drawn twice).</summary>
+        /// <summary>The drivers: the computer's in low detail (small on the screen; in the split screen everything is drawn
+        /// twice), the players' too while racing (2026-12-05, the box's heat budget: the chase camera shows the player's
+        /// driver ~150 px tall from behind, where the low model can't be told from the full one; ~0.6 °C of a race at the
+        /// product's clocks), in full detail where the camera comes close (the waiting screen's orbit, the results).
+        /// PerfLab chibi=full|low forces one; playerdriver=full keeps the players' full while racing, as before.</summary>
         void ApplyDetail()
         {
             string force = PerfSwitches.Get("chibi");
+            bool racing = (Current is Phase.Intro or Phase.Racing or Phase.Finish) && PerfSwitches.Get("playerdriver") != "full";
             for (int i = 0; i < _views.Count; i++)
             {
                 if (_views[i] == null) continue;
                 bool human = _race != null && i < _race.Karts.Length && _race.Karts[i].IsHuman;
-                _views[i].Low = force == "full" ? false : force == "low" || !human || Split;
+                _views[i].Low = force == "full" ? false : force == "low" || !human || Split || racing;
             }
         }
 
@@ -405,6 +425,11 @@ namespace MoveIt.Games.Kart
             switch (Current)
             {
                 case Phase.Waiting:
+                    if (Autoplay)
+                    {
+                        if (_phaseTime > 2f) StartRun(KartMode.Solo);
+                        break;
+                    }
                     if (HandleMenu()) break;
                     if (ReadyToGo(_menu.Mode, true, out bool alone)) StartRun(alone ? KartMode.Solo : _menu.Mode);
                     break;
@@ -413,7 +438,7 @@ namespace MoveIt.Games.Kart
                     if (_race.Phase != KartPhase.Countdown) SetPhase(Phase.Racing);
                     break;
                 case Phase.Racing:
-                    _paused = Mode == KartMode.Solo ? !UsingKeys && !Practice && PlayerGate.ShouldPause(_input) : TwoPlayersPaused();
+                    _paused = Autoplay ? false : Mode == KartMode.Solo ? !UsingKeys && !Practice && PlayerGate.ShouldPause(_input) : TwoPlayersPaused();
                     if (!_paused) Drive(dt);
                     if (HumansFinished()) SetPhase(Phase.Finish);
                     break;
@@ -425,6 +450,11 @@ namespace MoveIt.Games.Kart
                     if (_phaseTime > 2f && ReadyToGo(Mode, false, out _)) StartRace(_cup.Level, _cup.Track);
                     break;
                 case Phase.Results:
+                    if (Autoplay)
+                    {
+                        if (_phaseTime > 4f) StartRun(KartMode.Solo);
+                        break;
+                    }
                     if (_phaseTime < 1.5f) break;
                     if (RemoteInput.Up || RemoteInput.Down || RemoteInput.Left || RemoteInput.Right)
                     {
@@ -437,6 +467,8 @@ namespace MoveIt.Games.Kart
             }
 
             if (_mirror != null) _mirror.Visible = _mirrorWasVisible && (Current is Phase.Waiting or Phase.Results or Phase.Standings || _paused);
+            // the menu, the results and a race waiting for its player rest when nobody's there (BoxGraphics.MayRest)
+            if (Current is Phase.Waiting or Phase.Results or Phase.Standings || _paused) BoxGraphics.MayRest();
             if (world.water != null) world.water.SetFloat("_FlowOffset", Time.time * 0.25f);
             if (_world != null)
             {
@@ -457,6 +489,10 @@ namespace MoveIt.Games.Kart
             UpdateAudio(dt);
         }
 
+        /// <summary>PerfLab's <c>autoplay=1</c> on the box: races back to back on their own, the player's kart on the
+        /// autopilot, one race at a time (no cup: nothing saved), with nobody in front of the camera.</summary>
+        static bool Autoplay => PerfSwitches.Get("autoplay") == "1";
+
         bool UsingKeys => Mode == KartMode.Solo && (_input == null || _input.UsingKeyboard || PlayerGate.State(_input) == GateState.NoService);
 
         bool Split => Mode == KartMode.Versus && Current != Phase.Waiting || PerfSwitches.Get("split") == "1";
@@ -471,7 +507,8 @@ namespace MoveIt.Games.Kart
         /// <summary>The race's step with the players' wheels: each one's reader (or the keys).</summary>
         void Drive(float dt)
         {
-            if (UsingKeys) Keys(dt);
+            if (Autoplay) { }
+            else if (UsingKeys) Keys(dt);
             else
                 for (int k = 0; k < _race.Humans; k++)
                 {
@@ -575,7 +612,7 @@ namespace MoveIt.Games.Kart
         void StartRun(KartMode mode)
         {
             Mode = mode;
-            Format = _menu.Format;
+            Format = Autoplay ? KartFormat.Race : _menu.Format;
             Difficulty = _menu.Difficulty;
             if (_input != null && PlayerGate.State(_input) != GateState.NoService) _input.PreferBody();
             _newCup = false;
@@ -958,6 +995,9 @@ namespace MoveIt.Games.Kart
 
         void ShowHint(int slot, string text, float seconds)
         {
+            // the races that drive themselves (PerfLab autoplay) have nobody to tell: "hold the wheel" showed all race long
+            // and was a twelfth of the main thread there, which real play never pays
+            if (Autoplay) return;
             var h = _humans[Mathf.Clamp(slot, 0, 1)];
             h.Hint = text;
             h.HintUntil = Time.time + seconds;
@@ -1093,6 +1133,7 @@ namespace MoveIt.Games.Kart
                 _cam2.SetVolumeFrameworkUpdateMode(cam.GetVolumeFrameworkUpdateMode());
                 var listener = _cam2.GetComponent<AudioListener>();
                 if (listener != null) Destroy(listener);
+                _world?.Frame(_cam2);
             }
             if (_cam2 != null)
             {
@@ -1281,6 +1322,7 @@ namespace MoveIt.Games.Kart
                     DrawResults(w);
                     break;
             }
+            DrawHints(w, split);
             if (_pass == HudPass.Pictures) return;
             if (_call != null && Time.time >= _callFrom && Time.time < _callUntil && Current is Phase.Intro or Phase.Racing or Phase.Finish)
             {
@@ -1291,16 +1333,26 @@ namespace MoveIt.Games.Kart
                 }
                 else DrawCall(w / 2f, w);
             }
-            if (Current == Phase.Racing && !_paused)
-                for (int k = 0; k < _race.Humans; k++)
+        }
+
+        /// <summary>The players' hints under the call ("hold the wheel with both hands"...): into the batch with the race
+        /// HUD's words (2026-12-04: with IMGUI an outlined line was a dozen draws).</summary>
+        void DrawHints(float w, bool split)
+        {
+            if (Current != Phase.Racing || _paused) return;
+            for (int k = 0; k < _race.Humans; k++)
+            {
+                var h = _humans[k];
+                if (h.Hint == null || Time.time >= h.HintUntil) continue;
+                float x0 = split ? k * w / 2f : 0f, width = split ? w / 2f : w;
+                if (h.HintShown != h.Hint)
                 {
-                    var h = _humans[k];
-                    if (h.Hint == null || Time.time >= h.HintUntil) continue;
-                    float x0 = split ? k * w / 2f : 0f, width = split ? w / 2f : w;
-                    string text = Mode == KartMode.Together ? $"{KartStrings.Player(k)}: {h.Hint}" : h.Hint;
-                    float y = Mode == KartMode.Together ? 200f + 64f * k : 200f;
-                    SportHud.Text(new Rect(x0, y, width, 64f), text, 38, Mode == KartMode.Solo ? Color.white : Color.Lerp(Color.white, PlayerColors[k], 0.35f), TextAnchor.MiddleCenter, 3f);
+                    h.HintShown = h.Hint;
+                    h.HintText = Mode == KartMode.Together ? $"{KartStrings.Player(k)}: {h.Hint}" : h.Hint;
                 }
+                float y = Mode == KartMode.Together ? 200f + 64f * k : 200f;
+                Words(new Rect(x0, y, width, 64f), h.HintText, 38, Mode == KartMode.Solo ? Color.white : Color.Lerp(Color.white, PlayerColors[k], 0.35f), TextAnchor.MiddleCenter, 3f);
+            }
         }
 
         /// <summary>One player's race HUD: the place (big) and the lap top left, the item top middle, the wheel bottom

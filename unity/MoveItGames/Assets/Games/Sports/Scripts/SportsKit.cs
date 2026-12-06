@@ -215,6 +215,8 @@ namespace MoveIt.Games.Sports
                 kit.Sky.SetFloat("_Exponent", 0.6f);
                 var sunDir = Quaternion.Euler(SunAngles) * Vector3.back;
                 kit.Sky.SetVector("_SunDirection", new Vector4(sunDir.x, sunDir.y, sunDir.z, 0f));
+                // drawn once into its map, read from there every frame (the clouds hold still): SkyBake
+                SkyBake.Bake(kit.Sky);
             }
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.Linear;

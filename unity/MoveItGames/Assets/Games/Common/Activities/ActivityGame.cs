@@ -125,6 +125,8 @@ namespace MoveIt.Games
                 return;
             }
             if (GameNavigation.HandleCommonKeys()) return;
+            // the choice of activities and the results rest when nobody's there (BoxGraphics.MayRest)
+            if (Current is Phase.Choose or Phase.Results) BoxGraphics.MayRest();
             float dt = Time.deltaTime;
             _phaseTime += dt;
             var body = MotionSystem.Instance != null ? MotionSystem.Instance.ActiveBody : null;

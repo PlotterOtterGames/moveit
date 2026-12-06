@@ -249,6 +249,12 @@ namespace MoveIt.Games.Kart
         public int Finishers { get; private set; }
         /// <summary>Practice (tests): the computer never uses items.</summary>
         public bool QuietComputer { get; set; }
+        /// <summary>The players' karts drive themselves like the computer's (PerfLab's <c>autoplay=1</c> on the box: a race
+        /// to measure with nobody in front of the camera).</summary>
+        public bool Autopilot { get; set; }
+
+        /// <summary>A kart its player steers (not finished, not on the autopilot).</summary>
+        bool Driven(Kart k) => k.IsHuman && !k.Finished && !Autopilot;
 
         readonly System.Random _rng;
         readonly int _seed;
@@ -521,7 +527,7 @@ namespace MoveIt.Games.Kart
             if (!racing) return;
 
             // the wheel (a player's kart drives itself round once it has finished)
-            float want = k.IsHuman && !k.Finished ? HumanSteer(k) : AiSteer(k, dt);
+            float want = Driven(k) ? HumanSteer(k) : AiSteer(k, dt);
             if (k.SpinTime > 0f) want = 0f;
             k.Steer = Mathf.MoveTowards(k.Steer, want, (k.IsHuman ? 9f : 6f) * dt);
 
@@ -551,7 +557,7 @@ namespace MoveIt.Games.Kart
             k.Speed = Mathf.MoveTowards(k.Speed, target, accel * dt);
 
             // drifting (on the road, fast enough)
-            if (k.IsHuman && !k.Finished) ReadDrift(k, dt);
+            if (Driven(k)) ReadDrift(k, dt);
             else AiDriftStep(k, dt);
             if (k.Drifting)
             {
@@ -573,7 +579,7 @@ namespace MoveIt.Games.Kart
             float steer = k.Steer;
             float follow = a;
             float omega = Mathf.Clamp(-steer * v * turn, -2.4f, 2.4f);
-            if (k.IsHuman && !k.Finished)   // (the computer's drift is its sparks and boost: it steers its own line)
+            if (Driven(k))   // (the computer's drift is its sparks and boost: it steers its own line)
             {
                 k.DriftGrip = Mathf.MoveTowards(k.DriftGrip, k.Drifting ? 1f : 0f, dt / 0.3f);
                 if (k.DriftGrip > 0f)
@@ -638,7 +644,7 @@ namespace MoveIt.Games.Kart
         /// <summary>No hands on this player kart's wheel for a while (together: neither player's).</summary>
         public bool NobodyDriving(Kart k)
         {
-            if (!k.IsHuman) return false;
+            if (!k.IsHuman || Autopilot) return false;
             if (Mode == KartMode.Together) return _noWheel[0] > NoWheelAfter && _noWheel[1] > NoWheelAfter;
             return _noWheel[Mathf.Clamp(k.Controller, 0, 1)] > NoWheelAfter;
         }

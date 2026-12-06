@@ -113,6 +113,9 @@ namespace MoveIt.Games
         public ChibiLook Look => _look;
         /// <summary>The renderer drawing it now (the low-detail one while <see cref="Low"/>).</summary>
         public Renderer Renderer => _low && _lowRenderer != null ? _lowRenderer : _renderer;
+        /// <summary>The full model's renderer and the low-detail one (null until <see cref="Low"/> is first asked for).</summary>
+        public Renderer FullRenderer => _renderer;
+        public Renderer LowRenderer => _lowRenderer;
 
         /// <summary>
         /// Draws the low-detail copy instead: the same pieces from Resources/Chibi/Chibi_Low (art/chibi/build.py --low:

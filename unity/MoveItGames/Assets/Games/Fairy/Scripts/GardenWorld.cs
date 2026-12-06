@@ -752,6 +752,94 @@ namespace MoveIt.Games.Fairy
 
         /// <summary>Draws the sky, the tree, the forest, the meadow's things and the decorations (instanced, one draw a
         /// kind, only what the camera sees), and the frame's shadows.</summary>
+        // ------------------------------------------------------------------------------------------------ still meshes
+
+        /// <summary>The garden's things the game's camera sees, merged once into a mesh per material (see <see cref="Settle"/>).</summary>
+        readonly List<(Mesh mesh, Material material)> _still = new List<(Mesh, Material)>();
+        bool _settled;
+
+        /// <summary>
+        /// The garden's things merged into a few still meshes, one per material, once: those the playing camera sees (its
+        /// place, aim and field of view, widened for its drift and the waiting view), within each kind's reach of it
+        /// (2026-12-04, the box's heat budget: the 537 things, culled and batched by kind every frame into ~40 instanced
+        /// draws, were ~10 ms of the main and render threads at the product's 1.416 GHz, ~1.7 °C; the camera hardly moves).
+        /// The wind still sways them: a thing's size, which its sway grows with, goes into its vertices' sway. The grown
+        /// decorations stay instanced (they pop up). PerfLab <c>propmerge=0</c> draws them as before (read here).
+        /// </summary>
+        public void Settle(Vector3 eye, Vector3 look, float fov, float aspect)
+        {
+            if (_settled || _kinds.Count == 0 || PerfSwitches.Get("propmerge") == "0") return;
+            _settled = true;
+            var view = Matrix4x4.TRS(eye, Quaternion.LookRotation(look - eye, Vector3.up), new Vector3(1f, 1f, -1f)).inverse;
+            var projection = Matrix4x4.Perspective(fov + 14f, aspect * 1.12f, 0.2f, 1000f);
+            GeometryUtility.CalculateFrustumPlanes(projection * view, _planes);
+            var groups = new Dictionary<Material, List<(int kind, Matrix4x4 m)>>();
+            int kept = 0;
+            foreach (var (kind, m, sphere) in _scenery)
+            {
+                if (!InView(sphere)) continue;
+                float reach = _kindReach[kind];
+                if (reach < 1e4f && (new Vector3(sphere.x, sphere.y, sphere.z) - eye).sqrMagnitude > reach * reach) continue;
+                var material = _kindMaterial[kind];
+                if (!groups.TryGetValue(material, out var list)) groups[material] = list = new List<(int, Matrix4x4)>();
+                list.Add((kind, m));
+                kept++;
+            }
+            var positions = new List<Vector3>();
+            var normals = new List<Vector3>();
+            var colours = new List<Color32>();
+            var uvs = new List<Vector2>();
+            var indices = new List<int>();
+            var kindPositions = new List<Vector3>();
+            var kindNormals = new List<Vector3>();
+            var kindColours = new List<Color32>();
+            var kindUvs = new List<Vector2>();
+            var kindIndices = new List<int>();
+            long vertices = 0;
+            foreach (var pair in groups)
+            {
+                positions.Clear();
+                normals.Clear();
+                colours.Clear();
+                uvs.Clear();
+                indices.Clear();
+                foreach (var (kind, m) in pair.Value)
+                {
+                    var mesh = _kinds[kind];
+                    mesh.GetVertices(kindPositions);
+                    mesh.GetNormals(kindNormals);
+                    mesh.GetColors(kindColours);
+                    mesh.GetUVs(0, kindUvs);
+                    mesh.GetTriangles(kindIndices, 0);
+                    var normalM = m.inverse.transpose;
+                    // the sway Tundu/Realm gives a thing grows with its size (its matrix's first column), which a merged
+                    // mesh no longer has: put it into the vertices' sway
+                    float scale = new Vector3(m.m00, m.m10, m.m20).magnitude;
+                    int start = positions.Count;
+                    for (int i = 0; i < kindPositions.Count; i++)
+                    {
+                        positions.Add(m.MultiplyPoint3x4(kindPositions[i]));
+                        normals.Add(i < kindNormals.Count ? normalM.MultiplyVector(kindNormals[i]).normalized : Vector3.up);
+                        colours.Add(i < kindColours.Count ? kindColours[i] : new Color32(255, 255, 255, 255));
+                        var uv = i < kindUvs.Count ? kindUvs[i] : Vector2.zero;
+                        uvs.Add(new Vector2(uv.x * scale, uv.y));
+                    }
+                    foreach (int index in kindIndices) indices.Add(start + index);
+                }
+                var merged = new Mesh { name = $"Garden ({pair.Key.name})", indexFormat = IndexFormat.UInt32 };
+                merged.SetVertices(positions);
+                merged.SetNormals(normals);
+                merged.SetColors(colours);
+                merged.SetUVs(0, uvs);
+                merged.SetTriangles(indices, 0);
+                merged.RecalculateBounds();
+                merged.UploadMeshData(true);
+                _still.Add((Keep(merged), pair.Key));
+                vertices += positions.Count;
+            }
+            Debug.Log($"[Fairy] The garden merged: {kept} of {_scenery.Count} things in view, {_still.Count} meshes, {vertices / 1000}k vertices");
+        }
+
         public void Draw(Camera cam, float dt)
         {
             _grow = Mathf.Min(1f, _grow + dt * 1.6f);
@@ -764,19 +852,26 @@ namespace MoveIt.Games.Fairy
             }
             DrawShadows();
             if (_props == null || _kinds.Count == 0 || PerfSwitches.Get("props") == "0") return;
-            bool cull = cam != null && PerfSwitches.Get("propcull") != "0";
-            if (cull) GeometryUtility.CalculateFrustumPlanes(cam, _planes);
             foreach (var b in _batches) b.Clear();
-            bool grass = PerfSwitches.Get("grass") != "0", far = PerfSwitches.Get("far") != "0", tree = PerfSwitches.Get("tree") != "0";
-            bool flowers = PerfSwitches.Get("flowers") != "0";
-            var eye = cam != null ? cam.transform.position : Vector3.zero;
-            foreach (var (kind, m, sphere) in _scenery)
+            if (_settled)
+                foreach (var (mesh, material) in _still)
+                    Graphics.RenderMesh(new RenderParams(material) { shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false },
+                                        mesh, 0, Matrix4x4.identity);
+            else
             {
-                if (cull && !InView(sphere)) continue;
-                if (!grass && _kindMaterial[kind] == _grass || !far && _kindFar[kind] || !tree && kind == _tree) continue;
-                float reach = _kindReach[kind];
-                if (reach < 1e4f && (!flowers || (new Vector3(sphere.x, sphere.y, sphere.z) - eye).sqrMagnitude > reach * reach)) continue;
-                _batches[kind].Add(m);
+                bool cull = cam != null && PerfSwitches.Get("propcull") != "0";
+                if (cull) GeometryUtility.CalculateFrustumPlanes(cam, _planes);
+                bool grass = PerfSwitches.Get("grass") != "0", far = PerfSwitches.Get("far") != "0", tree = PerfSwitches.Get("tree") != "0";
+                bool flowers = PerfSwitches.Get("flowers") != "0";
+                var eye = cam != null ? cam.transform.position : Vector3.zero;
+                foreach (var (kind, m, sphere) in _scenery)
+                {
+                    if (cull && !InView(sphere)) continue;
+                    if (!grass && _kindMaterial[kind] == _grass || !far && _kindFar[kind] || !tree && kind == _tree) continue;
+                    float reach = _kindReach[kind];
+                    if (reach < 1e4f && (!flowers || (new Vector3(sphere.x, sphere.y, sphere.z) - eye).sqrMagnitude > reach * reach)) continue;
+                    _batches[kind].Add(m);
+                }
             }
             if (_groundRenderer != null) _groundRenderer.enabled = PerfSwitches.Get("ground") != "0";
             // the lite light for every garden material (PerfLab realm=lite: what the rim and the full wind cost)
