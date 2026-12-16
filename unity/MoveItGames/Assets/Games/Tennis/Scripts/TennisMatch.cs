@@ -181,6 +181,10 @@ namespace MoveIt.Games.Tennis
         /// <summary>The hitter gets to <see cref="Spot"/> in time (it runs at its speed after its reaction). A ball out of
         /// reach goes by whatever the swing: the toy dives for it.</summary>
         public bool Reachable;
+        /// <summary>How late (s) the hitter would get to <see cref="Spot"/> at its speed after its reaction (negative: early).
+        /// A ball the player's toy would get to less than <see cref="TennisMatch.ReadyBefore"/> before it goes by, however
+        /// near the toy ends up.</summary>
+        public float Lateness;
         /// <summary>A swing of the player's connected (the hit may wait for the ball).</summary>
         public bool Taken;
         /// <summary>The ball went by untouched (<see cref="MatchEventKind.Missed"/> was raised).</summary>
@@ -224,9 +228,10 @@ namespace MoveIt.Games.Tennis
     /// <see cref="VerticalMissSpeed"/>) of the racket hand at a ball in reach <b>misses it at once</b>. The player's
     /// shots go in: a mistimed one is weaker (slower, shorter), and only against the strongest
     /// (<see cref="TennisLevel.WideFrom"/>) and between two players does a swing at the window's very edge go wide.</item>
-    /// <item><b>The rally speeds up</b>: every ball flies at the rally's pace (<see cref="PaceFor"/>,
-    /// <see cref="BallState.Pace"/>): the serve slow, each hit after it quicker. The arcs stay the same, so where a
-    /// racket meets the ball doesn't change, only how soon.</item>
+    /// <item><b>The rally speeds up</b>: every ball is hit at the rally's pace (<see cref="PaceFor"/>,
+    /// <see cref="BallState.Pace"/>): the serve slow, each hit after it quicker. Up to pace 1 the arc stays, only slower;
+    /// past it the ball is hit harder and flies flatter to the same spot (the ball's flight is Wii Sports':
+    /// <see cref="BallPhysics"/>, <see cref="LaunchSpeed"/>).</item>
     /// <item>Times are camera capture times: the game passes when the camera saw the swing, so its lag doesn't make every
     /// swing late; a late swing's ball leaves from where it was then; the end of a point the player could still have
     /// played waits for the camera to catch up (<see cref="HitLag"/>, <see cref="SawUntil"/>).</item>
@@ -271,7 +276,10 @@ namespace MoveIt.Games.Tennis
         /// <summary>The toss leaves the hand this high (m) this fast (m/s): up to ~1.9 m, where the smaller toy's big racket
         /// reaches it with a little jump (2026-11-06: 1 m at 5 m/s went up to ~2.3 m, twice the toy's height).</summary>
         public const float TossHeight = 0.95f, TossSpeed = 4.4f;
-        public static float TossApex => TossSpeed / BallPhysics.Gravity;
+        /// <summary>The toss's gravity (m/s²): Earth's, as before the ball took Wii's flight (2026-12-06; 12.44 would make
+        /// the toss 0.2 m lower and 0.1 s shorter, and the serve's timing with it).</summary>
+        public const float TossGravity = 9.81f;
+        public static float TossApex => TossSpeed / TossGravity;
         /// <summary>The toss is caught again this long after it went up (it fell back to the hand).</summary>
         public static float TossCatch => 2f * TossApex;
 
@@ -294,8 +302,9 @@ namespace MoveIt.Games.Tennis
         /// slowing down into the spot.</summary>
         public const float RunMargin = 0.15f;
         /// <summary>Together: the net player, moved by a player of their own, reaches this far for a volley (else it got a
-        /// ball for every five of the back player's: two simulated players, 2026-11-05).</summary>
-        public const float TogetherNetReach = 1.7f;
+        /// ball for every five of the back player's: two simulated players, 2026-11-05). 1.5 since Wii's flight (2026-12-06):
+        /// its lower arcs pass the net player more often, and at 1.7 it took as many balls as the back player.</summary>
+        public const float TogetherNetReach = 1.5f;
         /// <summary>The players' shots go wide when their timing is beyond this share of the window (early or late):
         /// against the computer the difficulty's (<see cref="TennisLevel.WideFrom"/>: never but against the strongest);
         /// between two players <see cref="VersusWideFrom"/> (else two good players' rallies went on and on: their shots
@@ -310,6 +319,12 @@ namespace MoveIt.Games.Tennis
         public float MistimedFrom = 0.4f, MistimedPower = 0.55f;
         /// <summary>At the hit the player must stand this close (m) to the spot beside the ball.</summary>
         public float ReachTolerance = 0.7f;
+        /// <summary>A ball the player's toy would get to less than this long (s) before it (<see cref="Contact.Lateness"/>)
+        /// goes by even if the toy ends up within <see cref="ReachTolerance"/> of it: it had no time to swing (2026-12-06:
+        /// under Wii's flight a ball slows after its bounce and is met at the baseline, and on Hard toys that only just got
+        /// there hit balls their difficulty keeps from them; under the old flight such balls skidded on past the baseline,
+        /// out of reach. Balance: a good player wins Hard's final 81-21 in points, 87-30 before).</summary>
+        public static float ReadyBefore = 0.05f;
         /// <summary>Swing speeds (torso lengths per second, sideways) from a gentle shot to a full-power one.</summary>
         public float SlowSwing = 3f, FastSwing = 10f;
         /// <summary>A swing whose direction is more up or down than this (its vertical share: 0.77 = 50 degrees from
@@ -426,7 +441,7 @@ namespace MoveIt.Games.Tennis
         public float PaceFor(int hits) => Mathf.Min(Level.TopPace, Level.ServePace + Level.PaceStep * Mathf.Max(0, hits));
 
         /// <summary>The pace of the ball in play (1 in the server's hand).</summary>
-        public float Pace => BallLive ? Ball.TimeScale : 1f;
+        public float Pace => BallLive && Ball.Pace > 0f ? Ball.Pace : 1f;
         /// <summary>Per player (slot 0 = player 1).</summary>
         public readonly PlayerStats[] Stats = { new PlayerStats(), new PlayerStats() };
 
@@ -596,11 +611,7 @@ namespace MoveIt.Games.Tennis
             get
             {
                 if (!BallLive) return HandPosition(Server);
-                float since = (float)(Time - _ballTime);
-                float g = BallPhysics.Resting(Ball) ? 0f : BallPhysics.GravityOf(Ball);
-                var p = Ball.Position + Ball.Velocity * since + Vector3.down * (0.5f * g * since * since);
-                p.y = Mathf.Max(Court.BallRadius, p.y);
-                return p;
+                return BallPhysics.PositionAfter(Ball, (float)(Time - _ballTime));
             }
         }
 
@@ -731,6 +742,15 @@ namespace MoveIt.Games.Tennis
         {
             _endPending = false;
             if (Phase == MatchPhase.PointOver || Phase == MatchPhase.Over) return;
+            // a player's ball gone by unswung, its window still open on the camera (a slow ball can bounce twice first)
+            var c = Next;
+            if (c.Active && !c.Taken && !c.Missed && reason == PointReason.Winner && winner != c.Team && IsHuman(c.Team) && _ballTime >= c.Time)
+            {
+                c.Missed = true;
+                Stats[Mathf.Max(0, c.Hitter.Controller)].Missed++;
+                if (!c.Reachable) c.Hitter.DiveAt = c.Time;
+                Raise(new MatchEvent { Kind = MatchEventKind.Missed, Team = c.Team, Player = c.Hitter.Index, Position = Ball.Position });
+            }
             Phase = MatchPhase.PointOver;
             Next.Active = false;
             _heldHit = _heldSoft = false;
@@ -1021,7 +1041,7 @@ namespace MoveIt.Games.Tennis
             _endPending = false;
             // (a ball of the computer's sure part is always got to: a toy a little late still reaches it)
             bool sure = _sureBall && IsHuman(c.Team) && !IsHuman(1 - c.Team);
-            if (!sure && Vector2.Distance(c.Hitter.Position, c.Spot) > ReachTolerance)
+            if (!sure && (Vector2.Distance(c.Hitter.Position, c.Spot) > ReachTolerance || c.Lateness > -ReadyBefore))
             {
                 // in time, but too far away: the racket swings past the ball, which goes on
                 c.Active = false;
@@ -1077,6 +1097,11 @@ namespace MoveIt.Games.Tennis
         /// <summary>A shot of the player's this weak (<see cref="Shot.Power"/>) or a lob is one the computer may attack.</summary>
         public float WeakShot = 0.35f;
 
+        /// <summary>The computer's attack (<see cref="TennisLevel.Attack"/>): flat into the far corner, this far inside the
+        /// sideline (m), at its level's <see cref="TennisLevel.Speed"/> times <see cref="AttackSpeed"/> plus
+        /// <see cref="AttackPlus"/>.</summary>
+        public static float AttackInset = 0.35f, AttackSpeed = 1.15f, AttackPlus = 1.5f;
+
         /// <summary>A gentle swing (<see cref="SwingEvent.Gentle"/>) steeper than this (its vertical share) lobs; every other
         /// swing up is a topspin drive (2026-11-07 evening: lobs from every swing up were too many).</summary>
         public float LobFrom = 0.9f;
@@ -1090,6 +1115,31 @@ namespace MoveIt.Games.Tennis
             ShotKind.Smash => 23f + 3f * power,
             _ => 13f + 8f * power,
         };
+
+        /// <summary>
+        /// How fast a shot of <paramref name="nominal"/> m/s (<see cref="Shot.Speed"/>: how hard it's hit, what the rules
+        /// and the computer reason with) leaves the racket (m/s along the court) under Wii Sports' flight
+        /// (<see cref="BallPhysics"/>, 2026-12-06). Its drag slows a ball on its way, so it leaves quicker than before and
+        /// arrives slower. Each kind fitted (tools/tennis/wii_ball.py, from where it is usually hit) so that at
+        /// <see cref="Quicker"/> 1 it would reach the other player when it did before; at 1.05 it gets there ~6 % sooner,
+        /// lower over the net, at about the speed it used to arrive at (the swing windows, in metres, as long as before)
+        /// and is met at 0.6-1.6 m instead of 0.37-1.04. Wii's own rally is quicker still: drives leave the baseline at
+        /// 22-34 m/s and cross in 0.8-1.4 s.
+        /// </summary>
+        public static float LaunchSpeed(ShotKind kind, float nominal) => Quicker * (kind switch
+        {
+            ShotKind.Topspin => 0.669f * nominal + 11.17f,
+            ShotKind.Slice => 0.618f * nominal + 9.06f,
+            ShotKind.Lob => nominal + 6.5f,
+            ShotKind.Volley => 0.968f * nominal + 3.07f,
+            ShotKind.Smash => 0.989f * nominal + 2.62f,
+            ShotKind.Serve => 0.842f * nominal + 8.14f,
+            ShotKind.PowerServe => 0.987f * nominal + 4.77f,
+            _ => 0.922f * nominal + 6f,
+        });
+
+        /// <summary>Every shot's launch speed times this (<see cref="LaunchSpeed"/>; 1 = the old arrival times).</summary>
+        public static float Quicker = 1.05f;
 
         static float DepthFor(ShotKind kind, float power) => kind switch
         {
@@ -1152,22 +1202,25 @@ namespace MoveIt.Games.Tennis
         {
             float t = (float)Math.Max(0.0, time - _tossStart);
             var hand = HandPosition(Server) + Vector3.up * 0.35f;
-            return hand + Vector3.up * (TossSpeed * t - 0.5f * BallPhysics.Gravity * t * t);
+            return hand + Vector3.up * (TossSpeed * t - 0.5f * TossGravity * t * t);
         }
 
         // ------------------------------------------------------------------------------------------------ hitting and planning
 
-        /// <summary>A shot leaves <paramref name="from"/>: aimed at its own speed (<see cref="Shot.Speed"/>, the arc), then
-        /// flown at the rally's pace (<see cref="PaceFor"/>: the same arc, slower at the serve, quicker every hit).</summary>
+        /// <summary>A shot leaves <paramref name="from"/> at its launch speed (<see cref="LaunchSpeed"/> of its
+        /// <see cref="Shot.Speed"/>) at the rally's pace (<see cref="PaceFor"/>: slower at the serve, quicker every hit;
+        /// <see cref="BallState.Pace"/>).</summary>
         void Launch(int team, CourtPlayer hitter, Vector3 from, Shot shot, bool intoNet = false)
         {
             float spin = intoNet ? 0f : SpinFor(shot.Kind);
-            var v = intoNet ? BallPhysics.IntoTheNet(from, shot.Target, shot.Speed)
-                            : BallPhysics.Aim(from, shot.Target, shot.Speed, spin, ClearanceFor(shot.Kind), out _);
             float pace = PaceFor(RallyHits);
+            // above pace 1 hit harder (flatter, sooner); below it the pace-1 arc in slow motion (BallState.Pace)
+            float launch = LaunchSpeed(shot.Kind, shot.Speed) * Mathf.Max(1f, pace);
+            var v = intoNet ? BallPhysics.IntoTheNet(from, shot.Target, launch)
+                            : BallPhysics.Aim(from, shot.Target, launch, spin, ClearanceFor(shot.Kind), out _);
             shot.Pace = pace;
             shot.Speed *= pace;
-            Ball = new BallState(from, v * pace, spin, pace);
+            Ball = new BallState(from, v * Mathf.Min(1f, pace), spin, pace);
             BallLive = true;
             Phase = MatchPhase.Rally;
             LastHitter = team;
@@ -1291,11 +1344,13 @@ namespace MoveIt.Games.Tennis
             Next.Spot = spot;
             hitter.RunAt = SetOff(hitter);
             Next.Reachable = Practice || Reaches(hitter, spot, hitter.RunAt, Next.Time);
+            Next.Lateness = Practice ? -1f : (float)(hitter.RunAt + Vector2.Distance(hitter.Position, spot) / Mathf.Max(0.1f, hitter.MaxSpeed) - Next.Time);
             if (!Next.Reachable && _sureBall)
             {
                 // a ball of the computer's sure part: the toy gets there (quicker than its difficulty's speed if it must)
                 Hurry(hitter, Vector2.Distance(hitter.Position, spot), (float)(Next.Time - hitter.RunAt) - RunMargin);
                 Next.Reachable = true;
+                Next.Lateness = -RunMargin;
             }
         }
 
@@ -1353,6 +1408,7 @@ namespace MoveIt.Games.Tennis
             float run = Vector2.Distance(hitter.Position, Next.Spot);
             float time = (float)(Next.Time - _ballTime) - Level.Reaction * (volley ? 0.5f : 1f);
             Next.Reachable = Practice || run / hitter.MaxSpeed <= time;
+            Next.Lateness = -1f;   // (the player's toys' rule only)
             // the sure part of a point: it gets there (quicker if it must) and returns the ball
             bool sure = SureRally;
             if (sure && !Next.Reachable)
@@ -1515,7 +1571,7 @@ namespace MoveIt.Games.Tennis
                 if (attack)
                 {
                     float away = Mathf.Abs(back.x) < 0.3f ? (_rng.NextDouble() < 0.5 ? -1f : 1f) : -Mathf.Sign(back.x);
-                    x = away * (HalfWidth - 0.35f);
+                    x = away * (HalfWidth - AttackInset);
                 }
                 else if (!sure && Chance(Level.AimAway))
                 {
@@ -1535,7 +1591,7 @@ namespace MoveIt.Games.Tennis
                 }
                 float speed = kind is ShotKind.Lob ? SpeedFor(kind, power)
                     : kind is ShotKind.Volley or ShotKind.Smash ? Level.Speed + 2f + (kind == ShotKind.Smash ? 4f : 0f)
-                    : attack ? Level.Speed * 1.15f + 1.5f
+                    : attack ? Level.Speed * AttackSpeed + AttackPlus
                     : Level.Speed * (kind == ShotKind.Slice ? (shortBall ? 0.6f : 0.85f) : kind == ShotKind.Topspin ? 0.95f : 1f) + Gauss() * 1.2f;
                 if (kind == ShotKind.Lob) depth = DepthFor(kind, power);
                 var target = Target(0, x, depth);
@@ -1570,8 +1626,8 @@ namespace MoveIt.Games.Tennis
             float pace = PaceFor(RallyHits);   // as Launch will fly it
             double ContactAtSpeed(float speed)
             {
-                var v = BallPhysics.Aim(from, target, speed, spin, ClearanceFor(ShotKind.Flat), out _);
-                BallPhysics.Predict(new BallState(from, v * pace, spin, pace), _ballTime, PredictSeconds, _scratch, 2);
+                var v = BallPhysics.Aim(from, target, LaunchSpeed(ShotKind.Flat, speed) * Mathf.Max(1f, pace), spin, ClearanceFor(ShotKind.Flat), out _);
+                BallPhysics.Predict(new BallState(from, v * Mathf.Min(1f, pace), spin, pace), _ballTime, PredictSeconds, _scratch, 2);
                 int bounce = _scratch.FindIndex(p => p.Event == BallEvent.Bounce);
                 int at = ContactAt(_scratch, bounce, 0, HomeDepth, _ballTime);
                 return at < 0 ? _scratch[_scratch.Count - 1].Time : _scratch[at].Time;

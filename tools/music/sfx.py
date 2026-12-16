@@ -249,6 +249,33 @@ def make():
     t = np.arange(n) / SR
     aww = S.noise(n, 300, 1800, seed=79) * np.sin(np.pi * t / 0.9) * (1.0 - 0.5 * t)
     sfx["tennis_aww"] = mix(1.0, (0, aww, 0.4), (0.05, note(S.marimba, E5, vel=0.6), 0.35), (0.3, note(S.marimba, C5, vel=0.6), 0.35))
+    # the crowd's "ooh" (2026-12-06, after Wii Sports' crowd: a long rally, a ball just inside a line): a swelling murmur
+    # with a rising "oo" in it, a soft vibraphone lift
+    n = int(SR * 1.1)
+    t = np.arange(n) / SR
+    swell = np.sin(np.pi * np.clip(t / 1.1, 0, 1)) ** 1.5
+    murmur = S.noise(n, 250, 1400, seed=81) * swell
+    oo = sweep(250, 330, 1.1, harmonics=((1, 1.0), (2, 0.35), (3, 0.12)), vibrato=0.015) * swell
+    sfx["tennis_ooh"] = mix(1.2, (0, murmur, 0.45), (0, oo, 0.08), (0.1, note(S.vibraphone, G5, vel=0.4), 0.18),
+                            (0.35, note(S.vibraphone, C6, vel=0.4), 0.18))
+    # polite applause (a long rally's end, whoever won it): claps only, thinning out
+    rng = np.random.default_rng(82)
+    polite = []
+    for k in range(55):
+        c = env(S.noise(int(SR * 0.012), 900, 5000, seed=200 + k), 0.0005, 0.009)
+        at = float(rng.uniform(0, 1.3) ** 1.2)
+        polite.append((at, c, float(rng.uniform(0.25, 0.7)) * (1.0 - 0.5 * at / 1.4)))
+    sfx["tennis_clap"] = mix(1.5, *polite)
+    # the crowd's murmur under a match (Wii Sports plays no music during a match: the crowd's murmur while a serve is
+    # awaited, the ball, the reactions): a seamless 8 s loop of voices swelling and settling, a clap now and then
+    n = int(SR * 8.5)
+    t = np.arange(n) / SR
+    swell = 0.75 + 0.15 * np.sin(2 * np.pi * t / 3.1) + 0.1 * np.sin(2 * np.pi * t / 1.7 + 1.0)
+    voices = S.noise(n, 220, 1300, seed=83) * swell + 0.35 * S.noise(n, 900, 2600, seed=84) * (1.1 - swell)
+    rng = np.random.default_rng(85)
+    stray = [(float(rng.uniform(0, 8.0)), env(S.noise(int(SR * 0.012), 900, 5000, seed=300 + k), 0.0005, 0.009), 0.25)
+             for k in range(6)]
+    sfx["tennis_crowd"] = seamless(mix(8.5, (0, voices, 0.5), *stray), 0.5)
     sfx["tennis_call"] = mix(0.9, (0, note(S.vibraphone, C6), 0.6), (0.16, note(S.vibraphone, G5), 0.6))
     # Sporte! (the bump, the finish and clear jingles, a miss, the referee's whistle)
     sfx["sport_bump"] = mix(0.8, (0, S._tone_drum(130, 55, 0.12, 0.4), 1.0), (0, env(S.noise(int(SR * 0.25), 200, 2500, seed=80), 0.002, 0.2), 0.5),
@@ -280,6 +307,10 @@ def make():
     runner(sfx)
     dress(sfx)
     sword(sfx)
+    training(sfx)
+    sword_wii(sfx)
+    sword_slice(sfx)
+    sword_showdown(sfx)
     return sfx
 
 
@@ -638,6 +669,33 @@ def boxing(sfx):
     t = np.arange(n) / SR
     crack = S.noise(n, 1500, 9000, seed=710) * np.exp(-t / 0.06) + S.noise(n, 60, 600, seed=711) * np.exp(-t / 0.25) * 0.6
     sfx["box_zap"] = mix(0.6, (0, crack, 0.9))
+    # the ring's crowd (2026-12-07, after Wii Sports Boxing: no music during the rounds, the crowd instead; its excitement
+    # follows the punches): a seamless 8 s loop of a busier arena murmur with claps and a shout now and then, a "whoa" of
+    # many voices for a big punch, and a cheer that rises and falls (a combo, a knockdown, getting up)
+    n = int(SR * 8.5)
+    t = np.arange(n) / SR
+    swell = 0.7 + 0.18 * np.sin(2 * np.pi * t / 2.3) + 0.12 * np.sin(2 * np.pi * t / 1.3 + 0.7)
+    voices = S.noise(n, 200, 1500, seed=720) * swell + 0.4 * S.noise(n, 800, 2800, seed=721) * (1.15 - swell)
+    rng = np.random.default_rng(722)
+    claps = [(float(rng.uniform(0, 8.0)), env(S.noise(int(SR * 0.012), 900, 5000, seed=400 + k), 0.0005, 0.009), 0.3)
+             for k in range(14)]
+    shouts = [(float(rng.uniform(0.3, 7.5)), env(sweep(float(rng.uniform(260, 420)), float(rng.uniform(300, 520)), 0.28,
+                                                      harmonics=((1, 1.0), (2, 0.4), (3, 0.15)), vibrato=0.02), 0.03, 0.1), 0.05)
+              for _ in range(4)]
+    sfx["box_crowd"] = seamless(mix(8.5, (0, voices, 0.5), *claps, *shouts), 0.5)
+    n = int(SR * 0.9)
+    t = np.arange(n) / SR
+    swell = np.sin(np.pi * np.clip(t / 0.9, 0, 1)) ** 1.2
+    whoa = sweep(300, 420, 0.9, harmonics=((1, 1.0), (2, 0.4), (3, 0.15)), vibrato=0.02) * swell
+    sfx["box_ooh"] = mix(1.0, (0, S.noise(n, 260, 1600, seed=723) * swell, 0.5), (0, whoa, 0.1))
+    n = int(SR * 1.8)
+    t = np.arange(n) / SR
+    rise = np.clip(t / 0.25, 0, 1) * np.exp(-np.clip(t - 0.6, 0, None) / 0.6)
+    roar = S.noise(n, 220, 2600, seed=724) * rise + 0.5 * S.noise(n, 1200, 4200, seed=725) * rise
+    rng = np.random.default_rng(726)
+    claps = [(float(rng.uniform(0.1, 1.5)), env(S.noise(int(SR * 0.012), 900, 5000, seed=500 + k), 0.0005, 0.009), 0.4)
+             for k in range(40)]
+    sfx["box_cheer"] = mix(2.0, (0, roar, 0.55), *claps)
 
 
 def brass(f, dur, vel=1.0):
@@ -691,6 +749,131 @@ def ring(f, decay, seconds):
     for ratio, amp, d in ((1.0, 1.0, decay), (2.76, 0.6, decay * 0.6), (5.4, 0.35, decay * 0.35), (8.93, 0.2, decay * 0.2)):
         out += amp * np.sin(2 * np.pi * f * ratio * t) * np.exp(-t / d)
     return out * np.clip(t / 0.001, 0, 1)
+
+
+def training(sfx):
+    """Superboks!'s trainings (2026-12-07, after Wii Sports Boxing's: each ball its own hit sound): the coach's throw (a
+    quick whoosh), the balls bouncing off (a ping-pong ball's light tok, a tennis ball's felt thup, a baseball's leather
+    thwack, a golf ball's hard tick, a bowling ball's heavy thud), a punch into the focus mitt (a crisp leather pop; a
+    perfect one with a bright ding), the coach's "no" (two low buzzes), the sandbag (a deep heavy thump), its chain's
+    jingle, the bag flying off (a big whump, a creak of the chain, a whoosh), a level up (a rising chime)."""
+    n = int(SR * 0.28)
+    t = np.arange(n) / SR
+    sfx["box_throw"] = mix(0.32, (0, S.noise(n, 900, 6000, seed=901) * np.sin(np.pi * np.clip(t / 0.24, 0, 1)) ** 3, 0.6))
+    sfx["box_ball_pingpong"] = mix(0.2, (0, S._tone_drum(1900, 1700, 0.004, 0.04), 0.8),
+                                   (0, env(S.noise(int(SR * 0.01), 3000, 9000, seed=902), 0.0005, 0.006), 0.4))
+    sfx["box_ball_tennis"] = mix(0.3, (0, S._tone_drum(330, 210, 0.02, 0.09), 0.9),
+                                 (0, env(S.noise(int(SR * 0.05), 500, 3500, seed=903), 0.001, 0.035), 0.5))
+    sfx["box_ball_baseball"] = mix(0.35, (0, S._tone_drum(260, 150, 0.025, 0.12), 0.9),
+                                   (0, env(S.noise(int(SR * 0.03), 1500, 8000, seed=904), 0.0005, 0.015), 0.7))
+    sfx["box_ball_golf"] = mix(0.2, (0, S._tone_drum(2600, 2300, 0.003, 0.03), 0.8),
+                               (0, env(S.noise(int(SR * 0.008), 4000, 10000, seed=905), 0.0003, 0.004), 0.5))
+    sfx["box_ball_bowling"] = mix(0.7, (0, S._tone_drum(90, 45, 0.09, 0.4), 1.0),
+                                  (0.01, env(S.noise(int(SR * 0.3), 60, 900, seed=906), 0.003, 0.2), 0.6))
+    pop = env(S.noise(int(SR * 0.04), 1200, 8000, seed=907), 0.0005, 0.02)
+    sfx["box_mitt"] = mix(0.3, (0, S._tone_drum(320, 200, 0.02, 0.08), 0.9), (0, pop, 0.8))
+    sfx["box_mitt_perfect"] = mix(0.8, (0, S._tone_drum(320, 200, 0.02, 0.08), 0.9), (0, pop, 0.8),
+                                  (0.02, note(S.glockenspiel, C6 + 12, vel=0.8), 0.35), (0.09, note(S.glockenspiel, G5 + 12, vel=0.7), 0.25))
+    def buzz(f, dur):
+        m = int(SR * dur)
+        tt = np.arange(m) / SR
+        x = np.sign(np.sin(2 * np.pi * f * tt)) * 0.5 + np.sin(2 * np.pi * f * 2 * tt) * 0.25
+        return env(x, 0.01, 0.05)
+    sfx["box_mitt_no"] = mix(0.55, (0, buzz(196, 0.16), 0.35), (0.22, buzz(165, 0.26), 0.35))
+    sfx["box_bag"] = mix(0.5, (0, S._tone_drum(95, 52, 0.07, 0.3), 1.0),
+                         (0, env(S.noise(int(SR * 0.08), 150, 1500, seed=908), 0.001, 0.06), 0.55))
+    sfx["box_bag_chain"] = mix(0.6, *[(0.05 * k, ring(2400 + 330 * k, 0.07, 0.25), 0.18) for k in range(5)])
+    n = int(SR * 0.9)
+    t = np.arange(n) / SR
+    whoosh = S.noise(n, 300, 3500, seed=909) * np.sin(np.pi * np.clip(t / 0.85, 0, 1)) ** 2
+    sfx["box_bag_fly"] = mix(1.1, (0, S._tone_drum(75, 38, 0.12, 0.5), 1.0), (0, env(S.noise(int(SR * 0.15), 200, 3000, seed=910), 0.001, 0.1), 0.7),
+                             (0.05, whoosh, 0.5), *[(0.04 + 0.04 * k, ring(1900 + 400 * k, 0.05, 0.2), 0.15) for k in range(4)])
+    sfx["box_level"] = mix(0.9, *[(0.07 * i, note(S.marimba, p, vel=0.8), 0.55) for i, p in enumerate((C5, E5, G5, C6))],
+                           (0.28, note(S.glockenspiel, C6 + 12, vel=0.7), 0.3))
+
+
+def sword_wii(sfx):
+    """Shpata! after Wii Sports Resort's Swordplay (2026-12-08, docs/wii-sword.md): the round's last ten seconds tick (a
+    woodblock, a brighter double knock for the last three), a hard cut's sting (Wii plays a fanfare-like hit for its
+    biggest class: here a heavy thump, a bright bell and a rising pair of glockenspiel notes), and a blade bouncing off a
+    shield (a short ring that bends down: the cutter's sword knocked back)."""
+    def block(f, dur):
+        n = int(SR * dur)
+        t = np.arange(n) / SR
+        x = np.sin(2 * np.pi * f * t) * np.exp(-t / 0.035) + 0.45 * np.sin(2 * np.pi * f * 2.71 * t) * np.exp(-t / 0.018)
+        return x * np.clip(t / 0.0008, 0, 1)
+    knock = env(S.noise(int(SR * 0.012), 1500, 7000, seed=1201), 0.0005, 0.008)
+    sfx["sword_tick"] = mix(0.25, (0, block(820, 0.2), 0.8), (0, knock, 0.25))
+    sfx["sword_tick_hi"] = mix(0.35, (0, block(1180, 0.2), 0.8), (0, knock, 0.3), (0.085, block(1180, 0.2), 0.6))
+    sfx["sword_hit_big"] = mix(1.1, (0, S._tone_drum(150, 62, 0.09, 0.4), 1.0),
+                               (0, env(S.noise(int(SR * 0.09), 300, 3500, seed=1202), 0.001, 0.07), 0.6),
+                               (0.01, ring(1040, 0.5, 0.9), 0.35),
+                               (0.06, note(S.glockenspiel, G5 + 12, vel=0.8), 0.35), (0.14, note(S.glockenspiel, C6 + 12, vel=0.85), 0.4))
+    n = int(SR * 0.45)
+    t = np.arange(n) / SR
+    freq = 1500 * (1 - 0.35 * np.clip(t / 0.3, 0, 1))
+    ph = 2 * np.pi * np.cumsum(freq) / SR
+    bend = (np.sin(ph) + 0.4 * np.sin(2.76 * ph)) * np.exp(-t / 0.12) * np.clip(t / 0.001, 0, 1)
+    sfx["sword_bounce"] = mix(0.5, (0, bend, 0.6), (0, env(S.noise(int(SR * 0.02), 2500, 9000, seed=1203), 0.0005, 0.012), 0.45),
+                              (0.02, S._tone_drum(260, 180, 0.02, 0.07), 0.4))
+
+
+def sword_slice(sfx):
+    """Shpata!'s Speed Slice (2026-12-08): a thing landing on the stand (a soft wooden tok), the arrow showing (a bright
+    two-note ting: the cue), the cuts by what is cut (a fruit's juicy splat, a loaf's or a cake's soft hush, a log's crisp
+    chock, an egg's crack), a blade bouncing off the wrong way (a dull clonk and a comic wobble down), a point (a little
+    marimba run up), the match point (a snare roll swelling into a timpani's knock)."""
+    def swish(seed, dur=0.1):
+        n = int(SR * dur)
+        return env(S.noise(n, 1500, 9500, seed=seed) * np.linspace(0.25, 1, n), 0.006, 0.035)
+    sfx["sword_slice_drop"] = mix(0.35, (0, S._tone_drum(240, 150, 0.02, 0.12), 0.9),
+                                  (0, env(S.noise(int(SR * 0.04), 300, 2500, seed=1301), 0.001, 0.03), 0.45))
+    sfx["sword_slice_arrow"] = mix(0.55, (0, note(S.glockenspiel, E5 + 12, vel=0.85), 0.55), (0.07, note(S.glockenspiel, A5 + 12, vel=0.9), 0.65),
+                                   (0, swish(1302, 0.08), 0.18))
+    splat = env(S.noise(int(SR * 0.18), 140, 1700, seed=1303), 0.002, 0.13)
+    squelch = env(sweep(420, 180, 0.12, shape=0.8, harmonics=((1, 1), (2, 0.3))), 0.004, 0.08)
+    sfx["sword_slice_fruit"] = mix(0.45, (0, swish(1304), 0.7), (0.06, splat, 0.75), (0.06, squelch, 0.25),
+                                   (0.06, S._tone_drum(280, 120, 0.03, 0.1), 0.35))
+    hush = env(S.noise(int(SR * 0.14), 400, 4000, seed=1305), 0.01, 0.1)
+    sfx["sword_slice_soft"] = mix(0.4, (0, swish(1306), 0.65), (0.06, hush, 0.6), (0.06, S._tone_drum(200, 130, 0.03, 0.1), 0.3))
+    n = int(SR * 0.2)
+    t = np.arange(n) / SR
+    chock = (np.sin(2 * np.pi * 1350 * t) * np.exp(-t / 0.02) + 0.5 * np.sin(2 * np.pi * 760 * t) * np.exp(-t / 0.05)) * np.clip(t / 0.0008, 0, 1)
+    sfx["sword_slice_wood"] = mix(0.45, (0, swish(1307), 0.6), (0.06, chock, 0.8),
+                                  (0.06, env(S.noise(int(SR * 0.05), 1500, 7000, seed=1308), 0.0005, 0.03), 0.5))
+    crack = env(S.noise(int(SR * 0.03), 2500, 10000, seed=1309), 0.0003, 0.02)
+    glop = env(sweep(300, 150, 0.15, shape=0.7, harmonics=((1, 1), (2, 0.4))), 0.01, 0.09)
+    sfx["sword_slice_egg"] = mix(0.45, (0, swish(1310), 0.55), (0.06, crack, 0.9), (0.08, crack, 0.5), (0.1, glop, 0.4))
+    n = int(SR * 0.5)
+    t = np.arange(n) / SR
+    wob = np.sin(2 * np.pi * np.cumsum(330 * (1 - 0.45 * np.clip(t / 0.4, 0, 1)) + 40 * np.sin(2 * np.pi * 11 * t)) / SR) * np.exp(-t / 0.16)
+    sfx["sword_slice_wrong"] = mix(0.55, (0, S._tone_drum(170, 110, 0.03, 0.14), 0.9), (0, ring(520, 0.06, 0.2), 0.3), (0.03, wob, 0.55))
+    sfx["sword_slice_point"] = mix(0.6, *[(0.06 * i, note(S.marimba, p, vel=0.85), 0.55) for i, p in enumerate((C5 + 12, E5 + 12, G5 + 12))])
+    n = int(SR * 0.9)
+    roll = np.zeros(n)
+    for k in range(int(0.85 / 0.032)):
+        hit = env(S.noise(int(SR * 0.03), 900, 6000, seed=1320 + k), 0.0005, 0.02) * (0.25 + 0.75 * k * 0.032 / 0.85)
+        s0 = int(k * 0.032 * SR)
+        roll[s0:s0 + len(hit)] += hit[:n - s0]
+    sfx["sword_slice_matchpoint"] = mix(1.3, (0, roll, 0.6), (0.88, S._tone_drum(110, 60, 0.1, 0.4), 1.0),
+                                        (0.88, note(S.glockenspiel, C6 + 12, vel=0.7), 0.25))
+
+
+def sword_showdown(sfx):
+    """Shpata!'s Showdown (2026-12-08): an enemy leaping up out of the water onto the walkway (a watery bloop rising into a
+    little hop), the combo's call (three glockenspiel notes climbing over a soft bell: 5, 10, 20 in a row), a heart back from
+    a balloon (two warm marimba notes and a sparkle)."""
+    n = int(SR * 0.32)
+    t = np.arange(n) / SR
+    bloop = np.sin(2 * np.pi * np.cumsum(170 + 420 * np.clip(t / 0.22, 0, 1) ** 1.6) / SR) * np.exp(-t / 0.11) * np.clip(t / 0.004, 0, 1)
+    spray = env(S.noise(int(SR * 0.16), 600, 6000, seed=1401), 0.004, 0.12)
+    sfx["sword_leap"] = mix(0.45, (0, spray, 0.55), (0, bloop, 0.6), (0.12, env(sweep(380, 620, 0.08, harmonics=((1, 1), (2, 0.3))), 0.004, 0.05), 0.3))
+    sfx["sword_combo"] = mix(0.9, (0, ring(1560, 0.4, 0.8), 0.18), (0, note(S.glockenspiel, C5 + 12, vel=0.8), 0.45),
+                             (0.07, note(S.glockenspiel, E5 + 12, vel=0.85), 0.5), (0.14, note(S.glockenspiel, G5 + 12, vel=0.9), 0.55),
+                             (0.21, note(S.glockenspiel, C6 + 12, vel=0.95), 0.6))
+    sparkle = env(S.noise(int(SR * 0.25), 5000, 11000, seed=1402), 0.02, 0.2)
+    sfx["sword_heart"] = mix(0.8, (0, note(S.marimba, E5, vel=0.8), 0.6), (0.1, note(S.marimba, A5, vel=0.9), 0.7),
+                             (0.1, note(S.glockenspiel, A5 + 12, vel=0.6), 0.25), (0.05, sparkle, 0.12))
 
 
 def main():

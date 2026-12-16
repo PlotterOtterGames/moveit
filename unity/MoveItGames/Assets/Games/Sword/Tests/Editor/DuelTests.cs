@@ -105,7 +105,7 @@ namespace MoveIt.Games.Sword.Tests
             line = d.Line;
             e = CutNow(d, Cut.Slash);
             Assert.AreEqual(Outcome.Hit, e.Outcome, "a slash under a flat shield");
-            Assert.AreEqual(d.Level.PushOnFoe * SwordLevel.PushOf(Cut.Slash) * SwordLevel.SpeedBonus(5f), d.Line - line, 1e-4f, "pushed back");
+            Assert.AreEqual(d.Level.PushOnFoe * SwordLevel.PushOf(Cut.Slash) * d.Level.SpeedBonus(5f), d.Line - line, 1e-4f, "pushed back");
             Hold(d, default, 1.5f);
             d.HoldGuard(Guard.Front);
             e = CutNow(d, Cut.Slash);
@@ -284,7 +284,7 @@ namespace MoveIt.Games.Sword.Tests
             var hit = CutNow(d, Cut.Chop);
             Assert.AreEqual(Outcome.Hit, hit.Outcome);
             Assert.IsTrue(hit.Counter);
-            Assert.AreEqual(d.Level.PushOnFoe * SwordLevel.SpeedBonus(5f) * Duel.StaggerHit, d.Line - line, 1e-4f, "a counter pushes more");
+            Assert.AreEqual(d.Level.PushOnFoe * d.Level.SpeedBonus(5f) * Duel.StaggerHit, d.Line - line, 1e-4f, "a counter pushes more");
         }
 
         [Test]
@@ -308,6 +308,163 @@ namespace MoveIt.Games.Sword.Tests
             Assert.AreEqual(0, d.Events.Count(x => x.Kind == DuelEventKind.Landed), "nothing landed");
             Assert.AreEqual(line, d.Line, 1e-5f, "nobody pushed");
             Assert.AreEqual(1, d.Hero.Clashes);
+        }
+
+        // ------------------------------------------------------------------ after Wii Sports Resort's Swordplay (docs/wii-sword.md)
+
+        [Test]
+        public void WiisRecoil_ABlockedCut_KnocksTheCutterBack_TheBlockersCutIntoItCounts()
+        {
+            // its chop into the hero's flat shield: its sword knocked back, staggered: the hero's cut is a counter
+            var d = New(SwordDifficulty.Medium, 4);
+            d.Passive = true;
+            var shield = new DuelPose { Shield = Guard.High };
+            Hold(d, shield, 0.3f);
+            d.Throw(Cut.Chop, aim: Vector2.zero);
+            var e = Run(d, 0f, shield, 0f);
+            Assert.AreEqual(Outcome.Blocked, e.Outcome);
+            Assert.IsTrue(d.Events.Any(x => x.Kind == DuelEventKind.Recoil && x.Fighter == 1), "its sword knocked back");
+            Assert.AreEqual(Act.Staggered, d.Foe.Act);
+            Assert.AreEqual(d.Level.Recoil, d.Foe.ActLength, 1e-5f, "as long as its level says");
+            Assert.Less(d.Level.Recoil, d.Level.Staggered, "shorter than a dodge's stagger: dodging is the harder answer");
+            float line = d.Line;
+            var hit = CutNow(d, Cut.Slash);
+            Assert.AreEqual(Outcome.Hit, hit.Outcome);
+            Assert.IsTrue(hit.Counter);
+            Assert.AreEqual(d.Level.PushOnFoe * SwordLevel.PushOf(Cut.Slash) * d.Level.SpeedBonus(5f) * Duel.StaggerHit, d.Line - line, 1e-4f);
+            // a strong one presses a blocked combo on (Wii's "retry"), else it recoils
+            foreach (bool retry in new[] { true, false })
+            {
+                var c = New(SwordDifficulty.Hard, 11);
+                c.Passive = true;
+                c.Level.RetryShare = retry ? 1f : 0f;
+                Hold(c, shield, 0.3f);
+                c.Throw(Cut.Chop, follow: 1, aim: Vector2.zero);
+                Run(c, 0f, shield, 0f);
+                Assert.AreEqual(!retry, c.Events.Any(x => x.Kind == DuelEventKind.Recoil), retry ? "pressed on" : "recoiled");
+                Assert.AreEqual(retry ? Act.WindUp : Act.Staggered, c.Foe.Act);
+            }
+            // the hero's cut into its shield: the hero's sword knocked back; its cut landing in that moment is a counter
+            var h = New(SwordDifficulty.Medium, 4);
+            h.Passive = true;
+            h.HoldGuard(Guard.High);
+            var blocked = CutNow(h, Cut.Chop);
+            Assert.AreEqual(Outcome.Blocked, blocked.Outcome);
+            Assert.IsTrue(h.Events.Any(x => x.Kind == DuelEventKind.Recoil && x.Fighter == 0), "the hero's sword bounced off");
+            Assert.Greater(h.Hero.RecoilUntil, h.Time);
+            h.Throw(Cut.Thrust, aim: Vector2.zero);
+            h.SetRecoil(0, 5f);   // the thrust arrives while the hero's sword is still knocked back
+            line = h.Line;
+            var into = Run(h, 0f, default, 0f);
+            Assert.AreEqual(Outcome.Hit, into.Outcome);
+            Assert.IsTrue(into.Counter, "into the recoil");
+            Assert.AreEqual(h.Level.PushOnHero * SwordLevel.PushOf(Cut.Thrust) * Duel.RecoilHit, line - h.Line, 1e-4f);
+            // two players: a blocked cut staggers its cutter
+            var v = new Duel(SwordLevel.ForVersus(SwordDifficulty.Medium), 2);
+            v.Begin();
+            for (int i = 0; i < 10; i++) { v.Pose(0, v.Time, default); v.Pose(1, v.Time, shield); v.SawUntil(0, v.Time); v.SawUntil(1, v.Time); v.Step(Dt); }
+            v.Events.Clear();
+            v.Swing(0, v.Time, Cut.Chop, 0, 5f);
+            for (int i = 0; i < 12; i++) { v.Pose(0, v.Time, default); v.Pose(1, v.Time, shield); v.SawUntil(0, v.Time); v.SawUntil(1, v.Time); v.Step(Dt); }
+            Assert.AreEqual(Outcome.Blocked, v.Events.First(x => x.Kind == DuelEventKind.Landed).Outcome);
+            Assert.AreEqual(Act.Staggered, v.Hero.Act, "the cutter recoils");
+        }
+
+        [Test]
+        public void WiisHitClasses_TheSwingsSpeedSetsThePush_AndHowLongItFlinches()
+        {
+            Assert.AreEqual(HitClass.Small, SwordLevel.ClassOf(3.5f));
+            Assert.AreEqual(HitClass.Big, SwordLevel.ClassOf(6.6f));
+            Assert.AreEqual(HitClass.Medium, SwordLevel.ClassOf(5f));
+            Assert.AreEqual(HitClass.Big, SwordLevel.ClassOf(8f));
+            Assert.AreEqual(13f / 8f, SwordLevel.BigFrom / SwordLevel.SmallBelow, 0.08f, "about Wii's step between its classes");
+            var hard = SwordLevel.For(SwordDifficulty.Hard, 6);
+            var easy = SwordLevel.For(SwordDifficulty.Easy, 6);
+            Assert.Less(hard.SpeedBonus(3f), hard.SpeedBonus(9f), "a hard swing pushes more");
+            Assert.AreEqual(1.25f, hard.SpeedBonus(9f), 1e-5f);
+            Assert.Greater(easy.SpeedBonus(3f), hard.SpeedBonus(3f), "the gentlest keeps a lazy swing nearly whole");
+            foreach (var (speed, cls) in new[] { (3.4f, HitClass.Small), (5.2f, HitClass.Medium), (8.5f, HitClass.Big) })
+            {
+                var d = New(SwordDifficulty.Medium, 4);
+                d.Passive = true;
+                d.HoldGuard(Guard.Open, 1000f);
+                float line = d.Line;
+                var e = CutNow(d, Cut.Chop, 1, speed);
+                Assert.AreEqual(cls, e.Class, $"{speed}");
+                Assert.AreEqual(d.Level.PushOnFoe * d.Level.SpeedBonus(speed), d.Line - line, 1e-4f);
+                Assert.AreEqual(Act.Hurt, d.Foe.Act);
+                Assert.AreEqual(SwordLevel.HurtOf(cls), d.Foe.ActLength, 1e-5f, "flinches as long as the class");
+            }
+            Assert.Less(SwordLevel.HurtOf(HitClass.Small), SwordLevel.HurtOf(HitClass.Medium));
+            Assert.AreEqual(SwordLevel.HurtOf(HitClass.Medium) + 0.25f, SwordLevel.HurtOf(HitClass.Big), 1e-5f, "Wii's 15 frames more");
+            // its own cuts on the hero: a power attack hits hard, a counter light
+            var p = New(SwordDifficulty.Medium, 2);
+            p.Passive = true;
+            Hold(p, default, 0.3f);
+            p.Throw(Cut.Smash, aim: Vector2.zero);
+            Assert.AreEqual(HitClass.Big, Run(p, 0f, default, 0f).Class);
+        }
+
+        [Test]
+        public void AFeint_ShowsTheCutTheShieldStops_StrikesTheOther_WithTimeToSeeIt()
+        {
+            var d = New(SwordDifficulty.Hard, 10);
+            d.Passive = true;
+            d.Level.FeintShare = 1f;
+            Hold(d, default, 0.3f);
+            d.Events.Clear();
+            d.Throw(Cut.Chop);
+            Assert.IsTrue(d.Foe.Attack.Feint);
+            Assert.AreEqual(Cut.Slash, d.Foe.Attack.Cut, "a chop shows a slash's drawn-back sword");
+            Assert.AreEqual(Cut.Slash, d.Events.First(x => x.Kind == DuelEventKind.WindUp).Cut);
+            double feintAt = -1, strikeAt = -1;
+            var flat = new DuelPose { Shield = Guard.High };
+            DuelEvent landed = default;
+            for (int i = 0; i < 200 && landed.Kind != DuelEventKind.Landed; i++)
+            {
+                // the hero raises the shield for what it sees: upright for the slash, flat once the blade turned
+                var pose = feintAt < 0 ? new DuelPose { Shield = Guard.Front } : d.Time - feintAt > 0.25 ? flat : new DuelPose { Shield = Guard.Front };
+                d.Pose(0, d.Time, pose);
+                d.SawUntil(0, d.Time);
+                d.Step(Dt);
+                foreach (var e in d.Events)
+                {
+                    if (e.Kind == DuelEventKind.Feint) feintAt = d.Time;
+                    if (e.Kind == DuelEventKind.Strike) strikeAt = d.Time;
+                    if (e.Kind == DuelEventKind.Landed && e.Attacker == 1) landed = e;
+                }
+                d.Events.Clear();
+            }
+            Assert.Greater(feintAt, 0, "the blade turned");
+            Assert.AreEqual(Cut.Chop, landed.Cut, "and came down");
+            Assert.GreaterOrEqual(strikeAt - feintAt, Duel.FeintLeft - Dt * 1.5f, "time to see it turn");
+            Assert.AreEqual(Outcome.Blocked, landed.Outcome, "the shield moved over the head in time");
+            Assert.AreEqual(1, d.Foe.Feints);
+        }
+
+        [Test]
+        public void WiisCurves_ByRank_TheClimbsOpponentsDefendCounterAndFeintLikeWiis()
+        {
+            Assert.AreEqual(99f, WiiSwordplay.Rank(0f), 1e-4f);
+            Assert.AreEqual(25f, WiiSwordplay.Rank(1f), 1e-4f);
+            float last = 2f;
+            for (float rank = 5f; rank <= 99f; rank += 4f)
+            {
+                Assert.LessOrEqual(WiiSwordplay.CounterAt(rank), last + 1e-5f, "weaker ranks strike back less");
+                last = WiiSwordplay.CounterAt(rank);
+            }
+            Assert.AreEqual(1f, WiiSwordplay.CounterAt(20f), 1e-4f, "Wii's top third always strikes back out of a block");
+            Assert.AreEqual(0.1f, WiiSwordplay.CounterAt(99f), 1e-4f);
+            Assert.Greater(WiiSwordplay.DefenseAt(25f), WiiSwordplay.DefenseAt(99f) * 3f);
+            // nobody feints on easy or medium; hard's last place does
+            for (int n = 0; n < SwordCampaign.Fights; n++)
+            {
+                Assert.AreEqual(0f, SwordLevel.For(SwordDifficulty.Easy, n).FeintShare, 1e-4f, $"easy {n}");
+                Assert.Less(SwordLevel.For(SwordDifficulty.Medium, n).FeintShare, 0.02f, $"medium {n}");
+            }
+            Assert.Greater(SwordLevel.For(SwordDifficulty.Hard, SwordCampaign.Fights - 1).FeintShare, 0.1f);
+            Assert.Greater(SwordLevel.For(SwordDifficulty.Hard, SwordCampaign.Fights - 1).CounterRate,
+                           SwordLevel.For(SwordDifficulty.Hard, 0).CounterRate, "the strongest strike back the most");
         }
 
         // ------------------------------------------------------------------ its reactions
@@ -358,7 +515,8 @@ namespace MoveIt.Games.Sword.Tests
             Assert.Greater(Duel.Opening(Cut.Chop, Guard.Open, true, false, 0f, true), Duel.Opening(Cut.Slash, Guard.Open, true, false, 0f, true),
                            "a ducker: from above");
             Assert.Less(Duel.Opening(Cut.Sweep, Guard.Open, false, true, 0f, true), 0.5f, "not at the legs of a jumper");
-            // and does: a smart opponent against an upright shield chops (or sweeps)
+            // and does: a smart opponent against an upright shield chops (or sweeps), counting the cuts it struck (a feint
+            // shows a slash and comes down)
             var d = new Duel(SwordLevel.For(SwordDifficulty.Hard, SwordCampaign.Opponent(10), 1f), 5);
             d.Begin();
             var cuts = new List<Cut>();
@@ -368,7 +526,7 @@ namespace MoveIt.Games.Sword.Tests
                 d.SawUntil(0, d.Time);
                 d.Step(Dt);
                 foreach (var e in d.Events)
-                    if (e.Kind == DuelEventKind.WindUp) cuts.Add(e.Cut);
+                    if (e.Kind == DuelEventKind.Strike && !d.Foe.Attack.Quick) cuts.Add(e.Cut);   // its choices, not a combo's next
                 d.Events.Clear();
             }
             int over = cuts.Count(c => c is Cut.Chop or Cut.Sweep), under = cuts.Count(c => c is Cut.Slash or Cut.Thrust);
@@ -533,7 +691,7 @@ namespace MoveIt.Games.Sword.Tests
             d.Swing(0, d.Time, Cut.Chop, 0, 5f);
             Both(default, default, 0.4f);
             Assert.AreEqual(Outcome.Hit, d.Events.First(e => e.Kind == DuelEventKind.Landed).Outcome);
-            Assert.AreEqual(d.Level.PushOnFoe * SwordLevel.SpeedBonus(5f), d.Line - line, 1e-4f);
+            Assert.AreEqual(d.Level.PushOnFoe * d.Level.SpeedBonus(5f), d.Line - line, 1e-4f);
             // player 2 chops back at player 1 holding a flat shield: blocked
             line = d.Line;
             d.Events.Clear();

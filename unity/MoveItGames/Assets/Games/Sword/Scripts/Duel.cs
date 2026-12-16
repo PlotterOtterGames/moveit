@@ -120,6 +120,9 @@ namespace MoveIt.Games.Sword
         public double Committed;
         /// <summary>A player's swing speed (torso lengths a second): harder pushes more.</summary>
         public float Speed;
+        /// <summary>A feint: its wind-up shows one cut and turns into <see cref="FeintTo"/> at the commit.</summary>
+        public bool Feint;
+        public Cut FeintTo;
         public bool Power => SwordCampaign.IsPower(Cut);
     }
 
@@ -146,6 +149,11 @@ namespace MoveIt.Games.Sword
         SuddenDeath,
         /// <summary>A player's shield was knocked aside (blocks in a row, a two-handed chop).</summary>
         GuardBroken,
+        /// <summary>A cut stopped by a shield: its cutter (<see cref="DuelEvent.Fighter"/>) recoils, the sword knocked back
+        /// (Wii Sports Resort's Swordplay): the blocker's moment.</summary>
+        Recoil,
+        /// <summary>The opponent's wind-up turned into another cut (<see cref="DuelEvent.Cut"/>, the new one).</summary>
+        Feint,
         PowerFull, SuperStart, SuperHit,
         BoltThrown,
         /// <summary>The magic ball arrived: hit, dodged, or swung back (<see cref="Outcome.Returned"/>).</summary>
@@ -170,6 +178,9 @@ namespace MoveIt.Games.Sword
         /// <summary>Into a staggered, taunting or winding-up opponent, through its cover: counts more.</summary>
         public bool Counter;
         public bool CoverBroken;
+        /// <summary>How hard a landed cut was (a player's by its speed; the opponent's: a counter or a combo's next small, a
+        /// power attack big).</summary>
+        public HitClass Class;
         public int Combo, Round;
         public Vector2 Aim, Head;
     }
@@ -197,6 +208,9 @@ namespace MoveIt.Games.Sword
         public DuelPose LastPose { get; internal set; }
         /// <summary>Its shield was knocked aside: until then (match time) it stops nothing.</summary>
         public double ShieldBrokenUntil { get; internal set; } = double.NegativeInfinity;
+        /// <summary>A player's cut went into a shield: until then (match time) its sword is knocked back, and a cut that
+        /// lands on it counts as a counter (Wii's recoil).</summary>
+        public double RecoilUntil { get; internal set; } = double.NegativeInfinity;
 
         // stats
         public int Thrown { get; internal set; }
@@ -213,6 +227,11 @@ namespace MoveIt.Games.Sword
         public int BoltsReturned { get; internal set; }
         public int CoversBroken { get; internal set; }
         public int GuardsBroken { get; internal set; }
+        /// <summary>Its cuts that went into a shield and knocked its sword back; hard cuts it landed (Wii's biggest class).</summary>
+        public int Recoils { get; internal set; }
+        public int BigHits { get; internal set; }
+        /// <summary>The opponent's wind-ups that turned into another cut.</summary>
+        public int Feints { get; internal set; }
         /// <summary>The opponent's: cuts of the hero it blocked or sidestepped; its counters.</summary>
         public int Defended { get; internal set; }
         public int CountersMade { get; internal set; }
@@ -297,6 +316,11 @@ namespace MoveIt.Games.Sword
         public const float SuddenMax = 25f, SuddenCrumble = 0.05f;
         /// <summary>A jump clears a sweep when the head is this far up (m).</summary>
         public const float JumpClear = 0.06f;
+        /// <summary>A player's cut into a shield knocks its sword back this long (s; Wii's recoil, shorter: the player can't
+        /// be held still); the opponent's cut landing in it counts this much more.</summary>
+        public const float PlayerRecoil = 0.45f, RecoilHit = 1.25f;
+        /// <summary>A feint leaves at least this much of the wind-up (s) after the blade switches: time to see it.</summary>
+        public const float FeintLeft = 0.4f;
 
         // ------------------------------------------------------------------ the geometry of cuts (metres)
 
@@ -545,6 +569,7 @@ namespace MoveIt.Games.Sword
                             f.BlocksInRow = 0;
                             f.RoundHitsTaken = 0;
                             f.ShieldBrokenUntil = double.NegativeInfinity;
+                            f.RecoilUntil = double.NegativeInfinity;
                         }
                         SetPhase(DuelPhase.Starting);
                         if (!Foe.Human) RoundBegins();
@@ -689,7 +714,9 @@ namespace MoveIt.Games.Sword
         void LandOnFoe(Pending p, Fighter a, Fighter t, DuelEvent e)
         {
             var cut = p.Attack.Cut;
-            float push = Level.PushOnFoe * SwordLevel.PushOf(cut) * SwordLevel.SpeedBonus(p.Attack.Speed);
+            float push = Level.PushOnFoe * SwordLevel.PushOf(cut) * Level.SpeedBonus(p.Attack.Speed);
+            var cls = SwordLevel.ClassOf(p.Attack.Speed);
+            e.Class = cls;
             if (t.Act == Act.Slipping)
             {
                 e.Outcome = Outcome.Missed;
@@ -744,10 +771,13 @@ namespace MoveIt.Games.Sword
                 if (coverBroken) a.CoversBroken++;
                 else a.GuardsBroken++;
             }
+            // a cut into an opening or a broken guard lands hard whatever its speed
+            if (counter && cls == HitClass.Small) e.Class = cls = HitClass.Medium;
+            if (cls == HitClass.Big) a.BigHits++;
             push *= mult;
             Landed(a, t, e, push, counter);
             if (Phase != DuelPhase.Fighting) return;
-            TookCut(cut, e.Outcome == Outcome.Interrupted, broke);
+            TookCut(cut, e.Outcome == Outcome.Interrupted, broke, cls);
         }
 
         /// <summary>The second half of a flinch: it has gathered itself, its shield is back where it was (a flurry doesn't
@@ -758,10 +788,11 @@ namespace MoveIt.Games.Sword
         void LandOnPlayer(Pending p, Fighter a, Fighter t, DuelEvent e)
         {
             var attack = p.Attack;
-            float push = (a.Index == 0 ? Level.PushOnFoe : Level.PushOnHero) * SwordLevel.PushOf(attack.Cut) * SwordLevel.SpeedBonus(attack.Speed);
+            float push = (a.Index == 0 ? Level.PushOnFoe : Level.PushOnHero) * SwordLevel.PushOf(attack.Cut) * Level.SpeedBonus(attack.Speed);
             var outcome = Defend(t, attack, p.Lands - DecideLead, out var head);
             e.Aim = attack.Aim;
             e.Head = head;
+            e.Class = SwordLevel.ClassOf(attack.Speed);
             switch (outcome)
             {
                 case Outcome.Dodged:
@@ -785,9 +816,11 @@ namespace MoveIt.Games.Sword
             bool counter = t.Act is Act.Staggered or Act.Recover && t.ActTime < t.ActLength;
             if (t.Act == Act.Staggered) push *= StaggerHit;
             else if (t.Act == Act.Dizzy) push *= DizzyHit;
+            if (counter && e.Class == HitClass.Small) e.Class = HitClass.Medium;
+            if (e.Class == HitClass.Big) a.BigHits++;
             e.Outcome = Outcome.Hit;
             Landed(a, t, e, push, counter);
-            if (Phase == DuelPhase.Fighting && t.Act is Act.Ready or Act.Strike) t.Set(Act.Hurt, HurtTime);
+            if (Phase == DuelPhase.Fighting && t.Act is Act.Ready or Act.Strike) t.Set(Act.Hurt, SwordLevel.HurtOf(e.Class));
         }
 
         /// <summary>A cut landed: the push, the combo, the power, the stats.</summary>
@@ -828,6 +861,16 @@ namespace MoveIt.Games.Sword
             Add(e);
             Push(t.Index, e.Push);
             if (Phase != DuelPhase.Fighting) return;
+            // Wii's recoil: the cutter's sword is knocked back off the shield. A player's for a moment (an opponent's cut
+            // landing in it counts as a counter); the opponent's in AfterAttack, the other player's (versus) here: staggered,
+            // the blocker's moment to strike
+            if (a.Human)
+            {
+                a.Recoils++;
+                a.RecoilUntil = Time + PlayerRecoil;
+                if (t.Human && a.Act is not (Act.Super or Act.Frozen or Act.Falling)) a.Set(Act.Staggered, Level.Recoil);
+                Add(new DuelEvent { Kind = DuelEventKind.Recoil, Fighter = a.Index, Attacker = t.Index, Cut = e.Cut, Side = e.Side });
+            }
             if (!t.Human)
             {
                 CutBlocked();
@@ -893,6 +936,7 @@ namespace MoveIt.Games.Sword
                 Kind = DuelEventKind.Landed, Fighter = 0, Attacker = 1, Cut = a.Cut, Side = a.Side, Outcome = outcome, Aim = a.Aim, Head = head,
             };
             float push = Level.PushOnHero * SwordLevel.PushOf(a.Cut);
+            e.Class = a.Power ? HitClass.Big : a.Quick ? HitClass.Small : HitClass.Medium;
             switch (outcome)
             {
                 case Outcome.Dodged:
@@ -905,7 +949,14 @@ namespace MoveIt.Games.Sword
                     break;
                 default:
                     e.Outcome = Outcome.Hit;
-                    Landed(Foe, t, e, push, false);
+                    // into a sword knocked back off its shield: a counter (Wii's recoil, the other way round)
+                    bool counter = _impactAt < t.RecoilUntil;
+                    if (counter)
+                    {
+                        push *= RecoilHit;
+                        if (e.Class == HitClass.Small) e.Class = HitClass.Medium;
+                    }
+                    Landed(Foe, t, e, push, counter);
                     break;
             }
             if (Phase != DuelPhase.Fighting) return;
@@ -1112,6 +1163,9 @@ namespace MoveIt.Games.Sword
 
         /// <summary>Test hook: where the duel stands on the platform.</summary>
         public void SetLine(float line) => Line = line;
+
+        /// <summary>Test hook: player <paramref name="fighter"/>'s sword knocked back for <paramref name="seconds"/> from now.</summary>
+        public void SetRecoil(int fighter, float seconds) => Fighters[fighter].RecoilUntil = Time + seconds;
 
         /// <summary>Test hook: the opponent holds <paramref name="guard"/> for a long while and doesn't attack on its own.</summary>
         public void HoldGuard(Guard guard, float seconds = 100f)

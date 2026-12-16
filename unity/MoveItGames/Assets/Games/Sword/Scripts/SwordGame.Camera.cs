@@ -41,7 +41,7 @@ namespace MoveIt.Games.Sword
         static bool Cuts(Shot s) => s is Shot.IntroFoe or Shot.Fall or Shot.Super or Shot.Winner;
 
         bool SplitNow => Current is Phase.Intro or Phase.Duel && _mode == 1 && _phaseTime > (Current == Phase.Intro ? 2.9f : 0f)
-                         || Current == Phase.Duel && _mode == 1;
+                         || Current is Phase.Duel or Phase.Slice && _mode == 1;
 
         /// <summary>Two players against each other: the screen split down the middle (player 1's half on the left, where
         /// they stand), each half over its own knight's shoulder; the second half's camera made here, a copy of the scene's
@@ -80,6 +80,16 @@ namespace MoveIt.Games.Sword
         void UpdateCamera(float dt)
         {
             if (cam == null) return;
+            if (Current == Phase.Showdown)
+            {
+                ShowdownCamera(dt);
+                return;
+            }
+            if (Current == Phase.Slice)
+            {
+                SliceCamera(dt);
+                return;
+            }
             if (SplitNow != _split) ApplyViewports();
             var py = Vector3.up * SwordWorld.PlatformY;
             Shot shot;
@@ -280,7 +290,8 @@ namespace MoveIt.Games.Sword
             if (_fx == null) return;
             _fx.BeginFrame();
             float dt = Time.unscaledDeltaTime;
-            for (int i = 0; i < 2; i++)
+            // Showdown draws its own trails (ShowdownGlows: the hero's, the enemy in front's)
+            for (int i = 0; i < 2 && Current != Phase.Showdown; i++)
             {
                 var v = _views[i];
                 if (v == null) continue;
@@ -360,6 +371,8 @@ namespace MoveIt.Games.Sword
                     if (UnityEngine.Random.value < 0.3f) _fx.Bolt(p, p + UnityEngine.Random.insideUnitSphere * 0.5f, 0.02f, new Color(0.7f, 0.95f, 1f, 0.9f), 4, 0.1f);
                 }
             }
+            if (Current == Phase.Showdown) ShowdownGlows();
+            else if (Current == Phase.Slice) SliceGlows();
             _fx.EndFrame(Time.unscaledDeltaTime);
         }
     }

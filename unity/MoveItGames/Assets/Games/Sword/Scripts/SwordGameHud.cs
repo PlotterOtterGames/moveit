@@ -79,6 +79,8 @@ namespace MoveIt.Games.Sword
                 case Phase.Intro: DrawIntro(w); break;
                 case Phase.Duel: DrawDuel(w); break;
                 case Phase.Result: DrawResult(w); break;
+                case Phase.Showdown: DrawShowdown(w); break;
+                case Phase.Slice: SliceHud(w); break;
             }
         }
 
@@ -585,31 +587,39 @@ namespace MoveIt.Games.Sword
             // the logo (its picture: "SHPATA!" in gold, a sword through it), the line under it
             float lh = 176f, lw = lh * Aspect("logo");
             Pic("logo", new Rect(26f, 6f, lw, lh), Color.white);
-            Words(new Rect(52f, 176f, 900f, 44f), versus ? SwordStrings.VersusLine : Mode == 2 ? SwordStrings.TogetherLine : SwordStrings.Climb, 30, Color.white,
+            Words(new Rect(52f, 176f, 900f, 44f), ShowdownStrings.GameLine(_progress.Game) ?? (versus ? SwordStrings.VersusLine : Mode == 2 ? SwordStrings.TogetherLine : SwordStrings.Climb), 30, Color.white,
                   TextAnchor.MiddleLeft, 3f);
-            DrawClimb(w);
-            // the chosen duel on parchment (two against each other: the place)
+            // the scroll on the right: the climb, Showdown's path, or Speed Slice's
+            if (_progress.Game == 2) DrawShowdownPath(w);
+            else if (_progress.Game == 1) SliceMapScroll(w);
+            else DrawClimb(w);
+            // the chosen duel on parchment (two against each other: the place); the solo games' own cards
             var card = new Rect(40f, 226f, 640f, 190f);
             Nine("parchment", card, 40f, 64f, Color.white);
-            int place = PlaceNow;
-            PlaceCrest(versus ? place : o.Stage, new Vector2(card.x + 92f, card.y + 86f), 58f, Color.white);
-            if (versus)
-            {
-                Words(new Rect(card.x + 170f, card.y + 22f, card.width - 190f, 36f), SwordStrings.Players(1), 26, Ink, TextAnchor.MiddleLeft, 0f);
-                Letters(SwordStrings.Stage(place), new Vector2(card.x + 172f, card.y + 86f), 46f, Color.white, SwordLettering.Align.Left);
-                Words(new Rect(card.x + 40f, card.y + 136f, card.width - 70f, 46f), SwordStrings.StageLine(place), 26, Ink, TextAnchor.MiddleLeft, 0f);
-            }
+            if (_progress.Game == 2) DrawShowdownCard(card);
+            else if (_progress.Game == 1) SliceMapCard(card);
             else
             {
-                Words(new Rect(card.x + 170f, card.y + 22f, card.width - 190f, 36f),
-                      $"{SwordStrings.Stage(o.Stage).ToUpperInvariant()} · {SelectedDuel % SwordCampaign.FightsPerStage + 1}/{SwordCampaign.FightsPerStage}", 26, Ink,
-                      TextAnchor.MiddleLeft, 0f);
-                string name = o.Name + (string.IsNullOrEmpty(o.Title) ? "" : " " + o.Title);
-                float cap = Mathf.Min(44f, 430f / Mathf.Max(1f, LettersWidth(name, 1f)));
-                Letters(name, new Vector2(card.x + 172f, card.y + 86f), cap, Color.white, SwordLettering.Align.Left, o.Champion);
-                string line = !_progress.Unlocked(Difficulty, SelectedDuel) ? SwordStrings.Locked : SwordStrings.Tip(o.Id);
-                Words(new Rect(card.x + 40f, card.y + 136f, card.width - 70f, 46f), line, 26, Ink, TextAnchor.MiddleLeft, 0f);
-                Stars(new Vector2(card.xMax - 160f, card.y + 18f), _progress.StarsOf(Difficulty, SelectedDuel), 42f);
+                int place = PlaceNow;
+                PlaceCrest(versus ? place : o.Stage, new Vector2(card.x + 92f, card.y + 86f), 58f, Color.white);
+                if (versus)
+                {
+                    Words(new Rect(card.x + 170f, card.y + 22f, card.width - 190f, 36f), SwordStrings.Players(1), 26, Ink, TextAnchor.MiddleLeft, 0f);
+                    Letters(SwordStrings.Stage(place), new Vector2(card.x + 172f, card.y + 86f), 46f, Color.white, SwordLettering.Align.Left);
+                    Words(new Rect(card.x + 40f, card.y + 136f, card.width - 70f, 46f), SwordStrings.StageLine(place), 26, Ink, TextAnchor.MiddleLeft, 0f);
+                }
+                else
+                {
+                    Words(new Rect(card.x + 170f, card.y + 22f, card.width - 190f, 36f),
+                          $"{SwordStrings.Stage(o.Stage).ToUpperInvariant()} · {SelectedDuel % SwordCampaign.FightsPerStage + 1}/{SwordCampaign.FightsPerStage}", 26, Ink,
+                          TextAnchor.MiddleLeft, 0f);
+                    string name = o.Name + (string.IsNullOrEmpty(o.Title) ? "" : " " + o.Title);
+                    float cap = Mathf.Min(44f, 430f / Mathf.Max(1f, LettersWidth(name, 1f)));
+                    Letters(name, new Vector2(card.x + 172f, card.y + 86f), cap, Color.white, SwordLettering.Align.Left, o.Champion);
+                    string line = !_progress.Unlocked(Difficulty, SelectedDuel) ? SwordStrings.Locked : SwordStrings.Tip(o.Id);
+                    Words(new Rect(card.x + 40f, card.y + 136f, card.width - 70f, 46f), line, 26, Ink, TextAnchor.MiddleLeft, 0f);
+                    Stars(new Vector2(card.xMax - 160f, card.y + 18f), _progress.StarsOf(Difficulty, SelectedDuel), 42f);
+                }
             }
             // the rows on walnut
             var rows = Rows();
@@ -619,10 +629,15 @@ namespace MoveIt.Games.Sword
             {
                 switch (rows[i])
                 {
+                    case Row.Game: RowLine(panel, i, Row.Game, ShowdownStrings.GameRow, ShowdownStrings.GameName(_progress.Game)); break;
                     case Row.Players: RowLine(panel, i, Row.Players, SwordStrings.PlayersRow, SwordStrings.Players(Mode)); break;
+                    case Row.Duel when _progress.Game == 1: SliceRowLine(panel, i); break;
+                    case Row.Duel when _progress.Game == 2:
+                        RowLine(panel, i, Row.Duel, ShowdownStrings.StageRow, ShowdownStrings.StageOf(ShowdownStageNow + 1, ShowdownProgress.Stages));
+                        break;
                     case Row.Duel:
                         RowLine(panel, i, Row.Duel, versus ? SwordStrings.PlaceRow : SwordStrings.DuelRow,
-                                versus ? SwordStrings.Stage(place) : SwordStrings.DuelOf(SelectedDuel + 1, SwordCampaign.Fights));
+                                versus ? SwordStrings.Stage(PlaceNow) : SwordStrings.DuelOf(SelectedDuel + 1, SwordCampaign.Fights));
                         break;
                     case Row.Difficulty: RowLine(panel, i, Row.Difficulty, SwordStrings.DifficultyRow, SwordStrings.Difficulty(Difficulty)); break;
                     case Row.Outfit:
@@ -645,6 +660,7 @@ namespace MoveIt.Games.Sword
                 SwordStrings.MoveSwing, SwordStrings.MoveChop, SwordStrings.MoveShieldUp, SwordStrings.MoveShieldFront, SwordStrings.MoveLean,
                 SwordStrings.MoveJump, SwordStrings.MoveCleave, SwordStrings.MoveSuper,
             };
+            if (_progress.Game == 1) { figures = new[] { "swing", "chop" }; captions = new[] { SliceStrings.MoveAcross, SliceStrings.MoveDown }; }
             for (int i = 0; i < figures.Length; i++)
             {
                 var r = new Rect(mx + (i % 4) * 161f, my + (i / 4) * 106f, 152f, 100f);
@@ -654,7 +670,7 @@ namespace MoveIt.Games.Sword
                 Words(new Rect(r.x, r.y + 70f, r.width, 28f), captions[i], 19, Cream, TextAnchor.MiddleCenter, 2f);
             }
             // what starts it
-            var prompt = PlayerGate.Waiting(_input, SwordStrings.KeyboardHelp);
+            var prompt = PlayerGate.Waiting(_input, _progress.Game == 1 ? SliceStrings.KeyboardHelp : SwordStrings.KeyboardHelp);
             if (_input != null && _input.Gestures != null) _input.Gestures.PlacementShownFrame = Time.frameCount;
             if (Mode != 0 && _pass != HudPass.Words) TwoPlayerReady(w);
             if (prompt.Title != null && Mode == 0)

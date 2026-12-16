@@ -60,6 +60,23 @@ namespace MoveIt.Games.Sword
         /// <summary>How far off its aim lands, typically (m).</summary>
         public float AimError;
 
+        // ------------------------------------------------------------------ after Wii Sports Resort's Swordplay (docs/wii-sword.md)
+
+        /// <summary>Its rank among Wii's hundred computer duellists (99 the weakest .. 25), where its defence, its counters,
+        /// its feints and its combos' persistence come from (<see cref="WiiSwordplay"/>).</summary>
+        public float WiiRank;
+        /// <summary>Chance a wind-up turns into the other cut at its commit (a feint: a chop's raised sword comes across, a
+        /// slash comes down). Wii keeps feints for its top third, and here they're half as frequent: a camera's lag.</summary>
+        public float FeintShare;
+        /// <summary>Chance a combo goes on after one of its cuts was blocked; else the cutter recoils.</summary>
+        public float RetryShare;
+        /// <summary>A cut stopped by a shield leaves its cutter recoiling this long (s): Wii's sword knocked back, the
+        /// blocker's moment to strike (a cut into a recoil counts as a counter).</summary>
+        public float Recoil;
+        /// <summary>How far the slowest cut pushes against a plain one (the hardest pushes 1.25): Wii pushes its target by the
+        /// sword's own speed. The gentlest difficulty keeps a lazy swing nearly whole.</summary>
+        public float SlowPush = 0.85f;
+
         // ------------------------------------------------------------------ the rules (the difficulty)
 
         /// <summary>A defence counts if shown at any moment this long (s) before the decision (just before the blade arrives).</summary>
@@ -134,8 +151,13 @@ namespace MoveIt.Games.Sword
             l.ThinkInterval = Lerp(0.36f, 0.15f, s);
             l.AttackGap = Lerp(2.3f, 0.9f, s) / o.Aggression * (together ? 0.9f : 1f);
             l.Smart = Lerp(0.2f, 0.92f, s);
-            l.DefendSkill = Mathf.Clamp(Lerp(0.08f, 0.5f, s) * o.Defense, 0f, 0.75f);
-            l.CounterRate = Mathf.Clamp(Lerp(0.1f, 0.5f, s) * o.Counter, 0f, 0.85f);
+            // its defence, its counters, its feints and how it presses a combo: Wii's curves by rank
+            l.WiiRank = WiiSwordplay.Rank(s);
+            l.DefendSkill = Mathf.Clamp(WiiSwordplay.DefenseAt(l.WiiRank) * o.Defense, 0f, 0.75f);
+            l.CounterRate = Mathf.Clamp(WiiSwordplay.CounterAt(l.WiiRank) * 0.75f * o.Counter, 0f, 0.85f);
+            l.FeintShare = WiiSwordplay.FeintAt(l.WiiRank) * 0.5f * o.Feint;
+            l.RetryShare = WiiSwordplay.RetryAt(l.WiiRank);
+            l.Recoil = Lerp(0.85f, 0.5f, s);
             l.ComboChance = Mathf.Clamp(Lerp(0.05f, 0.38f, s) * o.Combo, 0f, 0.75f);
             l.Track = Lerp(0.3f, 0.72f, s);
             l.AimError = Lerp(0.06f, 0.015f, s);
@@ -155,6 +177,7 @@ namespace MoveIt.Games.Sword
             l.StrikeTime = 0.2f;
             l.PushOnHero = l.PushOnFoe = 0.28f;
             l.Staggered = 0.9f;
+            l.Recoil = 0.6f;
             l.DizzyTime = 1.2f;
             Rules(l, difficulty);
             return l;
@@ -178,6 +201,7 @@ namespace MoveIt.Games.Sword
                     l.PowerClash = 0.08f;
                     l.SuperPush = 1.0f;
                     l.RoundSeconds = 50f;
+                    l.SlowPush = 0.95f;
                     break;
                 case SwordDifficulty.Medium:
                     l.DefenceWindow = 0.2f;
@@ -193,6 +217,7 @@ namespace MoveIt.Games.Sword
                     l.PowerClash = 0.06f;
                     l.SuperPush = 0.9f;
                     l.RoundSeconds = 45f;
+                    l.SlowPush = 0.85f;
                     break;
                 default:
                     l.DefenceWindow = 0.12f;
@@ -208,6 +233,7 @@ namespace MoveIt.Games.Sword
                     l.PowerClash = 0.05f;
                     l.SuperPush = 0.8f;
                     l.RoundSeconds = 45f;
+                    l.SlowPush = 0.8f;
                     break;
             }
         }
@@ -237,8 +263,21 @@ namespace MoveIt.Games.Sword
             _ => 1f,
         };
 
-        /// <summary>A player's cut swung harder pushes more: a swing seen at 3 torso lengths a second is a plain one, up to
-        /// 9 a hard one (+25 %).</summary>
-        public static float SpeedBonus(float speed) => 0.95f + 0.3f * Mathf.Clamp01((speed - 3f) / 6f);
+        /// <summary>A player's cut swung harder pushes more (Wii pushes by the sword's own speed): from <see cref="SlowPush"/>
+        /// for a swing seen at 3 torso lengths a second up to 1.25 for one at 9.</summary>
+        public float SpeedBonus(float speed) => SlowPush + (1.25f - SlowPush) * Mathf.Clamp01((speed - 3f) / 6f);
+
+        /// <summary>A cut's class by how fast the camera saw it (torso lengths a second), after Wii's three hit classes (its
+        /// sword speeds under 8, under 13, above: the same 1 : 1.6 step here).</summary>
+        public const float SmallBelow = 4f, BigFrom = 6.5f;
+
+        public static HitClass ClassOf(float speed) => speed < SmallBelow ? HitClass.Small : speed < BigFrom ? HitClass.Medium : HitClass.Big;
+
+        /// <summary>How long a cut of class <paramref name="c"/> makes its target flinch (s): Wii's biggest class adds a
+        /// quarter second (its 15 frames) and knocks the body round.</summary>
+        public static float HurtOf(HitClass c) => c switch { HitClass.Small => 0.25f, HitClass.Big => 0.6f, _ => 0.35f };
     }
+
+    /// <summary>How hard a cut landed (Wii Sports Resort's three hit classes: each its own flinch, sound, spark and shake).</summary>
+    public enum HitClass { Small, Medium, Big }
 }

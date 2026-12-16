@@ -76,6 +76,8 @@ namespace MoveIt.Games.Sword
         public float Defense = 1f, Counter = 1f;
         /// <summary>Of its defences, the share that are sidesteps rather than blocks.</summary>
         public float Slip = 0.3f;
+        /// <summary>How often it feints, against its rank's (<see cref="SwordLevel.FeintShare"/>).</summary>
+        public float Feint = 1f;
         /// <summary>It hides behind its shield after this many cuts in a row (0 = the level's own).</summary>
         public int CoverAfter;
         /// <summary>Its ordinary cuts and how often each (relative).</summary>

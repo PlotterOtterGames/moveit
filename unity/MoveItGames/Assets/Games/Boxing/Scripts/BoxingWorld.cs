@@ -14,6 +14,9 @@ namespace MoveIt.Games.Boxing
     public sealed class BoxingArt
     {
         [Tooltip("Boxing.fbx: the boxers' gloves, the champions' belt.")] public Mesh glove, belt;
+        [Tooltip("Boxing.fbx: the trainings' sandbag and the coach's focus mitt.")] public Mesh bag, mitt;
+        [Tooltip("Boxing.fbx: the dodging drill's balls, in BallKind's order (ping-pong, tennis, baseball, golf, bowling).")]
+        public Mesh[] balls;
         [Tooltip("Arena.fbx: every stage's pieces and rings (art/boxing/arena.py).")] public Mesh[] kit;
         [Tooltip("arena_seats_<stage>.txt: the crowd's seats (gym, roof).")] public TextAsset[] seats;
         [Tooltip("Tundu/Athlete: the gloves, the belt, coloured by region.")] public Material athlete;

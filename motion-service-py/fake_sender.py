@@ -26,6 +26,9 @@ Scripts:
     sword_duo  Shpata! for two (SwordGameTests chooses versus or together first): both calibrate and raise their hands,
            then by turns one cuts while the other holds the shield that stops it, a chop and a slash together, both lean;
            --alternate as on the box
+    sword_slice  Shpata!'s Speed Slice: calibrates, both hands up (the map's start), the sword ready, then a cut every 3 s
+           (its fast part 1.1 s into each): left, right, down, down-left, down-right, eight times round. Wind-ups and the
+           ways back slow (no cuts)
     brawl  Fluturo!: fists up, then jabs left and right without a break (~3 a second) for 2.5 minutes, stepping side
            to side (a long run through rushes and clashes)
     fly    Fluturo!: hands up, fists up in the countdown, then jabs straight at the camera (right, left), flies left and
@@ -253,6 +256,17 @@ SWORD_DUO = [  # Shpata! for two: SwordGameTests chooses versus or together befo
         ("both LEAN (player 1 left, player 2 right)", 1.0,
          (dict(SWORD_READY_POSE, x=0.3), dict(SWORD_READY_POSE, x=-0.3))),
         ("back", 0.8, (SWORD_READY_POSE, SWORD_READY_POSE)))],
+]
+SWORD_SLICE = [  # Shpata!'s Speed Slice (2026-12-08): a cut every 3 s, each way in turn (SwordGameTests times the arrows to it)
+    ("idle (calibration)", 2.5, IDLE),
+    *START,
+    ("the sword ready", 2.0, dict(IDLE, arm="sword_raise")),
+    *[seg for _ in range(8) for seg in (
+        ("SLICE LEFT (the sword across to the screen's left)", 3.0, dict(IDLE, arm="slice_left")),
+        ("SLICE RIGHT (a backhand to the screen's right)", 3.0, dict(IDLE, arm="slice_right")),
+        ("SLICE DOWN (a chop)", 3.0, dict(IDLE, arm="slice_down")),
+        ("SLICE DOWN-LEFT (from high on the right)", 3.0, dict(IDLE, arm="slice_down_left")),
+        ("SLICE DOWN-RIGHT (from high on the left)", 3.0, dict(IDLE, arm="slice_down_right")))],
 ]
 GUARD = dict(IDLE, arm="guard")   # both fists up by the chin, like a boxer (raising them may count as a punch)
 FLY = [  # Fluturo!: fists up in the countdown, then jabs straight at the camera (only world joints show them), flying
@@ -542,7 +556,8 @@ FAIRY_DUO = [  # two fairies side by side: FairyGameTests chooses two players be
         ("player 1's WAND down the LEFT bolt, player 2's down the RIGHT", 4.0, (dict(IDLE, arm="wand_bolt_left"), dict(IDLE, arm="wand_bolt_right"))),
         ("both rest", 1.2, (IDLE, IDLE)))],
 ]
-BOX = [  # Superboks!: a boxer's moves in a loop (the map's start: both hands up)
+BOX = [  # Superboks!: a boxer's moves in a loop (the map's start: both hands up); since 2026-12-12 also a glove lowered to
+         # cover the belly while the other hand jabs (each glove the hand's own)
     ("idle (calibration)", 2.5, IDLE),
     *START,
     ("the intro, fists up", 4.6, dict(IDLE, arm="raise_guard")),
@@ -550,6 +565,8 @@ BOX = [  # Superboks!: a boxer's moves in a loop (the map's start: both hands up
         ("JAB RIGHT", 1.1, dict(IDLE, arm="guard_jab_right")),
         ("JAB LEFT", 1.1, dict(IDLE, arm="guard_jab_left")),
         ("GUARD held", 1.4, GUARD),
+        ("RIGHT GLOVE LOW (the body's right covered), a LEFT JAB from it", 2.4, dict(IDLE, arm="guard_low_right_jab_left")),
+        ("LEFT GLOVE LOW (the body's left covered), a RIGHT JAB from it", 2.4, dict(IDLE, arm="guard_low_left_jab_right")),
         ("DODGE LEFT (a step)", 1.0, dict(GUARD, x=0.34)),
         ("back", 0.6, GUARD),
         ("UPPERCUT RIGHT", 1.2, dict(IDLE, arm="guard_upper_right")),
@@ -564,7 +581,7 @@ BOX = [  # Superboks!: a boxer's moves in a loop (the map's start: both hands up
         ("guard", 1.0, GUARD))],
 ]
 SCRIPTS = {"basic": BASIC, "bowl": BOWL, "slash": SLASH, "idle": IDLE_FIDGET, "dropout": DROPOUT, "jumps": JUMPS,
-           "runner": RUNNER, "paint": PAINT, "paint2": PAINT2, "paint_page": PAINT_PAGE, "sword": SWORD, "sword_duo": SWORD_DUO, "fly": FLY, "turns": TURNS, "brawl": BRAWL, "dress": DRESS,
+           "runner": RUNNER, "paint": PAINT, "paint2": PAINT2, "paint_page": PAINT_PAGE, "sword": SWORD, "sword_duo": SWORD_DUO, "sword_slice": SWORD_SLICE, "fly": FLY, "turns": TURNS, "brawl": BRAWL, "dress": DRESS,
            "runway": RUNWAY, "turn": TURN, "tennis": TENNIS, "tennis_move": TENNIS_MOVE, "place": PLACE,
            "sp_run": SP_RUN, "sp_kick": SP_KICK, "tennis_duo": TENNIS_DUO,
            "tennis_flick": TENNIS_FLICK, "volley": VOLLEY, "volley_duo": VOLLEY_DUO, "kart": KART,
@@ -854,6 +871,23 @@ def guard_punch(side, to_wrist, to_elbow, extend=0.15, fold=False):
     return both(arm, guard_hold(other))
 
 
+def low_guard_jab(low, seconds=2.4):
+    """Superboks!'s mixed guard: the `low` side's fist lowered slowly to the belly (the body on that side covered), the
+    other fist up by the chin jabs at the camera from it, then the low fist comes back up to the chin slowly (slow moves:
+    no punches)."""
+    high = "left" if low == "right" else "right"
+    sx = STAND[f"{low}_shoulder"][0]
+    inward = -1 if sx > 0 else 1
+    belly_w, belly_e = (sx + inward * 0.08, 1.18, -0.25), (sx - inward * 0.03, 1.12, -0.06)
+    w, e = guard_pose(low)
+    lowered = arm_keys(low, [(0, w, e), (0.6, belly_w, belly_e), (1.75, belly_w, belly_e), (2.35, w, e)])
+    hw, he = guard_pose(high)
+    hx = STAND[f"{high}_shoulder"][0]
+    to_w, to_e = (hx * 0.9, 1.44, -0.60), (hx * 0.95, 1.43, -0.30)
+    jab = arm_keys(high, [(0, hw, he), (0.9, hw, he), (1.05, to_w, to_e), (1.15, to_w, to_e), (1.45, hw, he)])
+    return both(lowered, jab)
+
+
 def slerp(a, b, k):
     """Turns vector a into b by k (0..1) along the arc between them, its length going from |a| to |b|."""
     la, lb = math.sqrt(sum(x * x for x in a)), math.sqrt(sum(x * x for x in b))
@@ -980,6 +1014,12 @@ ARM_MOTIONS = {"bowl": bowl_arm, "swipe": swipe_arm, "scratch": scratch_arm, "cr
                "shield_up": shield((0.06, 1.92, -0.22), (0.26, 1.70, -0.10)),
                "shield_front": shield((0.02, 1.36, -0.42), (0.24, 1.20, -0.20)),
                "sword_arms_up": sword_arms_up(),
+               # Speed Slice (2026-12-08): each way on the screen (a mirror: x > 0 is the screen's left), from the ready
+               "slice_left": slash((-0.60, 1.55, -0.30), (0.30, 1.30, -0.40)),
+               "slice_right": slash((0.22, 1.58, -0.28), (-0.62, 1.30, -0.40)),
+               "slice_down": chop(wind=0.98),   # its cut at 1.1 s, as the slashes'
+               "slice_down_left": slash((-0.45, 1.78, -0.22), (0.25, 1.02, -0.42)),
+               "slice_down_right": slash((0.18, 1.78, -0.22), (-0.58, 1.02, -0.42)),
                # Fluturo! (arm length 0.6 m: a straight arm is shoulder + 0.6 m)
                "jab_right": punch("right", (-0.17, 1.44, -0.60), (-0.18, 1.43, -0.30)),
                "jab_left": punch("left", (0.17, 1.44, -0.60), (0.18, 1.43, -0.30)),
@@ -999,6 +1039,10 @@ ARM_MOTIONS = {"bowl": bowl_arm, "swipe": swipe_arm, "scratch": scratch_arm, "cr
                                                             (1.1, *guard_pose("right"))]),
                                          guard_hold("left")),
                "guard_body_left": guard_punch("left", (0.12, 1.06, -0.58), (0.20, 1.12, -0.28), extend=0.18),
+               # Superboks! (2026-12-12: each glove the hand's own): one glove lowered slowly to cover the belly on its
+               # side, a jab with the other hand from that guard, the glove back up slowly
+               "guard_low_right_jab_left": low_guard_jab("right"),
+               "guard_low_left_jab_right": low_guard_jab("left"),
                # a right hook: the fist cocked out to the side (slowly), then swung across in front of the face to the
                # other side, the elbow bent, and back to the guard
                "guard_hook_in_right": both(arm_keys("right", [(0, *guard_pose("right")), (0.2, *guard_pose("right")),

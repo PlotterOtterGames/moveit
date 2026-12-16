@@ -20,6 +20,9 @@ namespace MoveIt.Games.Boxing
         public Vector2 Direction;
         public float Extension;
         public char Rule;
+        /// <summary>The screen's side the punch goes down (-1 left, 1 right): where the glove is heading, its own hand's
+        /// side when it stays near the middle (a left hand thrown across lands on the right).</summary>
+        public int Side;
     }
 
     /// <summary>
@@ -31,9 +34,8 @@ namespace MoveIt.Games.Boxing
     /// straightening in 3D) fed with a median of three of each joint, so a one-frame glitch is never a punch. Its kind
     /// from the fist's way: up = an uppercut, across toward the other side = a hook, else straight; at the body when the
     /// fist is low (<see cref="BodyBelow"/>). Both fists going up together is raising the arms, no punch.</item>
-    /// <item><b>The guard</b>: both wrists in front of the face (from just under the shoulders' line to above the head,
-    /// near the middle), the arms bent (in 3D when the camera sends world joints): held <see cref="PoseSamples"/>
-    /// samples.</item>
+    /// <item><b>The gloves</b>: each its own hand, read Wii's way (<see cref="GloveTracker"/>): the face, the body or
+    /// nothing, a glove raised at once, lowered only once the camera says so a few samples running.</item>
     /// <item><b>Leaning</b> to a side: the shoulders' middle out over the hips (a lean) or away from where it stands (a
     /// step), with a gap between on and off; <b>ducking</b>: the shoulders lower than where they stand. Where it stands
     /// follows the player slowly (quickly while they are neither leaning nor ducking), so stepping to a new place isn't a
@@ -51,9 +53,6 @@ namespace MoveIt.Games.Boxing
         public float ShiftOn = 0.32f, ShiftOff = 0.18f;
         /// <summary>A duck: the shoulders this far below where they stand (on, off).</summary>
         public float DuckOn = 0.28f, DuckOff = 0.16f;
-        /// <summary>The guard: both wrists between these heights relative to the shoulders' line, within
-        /// <see cref="GuardAcross"/> of their middle, the arms bent (straightness under <see cref="GuardBent"/>).</summary>
-        public float GuardLow = -0.32f, GuardHigh = 0.85f, GuardAcross = 0.7f, GuardBent = 0.86f;
         /// <summary>Both arms up: both wrists this far above the shoulders' line.</summary>
         public float ArmsUpAbove = 0.75f;
         /// <summary>A pose counts once seen in this many samples in a row (after the median).</summary>
@@ -72,6 +71,10 @@ namespace MoveIt.Games.Boxing
         public float StraightExtension = 1.4f;
         /// <summary>An uppercut's arm straightens slower than this (straightness a second).</summary>
         public float UpperMaxExtension = 2.2f;
+        /// <summary>A punch read as an uppercut with its arm folding this fast (straightness a second, world joints) may be
+        /// a glove brought up quickly into the guard: it counts (forgiving), but it doesn't take that glove out of the
+        /// guard (2026-12-12).</summary>
+        public float RaiseFold = -0.3f;
         /// <summary>A punch must be carried by more than one step: no step of the last three more than this share of their
         /// sum (a glitch is all in one step; the median of three lets one of two frames through).</summary>
         public float MaxStepShare = 0.72f;
@@ -95,7 +98,7 @@ namespace MoveIt.Games.Boxing
 
         bool _based;
         float _torso, _baseX, _baseY;
-        int _guardRun, _upRun;
+        int _upRun;
         double _lastAt = double.NegativeInfinity;
 
         /// <summary>The pose now (counted) and its continuous parts (for drawing): how far leaned (-1..1 of a full lean,
@@ -109,6 +112,21 @@ namespace MoveIt.Games.Boxing
         /// <summary>The wrists relative to the shoulders' middle (torso lengths, x = the screen's right, y up), median.</summary>
         public Vector2 LeftWrist { get; private set; }
         public Vector2 RightWrist { get; private set; }
+        /// <summary>
+        /// Where each glove is drawn (2026-12-14: Wii's way, <see cref="GloveTracker"/>): each hand's point (the median of
+        /// three of the wrist, carried on along the arm from its shoulder as if the arm were <see cref="ArmLonger"/> longer:
+        /// <c>Body.HandPoint</c>'s point, toward the hand's middle) in the fight's metres against the shoulders' middle
+        /// (<see cref="MetresPerTorso"/>), trusted only for moves a hand can make, kept in its hold's band and pulled toward
+        /// the hold's place. The rules see each glove at its hold's own place (<see cref="HeroPose.LeftGlove"/>).
+        /// </summary>
+        public Vector2 LeftGlove => _gloves[0].Target;
+        public Vector2 RightGlove => _gloves[1].Target;
+        /// <summary>The hands' points as the camera gave them (after the median; the 2026-12-12 gloves were drawn there).</summary>
+        public Vector2 LeftHand { get; private set; } = HeroPose.LoosePlace(-1);
+        public Vector2 RightHand { get; private set; } = HeroPose.LoosePlace(1);
+        public GloveTracker Glove(int side) => _gloves[side < 0 ? 0 : 1];
+        readonly GloveTracker[] _gloves = { new GloveTracker(-1), new GloveTracker(1) };
+        public float ArmLonger = 0.1f;
         /// <summary>Every move up to this capture time has been reported.</summary>
         public double Settled { get; private set; } = double.NegativeInfinity;
         /// <summary>Torso length (picture units) the moves are measured in.</summary>
@@ -117,6 +135,10 @@ namespace MoveIt.Games.Boxing
         public int RaisesIgnored { get; private set; }
         /// <summary>Punches dropped as the pose model's glitches (a jump in one step).</summary>
         public int GlitchesIgnored { get; private set; }
+
+        /// <summary>A punching glove is out (guards nothing) this long after the punch is seen (s): a punch's way out and
+        /// back (Wii's clip: out in 0.1 s, held, back in 0.33 s).</summary>
+        public const float OutSeconds = 0.4f;
 
         /// <summary>A pending punch is real if the hand's next step goes on the same way by at least this share of the
         /// step it was seen on.</summary>
@@ -155,6 +177,7 @@ namespace MoveIt.Games.Boxing
         int _history;
         readonly Pending[] _pending = new Pending[2];
         readonly double[] _lastPunch = { double.NegativeInfinity, double.NegativeInfinity };
+        readonly double[] _outUntil = { double.NegativeInfinity, double.NegativeInfinity };
         readonly bool[] _lastDown = new bool[2];
         readonly Vector2[] _from = new Vector2[2];
 
@@ -163,10 +186,13 @@ namespace MoveIt.Games.Boxing
             _punch.Reset();
             _count = 0;
             _based = false;
-            _guardRun = _upRun = 0;
+            _upRun = 0;
             _history = 0;
             _pending[0] = _pending[1] = default;
             _lastPunch[0] = _lastPunch[1] = double.NegativeInfinity;
+            _outUntil[0] = _outUntil[1] = double.NegativeInfinity;
+            _gloves[0].Reset();
+            _gloves[1].Reset();
             Pose = default;
             LeanAmount = DuckAmount = 0f;
             Settled = double.NegativeInfinity;
@@ -283,15 +309,20 @@ namespace MoveIt.Games.Boxing
             var rw = ((Vector2)_mp[(int)Joint.RightWrist] - shoulders) / T;
             LeftWrist = lw;
             RightWrist = rw;
+            // the gloves: each hand's point (the wrist carried on along the arm), read Wii's way (GloveTracker: trusted
+            // only for moves a hand can make, held in a hold, a punch's way out and back ignored)
+            LeftHand = (sl + ((Vector2)_mp[(int)Joint.LeftWrist] - sl) * (1f + ArmLonger) - shoulders) / T * MetresPerTorso;
+            RightHand = (sr + ((Vector2)_mp[(int)Joint.RightWrist] - sr) * (1f + ArmLonger) - shoulders) / T * MetresPerTorso;
+            bool leftOut = at < _outUntil[0], rightOut = at < _outUntil[1];
+            _gloves[0].Sample(LeftHand, _mv[(int)Joint.LeftWrist], leftOut);
+            _gloves[1].Sample(RightHand, _mv[(int)Joint.RightWrist], rightOut);
             bool wristsSeen = _mv[(int)Joint.LeftWrist] >= PoseVisibility && _mv[(int)Joint.RightWrist] >= PoseVisibility;
-            bool guard = wristsSeen && Guards(lw, true, hasWorld) && Guards(rw, false, hasWorld);
             bool up = wristsSeen && lw.y >= ArmsUpAbove && rw.y >= ArmsUpAbove;
-            _guardRun = guard ? _guardRun + 1 : 0;
             _upRun = up ? _upRun + 1 : 0;
 
             Pose = new HeroPose
             {
-                Guard = _guardRun >= PoseSamples,
+                Guard = !leftOut && !rightOut && _gloves[0].Hold == GloveHold.Face && _gloves[1].Hold == GloveHold.Face,
                 Lean = side,
                 Duck = duck,
                 ArmsUp = _upRun >= PoseSamples + 1,
@@ -300,6 +331,9 @@ namespace MoveIt.Games.Boxing
                 HeadX = shift * MetresPerTorso,
                 HeadDrop = Mathf.Max(0f, drop) * MetresPerTorso,
                 BodyX = (shift - tilt) * MetresPerTorso,
+                // the rules see each glove at its hold's place: a hold changes only as the glove's reader allows
+                LeftGlove = _gloves[0].RulePlace, RightGlove = _gloves[1].RulePlace, GlovesSeen = true,
+                LeftOut = leftOut, RightOut = rightOut,
             };
 
             // punches, on the medians
@@ -373,7 +407,7 @@ namespace MoveIt.Games.Boxing
                     var punch = new BoutPunch
                     {
                         Time = at, Right = info.RightHand, Blow = blow, Body = blow != Blow.Uppercut && wrist.y <= BodyBelow, Speed = info.Speed,
-                        Direction = info.Direction, Extension = info.Extension, Rule = 'P',
+                        Direction = info.Direction, Extension = info.Extension, Rule = 'P', Side = SideOf(wrist, info.Direction, info.RightHand),
                     };
                     seenNow[h] = true;
                     // a punch seen with the arm straightening fast is checked on that (a jab barely moves in the picture)
@@ -406,24 +440,25 @@ namespace MoveIt.Games.Boxing
                     var punch = new BoutPunch
                     {
                         Time = at, Right = h == 1, Blow = Blow.Straight, Body = true, Speed = speed, Direction = move.normalized,
-                        Extension = straighten / span, Rule = 'D',
+                        Extension = straighten / span, Rule = 'D', Side = SideOf(h == 1 ? rw : lw, move.normalized, h == 1),
                     };
                     if (Carried(h, false)) Emit(punch, punches, true);
                     else _pending[h] = PendingOf(h, punch, false, true);
                 }
             Settled = at;
-
-            bool Guards(Vector2 wrist, bool left, bool world)
-            {
-                if (wrist.y < GuardLow || wrist.y > GuardHigh || Mathf.Abs(wrist.x) > GuardAcross) return false;
-                if (!world) return true;
-                var s = _mw[(int)(left ? Joint.LeftShoulder : Joint.RightShoulder)];
-                var e = _mw[(int)(left ? Joint.LeftElbow : Joint.RightElbow)];
-                var w = _mw[(int)(left ? Joint.LeftWrist : Joint.RightWrist)];
-                float bones = Vector3.Distance(s, e) + Vector3.Distance(e, w);
-                return bones < 1e-4f || Vector3.Distance(s, w) / bones < GuardBent;
-            }
         }
+
+        /// <summary>A punch's lane: where the fist is heading (its place a little further along its way, torso lengths
+        /// from the shoulders' middle), past <see cref="LaneMiddle"/> to a side that side, else its own hand's side.</summary>
+        int SideOf(Vector2 wrist, Vector2 direction, bool right)
+        {
+            float x = wrist.x + direction.x * 0.3f;
+            if (Mathf.Abs(x) < LaneMiddle) return right ? 1 : -1;
+            return x > 0f ? 1 : -1;
+        }
+
+        /// <summary>A fist heading within this of the middle (torso lengths) goes down its own hand's side.</summary>
+        public float LaneMiddle = 0.12f;
 
         /// <summary>A real move is carried by more than one sample: the last three steps of hand <paramref name="h"/> (in
         /// the picture, or of the arm's straightening) aren't all in one of them. A punch
@@ -476,6 +511,8 @@ namespace MoveIt.Games.Boxing
         {
             int h = punch.Right ? 1 : 0;
             _lastPunch[h] = punch.Time;
+            bool raised = punch.Blow == Blow.Uppercut && punch.Extension <= RaiseFold;
+            if (!raised) _outUntil[h] = punch.Time + OutSeconds;
             _lastDown[h] = down;
             _from[h] = _rel[h, Math.Min(3, _history - 1)];
             punches?.Add(punch);

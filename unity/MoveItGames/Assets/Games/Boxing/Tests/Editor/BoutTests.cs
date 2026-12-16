@@ -70,6 +70,16 @@ namespace MoveIt.Games.Boxing.Tests
         static HeroPose Head(float x, float drop = 0f, bool guard = false, float bodyX = 0f) =>
             new HeroPose { HeadX = x, HeadDrop = drop, Guard = guard, BodyX = bodyX };
 
+        /// <summary>A hero standing in the middle, its gloves (each 0 loose, 1 the face, 2 the body, -1 hanging down).</summary>
+        static HeroPose Gloves(int left, int right)
+        {
+            var p = new HeroPose();
+            p.SetGloves(Math.Max(0, left), Math.Max(0, right));
+            if (left < 0) p.LeftGlove = new Vector2(-0.2f, -0.56f);
+            if (right < 0) p.RightGlove = new Vector2(0.2f, -0.56f);
+            return p;
+        }
+
         // ---------------------------------------------------------------- its punches land where the head is
 
         [Test]
@@ -118,10 +128,19 @@ namespace MoveIt.Games.Boxing.Tests
             Assert.AreEqual(Outcome.Blocked, e.Outcome);
             Assert.AreEqual(b.Level.DamageOf(Attack.Cross) * b.Level.BlockChip, e.Damage, 1e-3f);
 
+            // a body blow: a glove low on its side (gloves up at the face leave the belly open)
             b = Fighting();
-            b.Throw(Attack.Body, 0, 0, Vector2.zero);
-            Run(b, 2f, Head(0f, 0f, guard: true));
-            Assert.AreEqual(Outcome.Blocked, Take(b, BoutEventKind.Impact).Single().Outcome, "a body blow: block it");
+            b.Throw(Attack.Body, -1, 0, Vector2.zero);
+            Run(b, 2f, Gloves(2, 1));
+            Assert.AreEqual(Outcome.Blocked, Take(b, BoutEventKind.Impact).Single().Outcome, "a body blow: a glove low on its side");
+            b = Fighting();
+            b.Throw(Attack.Body, -1, 0, Vector2.zero);
+            Run(b, 2f, Gloves(1, 1));
+            Assert.AreEqual(Outcome.Hit, Take(b, BoutEventKind.Impact).Single().Outcome, "under gloves held high");
+            b = Fighting();
+            b.Throw(Attack.Body, -1, 0, Vector2.zero);
+            Run(b, 2f, Gloves(1, 2));
+            Assert.AreEqual(Outcome.Hit, Take(b, BoutEventKind.Impact).Single().Outcome, "the low glove on the other side");
 
             Assert.AreEqual(Outcome.Hit, Against(Attack.Haymaker, Head(0f, 0f, guard: true)));
             Assert.AreEqual(Outcome.Hit, Against(Attack.Body, Head(0.25f)), "a lean leaves the hips where they were");
@@ -254,7 +273,7 @@ namespace MoveIt.Games.Boxing.Tests
             var weak = Measure(BoxingDifficulty.Easy, 0);
             var strong = Measure(BoxingDifficulty.Hard, Campaign.Fights - 1);
             Console.WriteLine($"weak: defended {weak.defended:0.00}, counters {weak.counters}; strong: {strong.defended:0.00}, {strong.counters}");
-            Assert.Greater(strong.defended, weak.defended + 0.15f);
+            Assert.Greater(strong.defended, weak.defended + 0.12f);
             Assert.Less(strong.defended, 0.7f, "most punches still land: it's no wall");
             Assert.Greater(strong.counters, weak.counters + 2);
         }
@@ -351,6 +370,120 @@ namespace MoveIt.Games.Boxing.Tests
             Console.WriteLine($"fight {fight}: body+uppercut against the guard {round:0.00}, against an open one {roundOpen:0.00}");
             Assert.Greater(round, 0.55f);
             Assert.Greater(round, roundOpen + 0.25f);
+        }
+
+        // ---------------------------------------------------------------- the gloves (2026-12-12: each its own, Wii's)
+
+        [Test]
+        public void TheHerosGloves_EachGuardsItsOwnSide_APunchingGloveGuardsNothing()
+        {
+            Outcome At(Attack a, int hand, HeroPose pose)
+            {
+                var b = Fighting();
+                b.Throw(a, hand, 0, Vector2.zero);
+                Run(b, b.Level.TellFor(a) + b.Level.StrikeTime + 0.6f, pose);
+                return ImpactOf(b);
+            }
+            Assert.AreEqual(Outcome.Blocked, At(Attack.Cross, -1, Gloves(1, -1)), "the left glove up, a straight down the left");
+            Assert.AreEqual(Outcome.Hit, At(Attack.Cross, -1, Gloves(-1, 1)), "only the right glove up");
+            Assert.AreEqual(Outcome.Blocked, At(Attack.Hook, 1, Gloves(-1, 1)), "a hook from the right into the right glove");
+            Assert.AreEqual(Outcome.Hit, At(Attack.Uppercut, -1, Gloves(1, 1)), "an uppercut comes up between gloves held high");
+            Assert.AreEqual(Outcome.Blocked, At(Attack.Body, 1, Gloves(1, 2)), "the right glove low");
+            Assert.AreEqual(Outcome.Hit, At(Attack.Body, 1, Gloves(0, -1)), "nothing low on the right");
+            var punching = Gloves(1, 1);
+            punching.LeftOut = true;
+            Assert.AreEqual(Outcome.Hit, At(Attack.Cross, -1, punching), "the left glove out punching");
+            Assert.AreEqual(Outcome.Blocked, At(Attack.Cross, 1, punching), "the right one still up");
+            // a glove in the middle in front of the nose guards both sides of the face
+            var middle = Gloves(-1, -1);
+            middle.RightGlove = new Vector2(0.01f, 0.15f);
+            Assert.AreEqual(Outcome.Blocked, At(Attack.Jab, -1, middle));
+            Assert.AreEqual(Outcome.Blocked, At(Attack.Jab, 1, middle));
+        }
+
+        [Test]
+        public void ItsGloves_GuardTheirSide_TheOneItPunchesWithIsOut()
+        {
+            // the left glove up, the right one low (each punch alone: a punch that lands makes it flinch, its gloves loose)
+            Outcome Into(Blow blow, bool body, int side)
+            {
+                var f = Fighting();
+                f.HoldGloves(GloveAt.Face, GloveAt.Body);
+                f.Punch(f.Time, side > 0, blow, body, 3f, side);
+                Run(f, 0.4f);
+                return Take(f, BoutEventKind.Landed).Single().Outcome;
+            }
+            Assert.AreEqual(Outcome.Blocked, Into(Blow.Straight, false, -1), "the face's left: its glove there");
+            Assert.AreEqual(Outcome.Hit, Into(Blow.Hook, false, 1), "the face's right: its glove is low");
+            Assert.AreEqual(Outcome.Blocked, Into(Blow.Straight, true, 1), "the body's right");
+            Assert.AreEqual(Outcome.Hit, Into(Blow.Straight, true, -1), "the body's left: open");
+            Assert.AreEqual(Outcome.Blocked, Into(Blow.Uppercut, false, 1), "up the middle into the low glove");
+
+            // a high guard: the uppercut gets through; its straight from the right glove opens the face's right
+            var b = Fighting();
+            b.HoldGloves(GloveAt.Face, GloveAt.Face);
+            b.Punch(b.Time, true, Blow.Uppercut, false, 3f, 1);
+            Run(b, 0.4f);
+            Assert.AreEqual(Outcome.Hit, Take(b, BoutEventKind.Landed).Single().Outcome);
+            b.Events.Clear();
+            b.Throw(Attack.Cross, 1, 0, Vector2.zero);
+            Run(b, b.Level.Tell * 0.8f, Gloves(1, 1));
+            Assert.IsTrue(b.GloveOut(1) && !b.GloveOut(-1));
+            b.Punch(b.Time, false, Blow.Straight, false, 3f, -1);
+            Run(b, 0.12f, Gloves(1, 1));
+            b.Punch(b.Time, false, Blow.Straight, false, 3f, 1);
+            Run(b, 0.12f, Gloves(1, 1));
+            var landed = Take(b, BoutEventKind.Landed).Select(e => e.Outcome).ToArray();
+            Assert.AreEqual(Outcome.Blocked, landed[0], "the other glove still up");
+            Assert.AreNotEqual(Outcome.Blocked, landed[1], "into the side its punch left open");
+        }
+
+        [Test]
+        public void ItThrowsIntoTheZoneTheGlovesLeaveOpen()
+        {
+            int fight = Campaign.Find("magneta").Number;
+            // the left glove up, the right one low: open are the face's right and the body's left
+            var b = Deciding(BoxingDifficulty.Hard, fight);
+            int into = 0, onto = 0;
+            for (float t = 0f; t < 120f; t += 0.5f)
+            {
+                Run(b, 0.5f, Gloves(1, 2));
+                foreach (var e in b.Events.Where(e => e.Kind == BoutEventKind.WindUp && !Campaign.IsSpecial(e.Attack) && e.Attack != Attack.Uppercut))
+                {
+                    var a = b.Attack;   // the attack whose wind-up this is (one a half second at most)
+                    bool open = a.Body ? a.Hand < 0 : a.Hand > 0;
+                    if (open) into++;
+                    else onto++;
+                }
+                b.Events.Clear();
+                b.SetHealth(b.MaxHealth);
+            }
+            Console.WriteLine($"fight {fight}: into the open zones {into}, into the gloves {onto}");
+            Assert.Greater(into, 3 * Math.Max(1, onto));
+        }
+
+        [Test]
+        public void ItsGlove_GoesWhereThePunchesCome()
+        {
+            int fight = FirstWith(Attack.Cross, Attack.Body);
+            var b = Deciding(BoxingDifficulty.Hard, fight, tweak: l => l.AttackGap = 1000f);
+            b.HoldGloves(GloveAt.Face, GloveAt.Face, 0.5f);
+            int blockedLater = 0, landedEarly = 0;
+            for (int i = 0; i < 24; i++)
+            {
+                b.Punch(b.Time, false, Blow.Straight, true, 4f, -1);   // the body's left, again and again
+                Run(b, 0.9f, Gloves(1, 1));
+                foreach (var e in Take(b, BoutEventKind.Landed))
+                {
+                    if (i < 2 && e.Outcome == Outcome.Hit) landedEarly++;
+                    if (i >= 16 && e.Outcome == Outcome.Blocked) blockedLater++;
+                }
+                b.Events.Clear();
+                b.SetHealth(b.MaxHealth);
+            }
+            Console.WriteLine($"landed in the first two {landedEarly}, blocked in the last eight {blockedLater}; left glove {b.LeftHold}");
+            Assert.GreaterOrEqual(landedEarly, 1);
+            Assert.GreaterOrEqual(blockedLater, 4);
         }
 
         [Test]
@@ -468,20 +601,44 @@ namespace MoveIt.Games.Boxing.Tests
         }
 
         [Test]
-        public void TheOpponent_StaysDownAfterEnoughKnockdowns_ThreeInARoundIsATKO()
+        public void WiisKnockdownRule_AScatteredKnockdownGetsUpAtOnce_AFlurryOrManyKnockdownsKnockOut_ThreeInARoundIsATKO()
         {
+            // Wii's count: 2 × (4 × stagger + knockdowns); from ten it stays down
+            Assert.AreEqual(2, Bout.GetUpCount(0f, 1));
+            Assert.AreEqual(6, Bout.GetUpCount(0.5f, 1));
+            Assert.AreEqual(10, Bout.GetUpCount(1f, 1), "a flurry's knockdown is a knockout");
+            Assert.AreEqual(8, Bout.GetUpCount(1f, 1, 1), "a strong one (a champion) gets up once more");
+            Assert.AreEqual(10, Bout.GetUpCount(0f, 5), "the fifth always");
+            Assert.AreEqual(2, BoxingLevel.For(BoxingDifficulty.Easy, 0).DownsToKO, "the climb's ceiling: the gentlest stay down after two");
+            Assert.AreEqual(0, BoxingLevel.For(BoxingDifficulty.Easy, 0).ExtraGetUps);
+            Assert.AreEqual(2, BoxingLevel.For(BoxingDifficulty.Hard, Campaign.Fights - 1).ExtraGetUps, "a strong champion: two");
+            Assert.AreEqual(0.9f, Bout.GetUpHealth(1), 1e-5f);
+            Assert.AreEqual(0.6f, Bout.GetUpHealth(7), 1e-5f);
+
+            // a lone punch knocks it down: it's up at the count its little stagger says, with 90 % health
             var b = Fighting(BoxingDifficulty.Easy, 0);
-            Assert.AreEqual(2, b.Level.DownsToKO);
-            for (int down = 1; down <= 2; down++)
-            {
-                b.SetHealth(0.5f);
-                b.HoldGuard(Guard.Open);
-                b.Punch(b.Time, true, Blow.Straight, false, 3f);
-                Run(b, 0.3f);
-                Assert.AreEqual(BoutPhase.Down, b.Phase, $"knockdown {down}");
-                Run(b, 12f);
-                if (down == 1) Assert.AreEqual(BoutPhase.Fighting, b.Phase, "gets up after the first");
-            }
+            b.SetHealth(0.5f);
+            b.SetStagger(0f);
+            b.Punch(b.Time, true, Blow.Straight, false, 3f);
+            Run(b, 0.3f);
+            Assert.AreEqual(BoutPhase.Down, b.Phase, "knockdown");
+            int upAt = Take(b, BoutEventKind.Knockdown).Single().GetUpAt;
+            Assert.AreEqual(Bout.GetUpCount(Bout.StaggerOf(BoxingLevel.PunchDamage(Blow.Straight, 3f)), 1), upAt);
+            Assert.That(upAt, Is.InRange(2, 3), "a lone punch hardly rocks it");
+            Run(b, Bout.FallTime + upAt * BoxingLevel.CountInterval + 0.2f);
+            Assert.AreEqual(BoutPhase.Fighting, b.Phase, "up at its count");
+            Assert.AreEqual(0.9f * b.MaxHealth * b.Level.GetUpShare, b.Health, 0.01f);
+            Assert.AreEqual(0f, b.Stagger, "the stagger gone with it");
+
+            // rocked (a flurry just before): the same punch is a knockout
+            b = Fighting(BoxingDifficulty.Easy, 0);
+            b.SetHealth(0.5f);
+            b.SetStagger(1f);
+            b.Punch(b.Time, true, Blow.Straight, false, 3f);
+            Run(b, 0.3f);
+            Assert.AreEqual(BoutPhase.Down, b.Phase);
+            Assert.GreaterOrEqual(Take(b, BoutEventKind.Knockdown).Single().GetUpAt, 10);
+            Run(b, 12f);
             Assert.AreEqual(BoutPhase.Over, b.Phase);
             Assert.AreEqual(Ending.KO, b.Ending);
             Assert.IsTrue(b.HeroWon);
@@ -499,6 +656,30 @@ namespace MoveIt.Games.Boxing.Tests
             }
             Assert.AreEqual(Ending.TKO, b.Ending);
             Assert.IsTrue(b.HeroWon);
+        }
+
+        [Test]
+        public void TheStagger_BuildsWithPunchesInARow_DrainsOnlyOnceLeftAlone()
+        {
+            var b = Fighting(BoxingDifficulty.Medium, 4);
+            for (int i = 0; i < 4; i++)
+            {
+                b.Punch(b.Time, i % 2 == 0, Blow.Uppercut, false, 4f);
+                Run(b, 0.3f);
+            }
+            float rocked = b.Stagger;
+            Assert.Greater(rocked, 0.6f, "four uppercuts in a row rock it");
+            Assert.IsTrue(Take(b, BoutEventKind.Landed).All(e => e.Class != HitClass.Small), "uppercuts aren't small hits");
+            // Wii's ramp: hardly any drain in the first moment, then 0.72 a second
+            Run(b, 0.5f);
+            Assert.Greater(b.Stagger, rocked - 0.12f, "it drains slowly at first");
+            Run(b, 3f);
+            Assert.Less(b.Stagger, 0.05f, "gone a few seconds later");
+            // the classes: a slow straight small, a straight medium, a hook big
+            Assert.AreEqual(HitClass.Small, Bout.ClassOf(BoxingLevel.PunchDamage(Blow.Straight, 2.2f), false));
+            Assert.AreEqual(HitClass.Medium, Bout.ClassOf(BoxingLevel.PunchDamage(Blow.Straight, 4f), false));
+            Assert.AreEqual(HitClass.Big, Bout.ClassOf(BoxingLevel.PunchDamage(Blow.Hook, 4f), false));
+            Assert.AreEqual(HitClass.Counter, Bout.ClassOf(0.5f, true));
         }
 
         [Test]

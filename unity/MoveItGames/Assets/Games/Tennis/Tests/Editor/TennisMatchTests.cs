@@ -313,9 +313,11 @@ namespace MoveIt.Games.Tennis.Tests
         {
             for (int seed = 1; seed <= 8; seed++)
             {
-                var early = SwingAt(FeedComing(seed), offset: -0.2).Value;
+                // (0.25 s early, 0.15 late: since 2026-12-06 the ball slows on its way, so the window, in metres, lasts a
+                // little longer)
+                var early = SwingAt(FeedComing(seed), offset: -0.25).Value;
                 var onTime = SwingAt(FeedComing(seed), offset: 0.0).Value;
-                var late = SwingAt(FeedComing(seed), offset: 0.12).Value;
+                var late = SwingAt(FeedComing(seed), offset: 0.15).Value;
                 var m = FeedComing(seed);
                 float side = m.Next.Side;
                 // early pulls it across (away from the ball's side), late sends it down the line

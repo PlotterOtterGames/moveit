@@ -52,7 +52,7 @@ namespace MoveIt.EditorTools
             importer.wrapMode = TextureWrapMode.Clamp;
             importer.mipmapEnabled = true;
             importer.filterMode = FilterMode.Bilinear;
-            importer.maxTextureSize = 2048;
+            importer.maxTextureSize = 4096;   // 2048 x 2496 since the lettering (2026-12-07)
             importer.textureCompression = TextureImporterCompression.Uncompressed;
         }
     }

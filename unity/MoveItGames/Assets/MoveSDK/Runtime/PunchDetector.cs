@@ -155,6 +155,9 @@ namespace MoveIt.Motion
         /// <summary>How fast the fist moves relative to its shoulder in the picture right now (torso lengths per second).</summary>
         public float Speed(bool right) => (right ? _right : _left).Speed;
 
+        /// <summary>How fast the arm is straightening right now (its straightness per second; 3D with world joints).</summary>
+        public float Straightening(bool right) => (right ? _right : _left).ReachSpeed;
+
         public void Reset()
         {
             foreach (var h in new[] { _left, _right })

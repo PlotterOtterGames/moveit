@@ -42,7 +42,11 @@ namespace MoveIt.Games.Boxing
 
     /// <summary>Where an opponent holds its gloves while waiting: nothing covered, the head (hit the body, or uppercut
     /// through it), or the body (hit the head).</summary>
-    public enum Guard { Open, High, Low }
+    public enum Guard { Open, High, Low, Mixed }
+
+    /// <summary>Where one of the opponent's gloves is (2026-12-12): hanging down (guarding nothing), up in front of the face
+    /// on its side, or low in front of the body on its side.</summary>
+    public enum GloveAt { Down, Face, Body }
 
     /// <summary>
     /// One opponent: who it is and the one thing it teaches, on top of what its place in the climb makes it

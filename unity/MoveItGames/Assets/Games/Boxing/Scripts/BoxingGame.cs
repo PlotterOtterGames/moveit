@@ -31,7 +31,7 @@ namespace MoveIt.Games.Boxing
     public sealed partial class BoxingGame : MonoBehaviour
     {
         public enum Phase { Waiting, Intro, Fight, Result }
-        enum Row { Fight, Difficulty, Outfit, Gloves }
+        enum Row { Mode, Fight, Difficulty, Outfit, Gloves }
 
         [Header("Scene")]
         [SerializeField] Camera cam;
@@ -52,6 +52,8 @@ namespace MoveIt.Games.Boxing
         public BoxingDifficulty Difficulty => (BoxingDifficulty)_progress.Difficulty;
         public int SelectedFight => _progress.Selected[_progress.Difficulty];
         public BoutMoves Moves => _moves;
+        /// <summary>Tests: where the hero's glove on the screen's <paramref name="side"/> is drawn (world).</summary>
+        public Vector3 HeroGlove(int side) => _hero != null ? _hero.GlovePosition(side < 0 ? 0 : 1) : Vector3.zero;
         public FightReward LastReward { get; private set; }
         /// <summary>Every event of the fight (tests and logs).</summary>
         public event Action<BoutEvent> BoutEvents;
@@ -70,9 +72,27 @@ namespace MoveIt.Games.Boxing
         Portraits _portraits;
         readonly BoutMoves _moves = new BoutMoves();
         readonly List<BoutPunch> _punches = new List<BoutPunch>();
+        /// <summary>The hero's two gloves on the camera's clock (2026-12-12): the moves reader's glitch-free hand points,
+        /// interpolated between camera samples and smoothed a little (Lunapark!'s hands' numbers), so each glove follows its
+        /// hand evenly at the game's frame rate.</summary>
+        readonly HandInterpolator[] _hands =
+        {
+            new HandInterpolator(1f, 4f, 2f) { Margin = 0.5f, MaxExtrapolation = 0.08f },
+            new HandInterpolator(1f, 4f, 2f) { Margin = 0.5f, MaxExtrapolation = 0.08f },
+        };
         double _lastSample;
-        float _phaseTime, _shake, _slowMo = 1f, _slowUntil, _kick;
+        float _phaseTime, _shake, _slowMo = 1f, _slowUntil, _hitStopUntil;
         bool _paused, _ghost;
+        /// <summary>
+        /// Music during the rounds (2026-12-07: off, Wii Sports Boxing plays none: docs/wii-boxing.md). Without it the
+        /// crowd's murmur (<c>box_crowd</c>) fills the rounds, louder as the crowd gets excited (<see cref="_excite"/>:
+        /// clean punches and combos build it, it settles by itself), with a "whoa" for big punches and cheers for combos,
+        /// knockdowns and getting up. "Champion's Corner" plays on the intro and the results; true brings it back in the
+        /// rounds.
+        /// </summary>
+        public static bool FightMusic = false;
+        float _excite, _crowdLevel, _cheerAt = -10f, _oohAt = -10f;
+        AudioSource _crowd;
         Row _row = Row.Fight;
         int _nextRight = 1;
         // keys and the remote: what they hold
@@ -82,10 +102,7 @@ namespace MoveIt.Games.Boxing
         // calls in the middle, popups at the boxers
         readonly List<(string text, string sub, Color colour, float at, float life, int size)> _calls = new List<(string, string, Color, float, float, int)>();
         readonly List<Popup> _popups = new List<Popup>();
-        int _blockedInRow;
-        float _tipUntil, _flashRate, _dodgeFlash, _hurtFlash;
-        string _tip;
-        bool _coverTipShown;
+        float _flashRate;
         readonly System.Random _rng = new System.Random(20261119);
 
         sealed class Popup { public Vector3 World; public string Text; public Color Color; public float Age; }
@@ -123,7 +140,7 @@ namespace MoveIt.Games.Boxing
             _referee = RefereeView.Create(world.transform, BoxingWorld.RingHeight);
             ShowFight(SelectedFight, true);
             SetPhase(Phase.Waiting);
-            GameAudio.PlayMusic("fly");
+            GameAudio.PlayMusic("boxing_map");
         }
 
         void OnDestroy()
@@ -132,6 +149,7 @@ namespace MoveIt.Games.Boxing
             Time.timeScale = 1f;
             _hudBatch?.Dispose();
             _portraits?.Dispose();
+            if (_ghostDepth != null) { Destroy(_ghostDepth); Destroy(_ghostColour); }
         }
 
         void Save()
@@ -141,17 +159,41 @@ namespace MoveIt.Games.Boxing
             PlayerPrefs.Save();
         }
 
-        /// <summary>The hero see-through (from behind, in the fight) or solid (the shots from the front, the map).</summary>
+        /// <summary>The hero see-through (from behind, in the fight) or solid (the shots from the front, the map). Its own
+        /// copies of the ghost's materials (the polish of 2026-12-07): their <c>_GhostHead</c> follows its head, so the hair
+        /// reads as one glassy volume (Shpata!'s fix: the strands' own edges caught the glow, a jellyfish of streaks).</summary>
         void Ghost(bool on)
         {
             if (_hero == null || on == _ghost) return;
             _ghost = on;
-            _hero.SeeThrough(on ? art.ghostDepth : null, on ? art.ghostColour : null, art.cape);
+            if (on && _ghostDepth == null && art.ghostDepth != null && art.ghostColour != null)
+            {
+                _ghostDepth = new Material(art.ghostDepth) { name = "Ghost depth (Superboks!)" };
+                _ghostColour = new Material(art.ghostColour) { name = "Ghost colour (Superboks!)" };
+                // fainter since the camera came close behind it (2026-12-14): mostly its glowing edge, like Wii's Mii,
+                // the opponent clear through its big head
+                _ghostColour.SetFloat("_Alpha", 0.17f);
+            }
+            _hero.SeeThrough(on ? _ghostDepth ?? art.ghostDepth : null, on ? _ghostColour ?? art.ghostColour : null, art.cape);
             if (!on && _hero.Chibi != null) _hero.Chibi.Low = false;
         }
 
+        Material _ghostDepth, _ghostColour;
+
+        /// <summary>The see-through hero's head for its hair's glow (every frame while it's see-through).</summary>
+        void GhostHead()
+        {
+            if (!_ghost || _ghostDepth == null || _hero == null || _hero.Chibi == null) return;
+            var h = _hero.Chibi.HeadPosition;
+            var v = new Vector4(h.x, h.y, h.z, 1f);
+            _ghostDepth.SetVector("_GhostHead", v);
+            _ghostColour.SetVector("_GhostHead", v);
+        }
+
         /// <summary>The hero a little smaller than a stage's opponents: they get stronger, and bigger, up the climb.</summary>
-        public const float HeroSize = 0.88f;
+        /// <summary>The hero's size (the opponents are 1 .. 1.3): a little smaller since 2026-12-14 (0.88 before), so the
+        /// close camera behind it sees the opponent's face over its big head.</summary>
+        public const float HeroSize = 0.78f;
 
         void SetPhase(Phase phase)
         {
@@ -177,6 +219,11 @@ namespace MoveIt.Games.Boxing
                                          BoxingLooks.GloveTable(_progress.Gloves), BoxingLooks.Cape(_progress.Outfit), art.cape);
                 _ghost = false;
                 _hero.transform.localPosition = new Vector3(0f, BoxingWorld.RingHeight, HeroZ);
+                // a punch into a glove that guards its lane lands on that glove (the block you see is the block you get)
+                _hero.AimFor = (side, blow, body) =>
+                    _bout != null && _foe != null && Current == Phase.Fight && _bout.GloveCovers(side, blow, body)
+                        ? _foe.GlovePosition(side > 0 ? 0 : 1) + Vector3.back * (0.05f * _foe.Size)
+                        : (Vector3?)null;
                 _portraits.Forget(0);
             }
             if (_foe == null || _foeId != o.Id)
@@ -202,12 +249,23 @@ namespace MoveIt.Games.Boxing
             float dt = Time.deltaTime;
             _phaseTime += dt;
             ReadBody();
-            switch (Current)
+            UpdateCrowd(dt);
+            GhostHead();
+            // the trainings (BoxingGame.Training.cs) run their own frame
+            if (_drillStage != DrillStage.None) DrillFrame(dt);
+            else switch (Current)
             {
                 case Phase.Waiting:
                     Menu();
-                    if (_phaseTime > 0.6f && (StartPressed() || Autoplay && _phaseTime > 2f) && _progress.Unlocked(Difficulty, SelectedFight)) BeginIntro();
-                    IdleViews(dt);
+                    PerfDrillFromMap();
+                    if (_drillStage != DrillStage.None) break;
+                    if (_phaseTime > 0.6f && (StartPressed() || Autoplay && _phaseTime > 2f))
+                    {
+                        if (DrillChosen) BeginDrill(ChosenDrill);
+                        else if (_progress.Unlocked(Difficulty, SelectedFight)) BeginIntro();
+                    }
+                    if (DrillChosen && _drillStage == DrillStage.None) DrillMapViews(dt);
+                    else IdleViews(dt);
                     break;
                 case Phase.Intro:
                     IdleViews(dt);
@@ -231,7 +289,7 @@ namespace MoveIt.Games.Boxing
                         {
                             ShowFight(SelectedFight, false);
                             SetPhase(Phase.Waiting);
-                            GameAudio.PlayMusic("fly");
+                            GameAudio.PlayMusic("boxing_map");
                         }
                     }
                     break;
@@ -257,7 +315,7 @@ namespace MoveIt.Games.Boxing
         {
             if (RemoteInput.Up || RemoteInput.Down)
             {
-                _row = (Row)(((int)_row + (RemoteInput.Down ? 1 : 3)) % 4);
+                _row = NextRow(RemoteInput.Down ? 1 : -1);
                 GameAudio.Sfx("ui_move", 0.5f);
                 return;
             }
@@ -265,6 +323,9 @@ namespace MoveIt.Games.Boxing
             if (step == 0) return;
             switch (_row)
             {
+                case Row.Mode:
+                    ChangeMode(step);
+                    break;
                 case Row.Fight:
                 {
                     int next = Mathf.Clamp(SelectedFight + step, 0, Campaign.Fights - 1);
@@ -335,11 +396,12 @@ namespace MoveIt.Games.Boxing
             var level = BoxingLevel.For(Difficulty, SelectedFight);
             _bout = new Bout(level, Environment.TickCount);
             _moves.Recenter();
-            _blockedInRow = 0;
-            _coverTipShown = false;
             _slowMo = 1f;
+            _hitStopUntil = 0f;
+            _excite = 0f;
             _overAt = -1f;
             SetPhase(Phase.Fight);
+            if (!FightMusic) GameAudio.StopMusic(1.2f);
             if (_input != null && PlayerGate.State(_input) != GateState.NoService) _input.PreferBody();
             Debug.Log($"[Boxing] Fight {SelectedFight} ({Campaign.Opponent(SelectedFight).Id}) at {Difficulty}, strength {level.Strength:0.00}");
         }
@@ -350,15 +412,16 @@ namespace MoveIt.Games.Boxing
             if (_paused || _bout == null) return;
             if (Autoplay) ReadAutoplay();
             else if (UsingKeys) ReadKeys();
-            float step = dt * (Time.unscaledTime < _slowUntil ? _slowMo : 1f);
+            // a hit-stop holds the fight for a few frames (a punch's weight, after Wii's glove that stays on the target
+            // longer the harder it landed), then Wii's slow motion on a dodge or a knockdown
+            float step = dt * (Time.unscaledTime < _hitStopUntil ? 0.03f : Time.unscaledTime < _slowUntil ? _slowMo : 1f);
             _bout.Step(step);
             foreach (var e in _bout.Events) Handle(e);
             _bout.Events.Clear();
             var pose = CurrentPose();
             float lean = Autoplay || UsingKeys ? Mathf.Clamp(pose.HeadX / HeroPose.KeyMove, -1f, 1f) : _moves.LeanAmount;
             float duck = Autoplay || UsingKeys ? (pose.Duck ? 1f : 0f) : pose.Duck ? 1f : Mathf.Clamp01(_moves.DuckAmount * 0.6f);
-            bool guard = pose.Guard || UsingKeys && Keyboard.current != null && Keyboard.current.upArrowKey.isPressed;
-            _hero.FollowHero(_bout, guard, lean, duck, step);
+            HeroFollow(_bout, pose, lean, duck, step);
             _foe.FollowFoe(_bout, step);
             AimFoe();
             _referee.Follow(_bout, _hero.transform.localPosition, _foe.transform.localPosition, BoxingWorld.RingHeight, step);
@@ -375,6 +438,7 @@ namespace MoveIt.Games.Boxing
             LastReward = _progress.Record(Difficulty, fight, _bout.HeroWon, _bout.Stars);
             Save();
             SetPhase(Phase.Result);
+            if (!FightMusic) GameAudio.PlayMusic("boxing", 1.5f);
             if (_bout.HeroWon)
             {
                 GameAudio.Jingle("jingle_win", 0.3f);
@@ -392,10 +456,9 @@ namespace MoveIt.Games.Boxing
         void IdleViews(float dt)
         {
             var idle = _idle ??= new Bout(BoxingLevel.For(BoxingDifficulty.Easy, 0), 1);
-            bool guard = !UsingKeys && _moves.Pose.Guard;
             float lean = UsingKeys ? 0f : _moves.LeanAmount;
             var showing = Current == Phase.Result && _bout != null ? _bout : idle;
-            _hero.FollowHero(showing, guard, lean, UsingKeys ? 0f : (_moves.Pose.Duck ? 1f : 0f), dt);
+            HeroFollow(showing, UsingKeys ? HeroPose.Keys(false, 0, false) : _moves.Pose, lean, UsingKeys ? 0f : (_moves.Pose.Duck ? 1f : 0f), dt);
             _foe.FollowFoe(showing, dt);
             _foe.transform.localPosition = FoeStand(Campaign.Opponent(SelectedFight));
             _foe.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
@@ -404,13 +467,54 @@ namespace MoveIt.Games.Boxing
         }
 
         Bout _idle;
+        readonly Vector2[] _easedGloves = { HeroPose.FacePlace(-1), HeroPose.FacePlace(1) };
 
-        /// <summary>The opponent's punch flies at where it aimed: the hero's head plus the aim.</summary>
+        /// <summary>The hero follows the player: each glove its own hand (the camera's, on its clock; the keys' and the
+        /// self-playing hero's from their pose), the lean, the duck.</summary>
+        void HeroFollow(Bout b, HeroPose pose, float lean, float duck, float dt)
+        {
+            Vector2 l = pose.LeftGlove, r = pose.RightGlove;
+            if (!Autoplay && !UsingKeys && _hands[0].HasSample)
+            {
+                double now = Time.unscaledTimeAsDouble;
+                l = _hands[0].Evaluate(now, Time.unscaledDeltaTime, out _);
+                r = _hands[1].Evaluate(now, Time.unscaledDeltaTime, out _);
+            }
+            else
+            {
+                if (!pose.GlovesSeen)
+                {
+                    // a pose without gloves (the drills' self-playing hero): a boxer's guard
+                    l = HeroPose.FacePlace(-1);
+                    r = HeroPose.FacePlace(1);
+                }
+                // the keys' and the self-playing hero's gloves jump from place to place: eased like a hand
+                float k = 1f - Mathf.Exp(-14f * Time.unscaledDeltaTime);
+                l = _easedGloves[0] = Vector2.Lerp(_easedGloves[0], l, k);
+                r = _easedGloves[1] = Vector2.Lerp(_easedGloves[1], r, k);
+            }
+            _hero.FollowHero(b, l, r, lean, duck, dt);
+        }
+
+        /// <summary>The punches fly at what they will meet: the opponent's at the hero's head where it aimed (or at the
+        /// hero's glove that guards that zone now: the block lands on it), the hero's at the opponent's face or belly.</summary>
         void AimFoe()
         {
-            if (_foe == null || _bout == null || _hero == null) return;
-            var head = _hero.transform.position + Vector3.up * (1.06f * HeroSize);
-            _foe.StrikeAt = _bout.State is Foe.Strike or Foe.Impact ? head + (Vector3)_bout.Attack.Aim : (Vector3?)null;
+            if (_foe == null || _hero == null) return;
+            _hero.PunchAt = _foe.HeadPosition + Vector3.back * (0.2f * _foe.Size);
+            _hero.BodyAt = _foe.ChestPosition + Vector3.down * (0.12f * _foe.Size) + Vector3.back * (0.18f * _foe.Size);
+            if (_bout == null) return;
+            var a = _bout.Attack;
+            Vector3? at = null;
+            if (_bout.State is Foe.Strike or Foe.Impact)
+            {
+                var head = _hero.transform.position + Vector3.up * (1.06f * HeroSize);
+                at = head + (Vector3)a.Aim;
+                var pose = CurrentPose();
+                if (!a.Special && a.Hand != 0 && pose.Guards(a.Body, a.Hand))
+                    at = _hero.GlovePosition(a.Hand < 0 ? 0 : 1) + Vector3.forward * 0.06f;
+            }
+            _foe.StrikeAt = at;
         }
 
         // ------------------------------------------------------------------ input
@@ -427,6 +531,14 @@ namespace MoveIt.Games.Boxing
             _lastSample = body.SampleTime;
             _punches.Clear();
             _moves.Update(body.SampleTime, body.Raw, body.Visibility, body.HasWorld ? body.RawWorld : null, body.HasWorld, _punches);
+            if (!double.IsNegativeInfinity(_moves.Settled))
+            {
+                // each glove's hand point on the camera's clock (the moves reader's median: a sample late, glitch-free)
+                double local = Time.unscaledTimeAsDouble - (body.SampleTime - _moves.Settled);
+                _hands[0].Sample(_moves.Settled, _moves.LeftGlove, false, local);
+                _hands[1].Sample(_moves.Settled, _moves.RightGlove, false, local);
+            }
+            if (DrillReadBody(body.SampleTime)) return;
             bool fighting = Current == Phase.Fight && !_paused && !UsingKeys && !Autoplay && _bout != null;
             foreach (var p in _punches)
             {
@@ -442,7 +554,7 @@ namespace MoveIt.Games.Boxing
             {
                 double t = at - (body.SampleTime - p.Time);
                 bool accepted = _bout.Phase == BoutPhase.Fighting && _bout.Hero == HeroState.Fighting;
-                _bout.Punch(t, p.Right, p.Blow, p.Body, p.Speed);
+                _bout.Punch(t, p.Right, p.Blow, p.Body, p.Speed, p.Side);
                 if (accepted) _hero.Punch(p.Right, p.Blow, p.Body);
                 else if (_bout.Phase == BoutPhase.Down && _bout.DownFighter == 0) GameAudio.Sfx("box_swish", 0.4f, 1.3f);
             }
@@ -527,28 +639,45 @@ namespace MoveIt.Games.Boxing
             bool fireball = e.Kind == BoutEventKind.FireballThrown;
             var a = fireball ? new PlannedAttack { Attack = Attack.Fireball } : _bout.Attack;
             a.Aim = _autoHead;
-            _autoDefence = a.Body || Bout.GuardStops(a.Attack) && _autoRng.NextDouble() < 0.35
-                ? new HeroPose { Guard = true } : Bout.Escape(a, 0.24f, _autoRng.Next(6));
+            // a glove into the zone it goes to (what gloves stop), else the head out of its way
+            _autoGlove = !fireball && Bout.GuardStops(a.Attack) && (a.Body || _autoRng.NextDouble() < 0.6) ? (a.Hand == 0 ? 1 : a.Hand) * (a.Body ? 2 : 1) : 0;
+            _autoDefence = _autoGlove != 0 ? default : Bout.Escape(a, 0.24f, _autoRng.Next(6));
             _autoFireball = fireball;
             _autoDefendFrom = _bout.Time + (fireball ? 0.3 : 0.0);
             _autoDefendUntil = _bout.Time + (fireball ? _bout.Level.FireballFlight : _bout.StateLength + _bout.Level.StrikeTime) + 0.3;
         }
 
+        int _autoGlove;
+        readonly Vector2[] _autoGloves = { HeroPose.FacePlace(-1), HeroPose.FacePlace(1) };
+        readonly double[] _autoOut = { double.MinValue, double.MinValue };
+
         void ReadAutoplay()
         {
             double now = _bout.Time;
-            // the guard from the tell on; a dodge once the punch is aimed (a fireball: soon after it's thrown)
+            // a glove from the tell on; a dodge once the punch is aimed (a fireball: soon after it's thrown)
             bool defending = now <= _autoDefendUntil && now >= _autoDefendFrom
-                             && (_autoDefence.Guard || _autoFireball || _bout.Committed || _bout.State is Foe.Strike or Foe.Impact);
-            var want = defending ? _autoDefence : default;
+                             && (_autoGlove != 0 || _autoFireball || _bout.Committed || _bout.State is Foe.Strike or Foe.Impact);
+            var want = defending && _autoGlove == 0 ? _autoDefence : default;
             float step = 1.8f * Time.deltaTime;
             _autoHead = Vector2.MoveTowards(_autoHead, want.Head, step);
             _autoBodyX = Mathf.MoveTowards(_autoBodyX, want.BodyX, step);
+            // the gloves: a high guard, the one on the punch's side to its zone, a punching one toward the target
+            for (int g = 0; g < 2; g++)
+            {
+                int side = g == 0 ? -1 : 1;
+                var target = HeroPose.FacePlace(side);
+                if (defending && _autoGlove != 0 && Math.Sign(_autoGlove) == side) target = Math.Abs(_autoGlove) == 2 ? HeroPose.BodyPlace(side) : HeroPose.FacePlace(side);
+                if (now < _autoOut[g]) target = new Vector2(0.05f * side, 0.1f);
+                _autoGloves[g] = Vector2.MoveTowards(_autoGloves[g], target, 3f * Time.deltaTime);
+            }
             var pose = new HeroPose
             {
-                Guard = want.Guard, HeadX = _autoHead.x, HeadDrop = -_autoHead.y, BodyX = _autoBodyX,
+                HeadX = _autoHead.x, HeadDrop = -_autoHead.y, BodyX = _autoBodyX,
                 Lean = Mathf.Abs(_autoHead.x) > 0.1f ? (_autoHead.x > 0f ? 1 : -1) : 0, Duck = -_autoHead.y > 0.12f,
+                LeftGlove = _autoGloves[0], RightGlove = _autoGloves[1], GlovesSeen = true,
+                LeftOut = now < _autoOut[0], RightOut = now < _autoOut[1],
             };
+            pose.Guard = !pose.LeftOut && !pose.RightOut && HeroPose.Covers(pose.LeftGlove, false, -1) && HeroPose.Covers(pose.RightGlove, false, 1);
             if (_bout.Power >= 1f && !defending && _bout.State is Foe.Ready or Foe.Recover or Foe.Staggered) _autoSuperUntil = now + 0.35;
             if (now < _autoSuperUntil) pose.ArmsUp = true;
             if (now >= _autoNext)
@@ -563,18 +692,27 @@ namespace MoveIt.Games.Boxing
                 }
                 else if (fighting && !defending && now >= _autoSuperUntil)
                 {
-                    bool open = _bout.State is Foe.Recover or Foe.Staggered or Foe.Dizzy or Foe.Taunt or Foe.Hurt or Foe.Throwing or Foe.Covering
-                                || _bout.State is Foe.Ready or Foe.Blocking && _autoRng.NextDouble() < 0.5;
-                    if (open)
+                    // into a zone its gloves leave open (anywhere while it's open as a whole; an uppercut into the cover)
+                    bool loose = _bout.State is Foe.Recover or Foe.Staggered or Foe.Dizzy or Foe.Taunt or Foe.Hurt or Foe.Throwing;
+                    int zone = -1;
+                    if (_bout.State == Foe.Covering) zone = 4;
+                    else
+                        for (int k = 0, z = _autoRng.Next(5); k < 5; k++, z = (z + 1) % 5)
+                        {
+                            int side = z == 4 ? 1 : (z & 1) == 0 ? -1 : 1;
+                            if (loose || !_bout.GloveCovers(side, z == 4 ? Blow.Uppercut : Blow.Straight, z == 2 || z == 3)) { zone = z; break; }
+                        }
+                    if (zone >= 0)
                     {
-                        // where the gloves aren't
-                        var blow = _bout.State == Foe.Covering || _bout.Guard == Guard.High && _autoRng.NextDouble() < 0.5 ? Blow.Uppercut
-                                 : _autoRng.NextDouble() < 0.7 ? Blow.Straight : Blow.Hook;
-                        bool body = blow != Blow.Uppercut && _bout.Guard == Guard.High && _bout.State != Foe.Covering;
+                        var blow = zone == 4 ? Blow.Uppercut : zone < 2 && _autoRng.NextDouble() < 0.3 ? Blow.Hook : Blow.Straight;
+                        bool body = zone == 2 || zone == 3;
+                        int side = zone == 4 ? (_autoRight ? 1 : -1) : (zone & 1) == 0 ? -1 : 1;
+                        bool hand = side > 0;
                         bool accepted = _bout.Phase == BoutPhase.Fighting && _bout.Hero == HeroState.Fighting;
-                        _bout.Punch(now, _autoRight, blow, body, 4.5f);
-                        if (accepted) _hero.Punch(_autoRight, blow, body);
-                        _autoRight = !_autoRight;
+                        _bout.Punch(now, hand, blow, body, 4.5f, side);
+                        if (accepted) _hero.Punch(hand, blow, body);
+                        _autoOut[hand ? 1 : 0] = now + BoutMoves.OutSeconds;
+                        _autoRight = !hand;
                         _autoNext = now + 0.32 + 0.2 * _autoRng.NextDouble();
                     }
                 }
@@ -594,8 +732,8 @@ namespace MoveIt.Games.Boxing
             switch (e.Kind)
             {
                 case BoutEventKind.RoundStart:
-                    Call(BoxingStrings.Round(e.Round), e.Round == _bout.Level.Rounds ? BoxingStrings.FinalRound : null, Sun, 1.2f);
-                    Call(BoxingStrings.Fight, null, Coral, 1.0f, 150, 1.1f);
+                    // the round and the bell (Wii's: the round called, no more)
+                    Call(e.Round == _bout.Level.Rounds && e.Round > 1 ? BoxingStrings.FinalRound : BoxingStrings.Round(e.Round), null, Sun, 1.4f);
                     GameAudio.Sfx("box_bell", 0.85f);
                     break;
                 case BoutEventKind.Thrown:
@@ -609,30 +747,25 @@ namespace MoveIt.Games.Boxing
                         case Outcome.Hit:
                         case Outcome.Interrupted:
                         {
-                            bool big = e.Counter || e.Blow == Blow.Uppercut || e.Combo >= 3;
-                            GameAudio.Sfx(big ? "box_punch_big" : "box_punch", big ? 0.9f : 0.75f, 1f + Random.Range(-0.08f, 0.08f));
-                            _fx.Hit(at, big, big ? Sun : Color.white, e.CoverBroken ? "boom" : e.Counter ? "wham" : null, big ? 1.15f : 0.8f);
-                            _foe.Hurt(e.Body, e.Right ? -1 : 1, big ? 1f : 0.65f);
-                            if (e.Counter) PopupAt(at + Vector3.up * 0.55f, BoxingStrings.Counter, Sun);
-                            else if (e.CoverBroken) PopupAt(at + Vector3.up * 0.55f, BoxingStrings.CoverBroken, Sun);
-                            else if (e.Combo >= 3) PopupAt(at + Vector3.up * 0.45f, $"{e.Combo}x", Color.white);
-                            _blockedInRow = 0;
-                            _shake = Mathf.Max(_shake, big ? 0.22f : 0.1f);
-                            _kick = Mathf.Max(_kick, big ? 1f : 0.5f);
-                            if (e.Counter || e.CoverBroken) world.CheerCrowd(0.45f);
-                            if (big) _flashRate = 9f;
+                            // Wii's four hit classes: a small touch, a solid punch, a big one, a counter, each its own weight
+                            var c = e.Class;
+                            bool big = c >= HitClass.Big;
+                            GameAudio.Sfx(big ? "box_punch_big" : "box_punch", c switch { HitClass.Small => 0.6f, HitClass.Medium => 0.8f, HitClass.Big => 0.9f, _ => 1f },
+                                          (c == HitClass.Counter ? 0.9f : c == HitClass.Small ? 1.12f : 1f) + Random.Range(-0.06f, 0.06f));
+                            // the punch's sound, the opponent's flinch and the hit-stop carry it; a few sparks (2026-12-12:
+                            // no comic words, popups or camera kicks on ordinary punches)
+                            _fx.Tap(at, c switch { HitClass.Small => 0f, HitClass.Medium => 0.4f, HitClass.Big => 0.8f, _ => 1f });
+                            _foe.Hurt(e.Body, e.Right ? -1 : 1, c switch { HitClass.Small => 0.45f, HitClass.Medium => 0.7f, _ => 1f });
+                            // the hit's weight: Wii's glove stays on the target longer the harder it landed
+                            HitStop(c switch { HitClass.Small => 0.03f, HitClass.Medium => 0.05f, HitClass.Big => 0.09f, _ => 0.13f });
+                            Excite(c switch { HitClass.Small => 0.05f, HitClass.Medium => 0.1f, HitClass.Big => 0.2f, _ => 0.3f } + (e.Combo >= 3 ? 0.08f : 0f));
+                            if (c == HitClass.Counter || e.CoverBroken) { world.CheerCrowd(0.45f); Ooh(0.6f); }
                             break;
                         }
                         case Outcome.Blocked:
                             GameAudio.Sfx("box_block", 0.6f, 1f + Random.Range(-0.08f, 0.08f));
                             _fx.Block(at);
                             _foe.Blocked();
-                            if (++_blockedInRow >= 4 && _bout.Level.Difficulty != BoxingDifficulty.Hard)
-                            {
-                                _blockedInRow = 0;
-                                Tip(_bout.State == Foe.Covering ? BoxingStrings.CoverTip
-                                    : _bout.Guard == Guard.Low ? BoxingStrings.LowGuardTip : BoxingStrings.HighGuardTip);
-                            }
                             break;
                         default:
                             GameAudio.Sfx("box_swish", 0.5f, 0.9f);
@@ -640,19 +773,10 @@ namespace MoveIt.Games.Boxing
                     }
                     break;
                 }
-                case BoutEventKind.Covers:
-                    if (!_coverTipShown && _bout.Level.Difficulty != BoxingDifficulty.Hard)
-                    {
-                        _coverTipShown = true;
-                        Tip(BoxingStrings.CoverTip);
-                    }
-                    break;
                 case BoutEventKind.WindUp:
+                    // a power punch: its sound and its glowing glove (no name called out)
                     if (Campaign.IsSpecial(e.Attack))
-                    {
-                        Call(BoxingStrings.Special(e.Attack), null, Coral, 0.9f, 90, 0.3f);
                         GameAudio.Sfx(e.Attack == Attack.Fireball ? "box_fire" : e.Attack == Attack.Lightning ? "box_zap" : "box_power", 0.6f, 0.8f);
-                    }
                     break;
                 case BoutEventKind.Strike:
                     GameAudio.Sfx("box_swish", 0.5f, 0.85f + Random.Range(-0.06f, 0.06f));
@@ -663,35 +787,38 @@ namespace MoveIt.Games.Boxing
                     switch (e.Outcome)
                     {
                         case Outcome.Hit:
+                        {
                             bool power = Campaign.IsSpecial(e.Attack);
                             GameAudio.Sfx(power ? "box_punch_big" : "box_punch", 0.9f, 0.85f + Random.Range(-0.06f, 0.06f));
-                            _fx.Hit(head, power, Coral, power ? "boom" : "", power ? 1f : 0.7f);
+                            if (power) _fx.Hit(head, true, Coral, "boom", 1f);
+                            else _fx.Tap(head, 0.5f);
                             _hero.Hurt(e.Attack == Attack.Body, e.Side, power ? 1f : 0.7f);
-                            _shake = power ? 0.7f : 0.4f;
-                            _hurtFlash = power ? 0.7f : 0.45f;
-                            if (power) world.CheerCrowd(0.5f);
-                            if (power && _lastPose.Guard) PopupAt(head + Vector3.up * 0.4f, BoxingStrings.GuardBroken, Coral);
+                            // being hit shakes the view a little (a power punch more)
+                            _shake = power ? 0.5f : 0.2f;
+                            HitStop(power ? 0.11f : 0.06f);
+                            if (power) { world.CheerCrowd(0.5f); Ooh(0.7f); Excite(0.25f); }
+                            else Excite(-0.05f);
                             break;
+                        }
                         case Outcome.Blocked:
+                        {
                             GameAudio.Sfx("box_block", 0.75f);
-                            _fx.Block(head + Vector3.forward * 0.3f);
+                            // the sparks at the glove that took it
+                            int g = e.Side == 0 ? (_bout.Attack.Hand < 0 ? 0 : 1) : (e.Side < 0 ? 0 : 1);
+                            _fx.Block(_hero.GlovePosition(g));
                             _hero.Blocked();
-                            PopupAt(head + Vector3.up * 0.3f + Vector3.forward * 0.3f, BoxingStrings.Blocked, Sky);
-                            _shake = Mathf.Max(_shake, 0.12f);
                             break;
+                        }
                         case Outcome.Dodged:
-                            // Wii's moment: time slows, a whoosh, the opponent off balance in front of you: counter!
+                            // Wii's moment: time slows a little, a whoosh, the opponent off balance in front of you
                             GameAudio.Sfx("whoosh", 0.8f, 1.0f);
-                            _fx.Whoosh(head + Vector3.forward * 0.2f);
-                            PopupAt(head + Vector3.up * 0.3f + Vector3.forward * 0.4f, BoxingStrings.Dodged, Leaf);
-                            SlowMotion(0.4f, 0.55f);
-                            _dodgeFlash = 1f;
+                            SlowMotion(0.45f, 0.45f);
+                            Excite(0.12f);
                             break;
                     }
                     break;
                 }
                 case BoutEventKind.Dizzy:
-                    PopupAt(_foe.HeadPosition + Vector3.up * 0.6f, BoxingStrings.Dizzy, Sun);
                     GameAudio.Sfx("fly_star", 0.6f, 1.3f);
                     world.CheerCrowd(0.7f);
                     break;
@@ -703,16 +830,20 @@ namespace MoveIt.Games.Boxing
                     break;
                 case BoutEventKind.Knockdown:
                     GameAudio.Sfx("box_down", 0.95f);
-                    // the hero down: its own prompt ("get up!") takes the lower third
-                    if (e.Fighter == 1) Call(BoxingStrings.Knockdown, null, Sun, 1.4f, 140);
                     _downShotAt = Time.unscaledTime;
                     if (e.Fighter == 1)
                     {
                         world.CheerCrowd(1f);
-                        SlowMotion(0.35f, 1.0f);
-                        _fx.Hit(_foe.HeadPosition, true, Sun, "pow", 1.4f);
+                        // it won't get up (Wii's count rule): the knockout punch in deep slow motion
+                        if (e.GetUpAt >= 10) SlowMotion(0.12f, 1.1f);
+                        else SlowMotion(0.35f, 1.0f);
+                        _fx.Hit(_foe.HeadPosition, true, Sun, e.GetUpAt >= 10 ? "boom" : "pow", 1.4f);
                         _flashRate = 14f;
+                        Debug.Log($"[Boxing] Knockdown {_bout.Knockdowns}: stagger {_bout.Stagger:0.00}, gets up at {(e.GetUpAt >= 10 ? "never" : e.GetUpAt.ToString())}");
+                        Cheer(1f);
+                        Excite(1f);
                     }
+                    else Ooh(0.9f);
                     _shake = 0.55f;
                     _dustAt = Time.time + Bout.FallTime * 0.8f;
                     _dustFighter = e.Fighter;
@@ -723,6 +854,7 @@ namespace MoveIt.Games.Boxing
                     break;
                 case BoutEventKind.GotUp:
                     if (e.Fighter == 1) world.CheerCrowd(0.4f);
+                    Cheer(0.55f);
                     break;
                 case BoutEventKind.KO:
                 case BoutEventKind.TKO:
@@ -730,12 +862,9 @@ namespace MoveIt.Games.Boxing
                     GameAudio.Sfx("box_bells", 0.9f);
                     GameAudio.StopMusic(0.6f);
                     _referee.Winner(e.HeroWon ? 0 : 1);
-                    // the knockout's own burst over the opponent on the canvas
-                    if (e.HeroWon && e.Kind != BoutEventKind.Decision)
-                        _fx.Pop(_foe.HeadPosition + Vector3.up * 0.25f, e.Kind == BoutEventKind.KO ? "ko" : "boom", 0.8f, 2.2f);
                     Call(e.Kind == BoutEventKind.KO ? BoxingStrings.KO : e.Kind == BoutEventKind.TKO ? BoxingStrings.TKO
-                             : e.HeroWon ? BoxingStrings.WonOnPoints : BoxingStrings.LostOnPoints,
-                         e.HeroWon ? BoxingStrings.YouWon : BoxingStrings.YouLost, e.HeroWon ? Sun : Coral, 3.4f, 140, 0.4f);
+                             : e.HeroWon ? BoxingStrings.WonOnPoints : BoxingStrings.LostOnPoints, null, e.HeroWon ? Sun : Coral, 3.4f, 140, 0.4f);
+                    Cheer(e.HeroWon ? 1f : 0.5f);
                     if (e.HeroWon)
                     {
                         world.CheerCrowd(1f);
@@ -746,17 +875,13 @@ namespace MoveIt.Games.Boxing
                     break;
                 case BoutEventKind.RoundEnd:
                     GameAudio.Sfx("box_bell", 0.75f);
-                    break;
-                case BoutEventKind.Rest:
-                    Call(BoxingStrings.Rest, null, Sky, 2f, 110);
+                    Cheer(0.5f);
                     break;
                 case BoutEventKind.PowerFull:
                     GameAudio.Sfx("box_power", 0.8f);
-                    Call(BoxingStrings.PowerFull, null, Sun, 1.8f, 70, 0.5f);
                     break;
                 case BoutEventKind.SuperStart:
                     GameAudio.Sfx("box_super", 1f);
-                    Call(BoxingStrings.Super, null, Sun, 1.3f, 140);
                     break;
                 case BoutEventKind.SuperHit:
                     GameAudio.Sfx("box_punch_big", 1f, 0.8f);
@@ -773,23 +898,17 @@ namespace MoveIt.Games.Boxing
                 case BoutEventKind.FireballAt:
                 {
                     var head = _hero.HeadPosition;
-                    if (e.Outcome == Outcome.Returned)
-                    {
-                        GameAudio.Sfx("fly_return", 0.9f);
-                        PopupAt(head + Vector3.up * 0.4f + Vector3.forward * 0.5f, BoxingStrings.Returned, Sun);
-                    }
+                    if (e.Outcome == Outcome.Returned) GameAudio.Sfx("fly_return", 0.9f);
                     else if (e.Outcome == Outcome.Hit)
                     {
                         GameAudio.Sfx("box_punch_big", 0.8f, 0.7f);
                         _fx.Hit(head, true, new Color(1f, 0.55f, 0.2f), "boom");
                         _hero.Hurt(false, 0, 1f);
                         _shake = 0.5f;
-                        _hurtFlash = 0.6f;
                     }
                     else
                     {
                         GameAudio.Sfx("whoosh", 0.6f, 0.8f);
-                        PopupAt(head + Vector3.up * 0.3f + Vector3.forward * 0.4f, BoxingStrings.Dodged, Leaf);
                         SlowMotion(0.45f, 0.4f);
                     }
                     break;
@@ -813,10 +932,57 @@ namespace MoveIt.Games.Boxing
             _slowUntil = Time.unscaledTime + seconds;
         }
 
-        void Tip(string text)
+        void HitStop(float seconds) => _hitStopUntil = Mathf.Max(_hitStopUntil, Time.unscaledTime + seconds);
+
+
+        /// <summary>The crowd's excitement (after Wii's: clean punches build it, -1 .. 1 there; 0 .. 1 here, it settles by
+        /// itself at Wii's 1 % a frame): past 0.6 they cheer (not more than once in 2.5 s).</summary>
+        void Excite(float amount)
         {
-            _tip = text;
-            _tipUntil = Time.time + 3.5f;
+            float before = _excite;
+            _excite = Mathf.Clamp01(_excite + amount);
+            if (before < 0.6f && _excite >= 0.6f) Cheer(0.45f + 0.4f * _excite);
+        }
+
+        void Cheer(float volume)
+        {
+            if (Time.time < _cheerAt + 2.5f && volume < 0.9f) return;
+            _cheerAt = Time.time;
+            GameAudio.Sfx("box_cheer", volume);
+            world.CheerCrowd(Mathf.Clamp01(volume));
+        }
+
+        /// <summary>A "whoa" from the seats (not more than once in 1.5 s).</summary>
+        void Ooh(float volume)
+        {
+            if (Time.time < _oohAt + 1.5f) return;
+            _oohAt = Time.time;
+            GameAudio.Sfx("box_ooh", volume);
+        }
+
+        /// <summary>The crowd's murmur under the rounds without music (<see cref="FightMusic"/>): louder as they get excited,
+        /// hushed during the count, gone outside a fight.</summary>
+        void UpdateCrowd(float dt)
+        {
+            _excite *= Mathf.Exp(-0.6f * dt);
+            float want = 0f;
+            if (!FightMusic && !_paused && Current == Phase.Fight && _bout != null)
+                want = _bout.Phase == BoutPhase.Down ? 0.14f : 0.2f + 0.2f * _excite;
+            _crowdLevel = Mathf.MoveTowards(_crowdLevel, want, dt * 0.5f);
+            if (_crowd == null)
+            {
+                if (_crowdLevel <= 0f) return;
+                var clip = Resources.Load<AudioClip>("Sfx/box_crowd");
+                if (clip == null) return;
+                _crowd = gameObject.AddComponent<AudioSource>();
+                _crowd.clip = clip;
+                _crowd.loop = true;
+                _crowd.playOnAwake = false;
+                _crowd.spatialBlend = 0f;
+            }
+            _crowd.volume = _crowdLevel * GameAudio.SfxVolume;
+            if (_crowdLevel > 0f && !_crowd.isPlaying) _crowd.Play();
+            else if (_crowdLevel <= 0f && _crowd.isPlaying) _crowd.Stop();
         }
 
         void Call(string text, string sub, Color colour, float life, int size = 120, float delay = 0f) =>
@@ -834,8 +1000,6 @@ namespace MoveIt.Games.Boxing
             }
             for (int i = _calls.Count - 1; i >= 0; i--)
                 if (Time.time - _calls[i].at > _calls[i].life) _calls.RemoveAt(i);
-            _hurtFlash = Mathf.MoveTowards(_hurtFlash, 0f, dt * 1.6f);
-            _dodgeFlash = Mathf.MoveTowards(_dodgeFlash, 0f, dt * 2.2f);
             if (_dustAt > 0f && Time.time >= _dustAt)
             {
                 _dustAt = -1f;
@@ -869,12 +1033,27 @@ namespace MoveIt.Games.Boxing
         bool _camStarted;
         Vector2 _follow;
 
-        /// <summary>The fight's camera (Wii Sports Boxing's): above and behind the hero's head, looking down a little at the
-        /// opponent's face (m, the hero's feet at <see cref="HeroZ"/>): the opponent's face shows above the see-through
-        /// hero's head, its wind-ups whole.</summary>
-        public static readonly Vector3 FightCamera = new Vector3(0.3f, 2.62f, -2.95f);
-        public static readonly Vector3 FightLook = new Vector3(0f, 1.12f, 0.6f);
-        public const float FightFov = 44f;
+        /// <summary>The fight's camera (Wii Sports Boxing's): close behind the see-through hero, a little above its head,
+        /// looking at the opponent (m, the hero's feet at <see cref="HeroZ"/>): the opponent fills most of the screen's height
+        /// (its whole body, its face above the hero's head, every wind-up big), the hero's gloves big at the bottom on either
+        /// side of its head, framing it. Placed by numbers (tools/boxing/shots.py).</summary>
+        /// <para>2026-12-14 (the user: "giving focus to the enemy movements"): from 3.1 m up and 2.35 m behind the hero to
+        /// 2 m and 1.2 m: the opponent was 37 % of the screen's height and the hero's small gloves sat over its belly in its
+        /// own gloves' red; now 63 %, the hero's gloves twice as big in its corner's blue.</para>
+        public static readonly Vector3 FightCamera = new Vector3(0f, 1.95f, -1.65f);
+        public static readonly Vector3 FightLook = new Vector3(0f, 1.0f, 0.5f);
+        public const float FightFov = 46f;
+
+        /// <summary>The fight's camera for an opponent of <paramref name="size"/> (1 .. 1.3): a bigger one is seen from a
+        /// little higher and further back, wider, so its head stays under the clock and the hero's gloves on the screen
+        /// (placed by numbers: the opponent 63 % of the screen's height at 1, 75 % at 1.3).</summary>
+        public static void FightView(float size, out Vector3 pos, out Vector3 look, out float fov)
+        {
+            float k = Mathf.Max(0f, size - 1f);
+            pos = FightCamera + new Vector3(0f, 0.5f * k, -0.6f * k);
+            look = FightLook + new Vector3(0f, 0.35f * k, 0f);
+            fov = FightFov + 12f * k;
+        }
         /// <summary>A knockdown stays in the fight's view this long (s, real time: the "POW!" lands), then cuts to the side.</summary>
         const float FallCut = 0.4f;
 
@@ -935,9 +1114,10 @@ namespace MoveIt.Games.Boxing
                         // into the fight's camera, behind the hero
                         float u = Ease((t - 2.9f) / Mathf.Max(0.1f, introSeconds - 2.9f));
                         shot = Shot.IntoFight;
-                        pos = Vector3.Lerp(close, FightCamera, u);
-                        look = Vector3.Lerp(face, FightLook, u);
-                        fov = Mathf.Lerp(38f, FightFov, u);
+                        FightView(foeSize, out var fightPos, out var fightLook, out float fightFov);
+                        pos = Vector3.Lerp(close, fightPos, u);
+                        look = Vector3.Lerp(face, fightLook, u);
+                        fov = Mathf.Lerp(38f, fightFov, u);
                     }
                     break;
                 }
@@ -952,11 +1132,14 @@ namespace MoveIt.Games.Boxing
                     // the camera follows the hero's lean a little (a dodge shows), a punch kicks it in
                     float k = 1f - Mathf.Exp(-10f * dt);
                     _follow = Vector2.Lerp(_follow, new Vector2(pose.HeadX * 0.55f, pose.HeadDrop * 0.5f), k);
-                    _kick = Mathf.MoveTowards(_kick, 0f, dt * 5f);
-                    pos = FightCamera + new Vector3(_follow.x, -_follow.y, 0.06f * _kick);
-                    look = FightLook + new Vector3(_follow.x * 0.35f, -_follow.y * 0.4f, 0f);
-                    fov = FightFov - 1.5f * _kick - (Time.unscaledTime < _slowUntil ? 3f : 0f);
-                    if (_bout == null) break;
+                    FightView(_bout != null ? foeSize : 1f, out pos, out look, out fov);
+                    pos += new Vector3(_follow.x, -_follow.y, 0f);
+                    look += new Vector3(_follow.x * 0.35f, -_follow.y * 0.4f, 0f);
+                    if (_bout == null)
+                    {
+                        DrillShot(ref pos, ref look, ref fov);
+                        break;
+                    }
                     float sinceDown = Time.unscaledTime - _downShotAt;
                     if (_bout.Phase == BoutPhase.Down && _bout.DownFighter == 1 && sinceDown >= FallCut)
                     {

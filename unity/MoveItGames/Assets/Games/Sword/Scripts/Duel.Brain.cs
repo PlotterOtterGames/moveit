@@ -121,7 +121,8 @@ namespace MoveIt.Games.Sword
                 // may strike back out of the block
                 if (f.Act == Act.WindUp) return;
                 if (f.Act != Act.Blocking) f.Set(Act.Blocking, BlockTime * 2f);
-                if (Rand() < Level.CounterRate * 0.8f) _counterNext = true;
+                // the hero's sword bounces off: Wii's computer strikes into that recoil at its rank's counter rate
+                if (Rand() < Level.CounterRate) _counterNext = true;
                 return;
             }
             // cuts bouncing off its shield one after another: a smart one reads the wild swinging and defends more
@@ -151,8 +152,9 @@ namespace MoveIt.Games.Sword
             if (f.Act is Act.Ready or Act.Blocking) f.Set(Act.Blocking, Mathf.Max(BlockTime, f.ActLength - f.ActTime));
         }
 
-        /// <summary>A hero cut landed: what it does to it (a trade, a flinch, hiding behind the shield, dizzy).</summary>
-        void TookCut(Cut cut, bool interrupted, bool broke)
+        /// <summary>A hero cut landed: what it does to it (a trade, a flinch as long as the cut was hard, hiding behind the
+        /// shield, dizzy).</summary>
+        void TookCut(Cut cut, bool interrupted, bool broke, HitClass cls = HitClass.Medium)
         {
             var f = Foe;
             _bounced = 0;
@@ -185,9 +187,11 @@ namespace MoveIt.Games.Sword
                 Add(new DuelEvent { Kind = DuelEventKind.Covers, Fighter = 1, Combo = Hero.Combo });
                 return;
             }
-            f.Set(Act.Hurt, HurtTime);
-            // a strong one shrugs a cut off and strikes straight back (mashing at it isn't free)
-            if (Rand() < Level.CounterRate * 0.45f * Level.Strength) _counterNext = true;
+            // Wii's three classes: a light cut a short flinch, a hard one knocks it round for a quarter second more
+            f.Set(Act.Hurt, SwordLevel.HurtOf(cls));
+            // a strong one shrugs a light cut off and strikes straight back (mashing at it isn't free); never a hard one
+            float shrug = cls == HitClass.Small ? 0.9f : cls == HitClass.Medium ? 0.45f : 0f;
+            if (Rand() < Level.CounterRate * shrug * Level.Strength) _counterNext = true;
         }
 
         // ------------------------------------------------------------------ every step
@@ -369,6 +373,21 @@ namespace MoveIt.Games.Sword
             else if (a.Side == 0) a.Side = Rand() < 0.5f ? -1 : 1;
             float tell = Level.TellFor(a.Cut) * (a.Quick ? 0.55f : 1f);
             if (Opponent.TellJitter > 0f && !a.Power) tell *= 1f + (Rand() * 2f - 1f) * Opponent.TellJitter;
+            // a feint (Wii's strong duellists): the wind-up shows the cut the other shield stops, and the blade turns into
+            // the one it chose at the commit (the shield raised for what it showed is the wrong one)
+            a.Feint = false;
+            if (!aim.HasValue && !a.Quick && !Opponent.Rhythm && Level.FeintShare > 0f && Rand() < Level.FeintShare)
+            {
+                var shown = FeintOf(a.Cut);
+                if (shown != a.Cut)
+                {
+                    a.Feint = true;
+                    a.FeintTo = a.Cut;
+                    a.Cut = shown;
+                    a.Side = FromSide(shown) ? (Rand() < 0.5f ? -1 : 1) : 0;
+                    tell = Level.TellFor(shown) * (1f + (Rand() * 2f - 1f) * Opponent.TellJitter);
+                }
+            }
             a.Committed = double.NaN;
             _committed = false;
             _commitAt = tell * (a.Quick ? 0.5f : Level.Track);
@@ -386,12 +405,27 @@ namespace MoveIt.Games.Sword
             if (!_committed && _commitAt <= 0f) Commit();
         }
 
-        /// <summary>Fixes the aim: where it sees the hero's head now, with its error.</summary>
+        /// <summary>What a feint shows for the cut it means: the one the other shield stops (a slash's drawn-back sword for a
+        /// chop, a raised one for a slash or a thrust).</summary>
+        static Cut FeintOf(Cut c) => c switch { Cut.Chop => Cut.Slash, Cut.Slash => Cut.Chop, Cut.Thrust => Cut.Chop, _ => c };
+
+        /// <summary>Fixes the aim: where it sees the hero's head now, with its error. A feint turns here, and leaves at least
+        /// <see cref="FeintLeft"/> of its wind-up to see it.</summary>
         void Commit()
         {
             _committed = true;
             var a = Foe.Attack;
             var seen = Perceive();
+            if (a.Feint)
+            {
+                a.Feint = false;
+                a.Cut = a.FeintTo;
+                a.Side = SideFor(a.Cut, seen.Valid ? seen.Head.x : 0f);
+                if (FromSide(a.Cut)) _lastSide = a.Side;
+                Foe.ActLength = Mathf.Max(Foe.ActLength, Foe.ActTime + FeintLeft);
+                Foe.Feints++;
+                Add(new DuelEvent { Kind = DuelEventKind.Feint, Fighter = 0, Attacker = 1, Cut = a.Cut, Side = a.Side });
+            }
             var aim = seen.Valid ? seen.Head : Vector2.zero;
             aim += new Vector2(Gauss(), Gauss() * 0.6f) * Level.AimError;
             // slashes, spins and the fire go across at a standing head's height: never above it
@@ -441,6 +475,15 @@ namespace MoveIt.Games.Sword
             var f = Foe;
             // the drummer keeps its beat (set when the cut started); the others vary their rhythm
             if (!Opponent.Rhythm) _nextAttack = Time + Level.AttackGap * (0.6f + 0.8f * Rand());
+            // into the hero's shield: Wii's recoil, its sword knocked back, open for a moment (the hero's counter), unless
+            // a strong one presses its combo on round the shield (Wii's "retry")
+            if (outcome == Outcome.Blocked && !a.Power && !(a.Follow > 0 && Rand() < Level.RetryShare))
+            {
+                f.Set(Act.Staggered, Level.Recoil);
+                f.Recoils++;
+                Add(new DuelEvent { Kind = DuelEventKind.Recoil, Fighter = 1, Attacker = 0, Cut = a.Cut, Side = a.Side });
+                return;
+            }
             if (a.Follow > 0 && outcome != Outcome.Dodged)
             {
                 var next = new DuelAttack { Cut = ComboNext(a.Cut, outcome), Quick = true, Follow = a.Follow - 1 };

@@ -38,14 +38,31 @@ namespace MoveIt.Games.Boxing
         }
 
         readonly ArmAction[] _arm = new ArmAction[2];
-        /// <summary>Where the opponent's punch goes (world): the hero's head as it aimed; none = straight ahead.</summary>
+        /// <summary>Where each glove was when its action began (the body's frame): every action starts from there, so a
+        /// glove never jumps from one pose to the next.</summary>
+        readonly Vector3[] _armFrom = new Vector3[2];
+        /// <summary>Each glove's speed (the body's frame): between actions it eases on springs, carrying it.</summary>
+        readonly Vector3[] _gloveVel = new Vector3[2];
+        readonly bool[] _actionSet = new bool[2];
+        /// <summary>Where the opponent's punch goes (world): the hero's head as it aimed, or the glove that will block it;
+        /// none = straight ahead.</summary>
         public Vector3? StrikeAt;
+        /// <summary>Where the hero's punches go (world): the opponent's face (a body blow: its belly, <see cref="BodyAt"/>).</summary>
+        public Vector3? PunchAt, BodyAt;
+        /// <summary>Where a hero's punch down a lane (-1 the screen's left, 1 its right) goes instead, asked every frame of
+        /// its way out (the opponent's glove when it guards that lane; null = <see cref="PunchAt"/>).</summary>
+        public System.Func<int, Blow, bool, Vector3?> AimFor;
         float _hurt, _hurtBody, _hurtSide, _flinch, _cheer;
+        // the head and body snapping back from a hit and settling (an under-damped spring: a punch's weight you can see)
+        float _snap, _snapV, _bounce;
+        readonly GloveAt[] _holds = { GloveAt.Face, GloveAt.Face };
+        // the hero: where the player's hands put each glove (the body's frame), and each glove's punch under way
+        readonly Vector3[] _handAt = new Vector3[2];
+        bool _hands;
         Vector3 _lean;   // x = side shift, y = drop, z = forward step (all smoothed)
         float _roll, _pitch, _yaw;
         float _fall;     // 0 standing .. 1 lying
         float _time;
-        bool _guardHigh = true;
         int _slipSide;
         Chibi.Face _face = Chibi.Face.Smile;
 
@@ -127,16 +144,24 @@ namespace MoveIt.Games.Boxing
         public void Punch(bool right, Blow blow, bool body)
         {
             int s = right ? 1 : 0;
-            _arm[s] = new ArmAction { Kind = 1, Blow = blow, Body = body, Start = _time, Duration = blow == Blow.Straight ? 0.32f : 0.4f };
+            // Wii's clip: out as the punch travels (it lands then: Bout.PunchTravel), held a moment on the target, back
+            _arm[s] = new ArmAction { Kind = 1, Blow = blow, Body = body, Start = _time, Duration = HeroPunchLength(blow) };
+            _armFrom[s] = _glove[s];
         }
 
-        /// <summary>Hit: the head (or the body) snaps back, from a side (-1 left, 1 right, 0 straight).</summary>
+        /// <summary>The hero's punch clip (s): out in the punch's travel, held, back.</summary>
+        static float HeroPunchLength(Blow blow) => Bout.PunchTravel(blow) + PunchHold + PunchBack;
+        const float PunchHold = 0.07f, PunchBack = 0.24f;
+
+        /// <summary>Hit: the head (or the body) snaps back, from a side (-1 left, 1 right, 0 straight), and settles.</summary>
         public void Hurt(bool body, int fromSide, float strength = 1f)
         {
             _hurt = Mathf.Max(_hurt, strength);
             _hurtBody = body ? 1f : 0f;
             _hurtSide = fromSide;
-            Flash(new Color(1f, 0.35f, 0.3f), 0.7f * strength);
+            _snapV += 11f * strength;
+            // a quick warm flash (the snap carries the hit; a full red body was loud on every punch)
+            Flash(new Color(1f, 0.45f, 0.35f), 0.35f * strength);
         }
 
         /// <summary>A punch into the guard: a small push back.</summary>
@@ -162,19 +187,22 @@ namespace MoveIt.Games.Boxing
             float u = Mathf.Clamp01(t / len);
             var a = b.Attack;
             int arm = ArmFor(a);
-            // the boxer's weave while it waits: a little side to side, never still
-            var targetLean = new Vector3(Mathf.Sin(_time * 1.3f) * 0.05f, 0f, 0f);
-            float roll = Mathf.Sin(_time * 1.3f) * 4f, pitch = 0f, yaw = 0f, fall = 0f, crouch = 0.18f;
+            // a boxer waiting is never still: it weaves side to side, shifts its weight in and out and turns its shoulders
+            // a little with it (slow, readable: the tells are what moves fast)
+            float weave = Mathf.Sin(_time * 1.15f), shuffle = Mathf.Sin(_time * 0.7f + 1.3f);
+            var targetLean = new Vector3(weave * 0.07f, 0f, shuffle * 0.05f);
+            float roll = weave * 5f, pitch = shuffle * 3f, yaw = Mathf.Sin(_time * 1.15f - 0.8f) * 6f, fall = 0f, crouch = 0.2f;
             _face = Chibi.Face.Smile;
-            _guardHigh = b.Guard != Guard.Low;
-            bool guardUp = b.Guard != Guard.Open, cover = false;
-            for (int s = 0; s < 2; s++) if (_arm[s].Kind != 1) _arm[s].Kind = 0;
+            // each glove where it holds (its arm s = its own side: its left arm is on the screen's right)
+            _holds[0] = b.HoldOf(1);
+            _holds[1] = b.HoldOf(-1);
+            bool guardUp = true, cover = false;
+            _actionSet[0] = _actionSet[1] = false;
             switch (b.State)
             {
                 case Foe.WindUp:
-                    _arm[arm] = new ArmAction { Kind = 2, Attack = a.Attack, Start = _time - t, Duration = len };
-                    if (a.Attack is Attack.Sweep or Attack.Fireball)
-                        _arm[1 - arm] = new ArmAction { Kind = 2, Attack = a.Attack, Start = _time - t, Duration = len };
+                    SetAction(arm, 2, a.Attack, _time - t, len);
+                    if (a.Attack is Attack.Sweep or Attack.Fireball) SetAction(1 - arm, 2, a.Attack, _time - t, len);
                     yaw = (a.Side == 0 ? (arm == 1 ? 18f : -18f) : 30f * a.Side) * Ease(u);
                     if (a.Attack == Attack.Uppercut) crouch = 0.18f + 0.4f * Ease(u);
                     if (a.Attack == Attack.Body) { crouch = 0.18f + 0.25f * Ease(u); pitch = 8f * Ease(u); }
@@ -186,9 +214,10 @@ namespace MoveIt.Games.Boxing
                     break;
                 case Foe.Strike:
                 case Foe.Impact:
-                    _arm[arm] = new ArmAction { Kind = 3, Attack = a.Attack, Start = _time - (b.State == Foe.Strike ? t : len + t), Duration = Mathf.Max(0.05f, b.Level.StrikeTime) };
-                    if (a.Attack is Attack.Sweep or Attack.Fireball) _arm[1 - arm] = _arm[arm];
-                    targetLean = new Vector3(0f, 0f, 0.3f);
+                    SetAction(arm, 3, a.Attack, _time - (b.State == Foe.Strike ? t : len + t), Mathf.Max(0.05f, b.Level.StrikeTime));
+                    if (a.Attack is Attack.Sweep or Attack.Fireball) SetAction(1 - arm, 3, a.Attack, _arm[arm].Start, _arm[arm].Duration);
+                    // stepping into it: the weight goes forward with the fist
+                    targetLean = new Vector3(0f, 0f, 0.32f);
                     roll = 0f;
                     yaw = (a.Side == 0 ? (arm == 1 ? -16f : 16f) : -24f * a.Side);
                     if (a.Attack == Attack.Uppercut) crouch = 0.05f;
@@ -196,7 +225,8 @@ namespace MoveIt.Games.Boxing
                     _face = Chibi.Face.Grin;
                     break;
                 case Foe.Recover:
-                    guardUp = false;
+                    // the glove it punched with comes back low (its side open), the other keeps its place
+                    _holds[arm] = GloveAt.Down;
                     yaw = 6f * Mathf.Sin(u * Mathf.PI);
                     break;
                 case Foe.Staggered:
@@ -246,12 +276,13 @@ namespace MoveIt.Games.Boxing
                     _cheer = Mathf.Max(_cheer, 0.6f);
                     break;
                 case Foe.Throwing:
-                    _arm[0] = _arm[1] = new ArmAction { Kind = 3, Attack = Attack.Fireball, Start = _time - t, Duration = 0.15f };
+                    SetAction(0, 3, Attack.Fireball, _time - t, 0.15f);
+                    SetAction(1, 3, Attack.Fireball, _time - t, 0.15f);
                     targetLean = new Vector3(0f, 0f, 0.12f);
                     break;
                 case Foe.Frozen:
                     guardUp = true;
-                    _guardHigh = true;
+                    _holds[0] = _holds[1] = GloveAt.Face;
                     targetLean = new Vector3(0f, 0f, -0.1f);
                     _face = Chibi.Face.Sad;
                     break;
@@ -274,24 +305,65 @@ namespace MoveIt.Games.Boxing
                     pitch = 14f;
                     break;
             }
+            // an action not asked for this frame is over (the hero's punches end by themselves)
+            for (int s = 0; s < 2; s++) if (!_actionSet[s] && _arm[s].Kind != 1) _arm[s].Kind = 0;
             if (b.State != Foe.Slipping) _slipSide = 0;
             if (b.Phase == BoutPhase.Down && b.DownFighter == 0) { _face = Chibi.Face.Grin; _cheer = Mathf.Max(_cheer, 0.6f); }
             if (b.Phase == BoutPhase.Rest) { guardUp = false; _face = Chibi.Face.Smile; }
             Compose(targetLean, roll, pitch, yaw, fall, crouch, guardUp, cover, dt);
         }
 
+        /// <summary>
+        /// The hero's pose with each glove where the player's own hand holds it (Wii's: each glove its controller;
+        /// 2026-12-14 read by <see cref="GloveTracker"/>, smoothed on the camera's clock by the game): <paramref name="left"/>
+        /// and <paramref name="right"/> in the fight's metres against the shoulders' middle (<see cref="HeroPose.LeftGlove"/>).
+        /// Seen from behind, the left hand moves the left glove. A punch (<see cref="Punch"/>) is a clip from where its glove
+        /// is, out to the opponent and back.
+        /// </summary>
+        public void FollowHero(Bout b, Vector2 left, Vector2 right, float lean, float duck, float dt)
+        {
+            _hands = true;
+            for (int s = 0; s < 2; s++) _handAt[s] = HandOnChibi(s == 0 ? left : right, s == 0 ? -1 : 1) * Size;
+            FollowHeroPose(b, true, lean, duck, dt);
+        }
+
+        /// <summary>
+        /// A hand's metres (against the shoulders' middle) onto the hero chibi's body (at size 1): a boxer's guard, the
+        /// gloves at its cheeks beside its big head (seen from behind they frame the opponent, not cover it), the face's zone
+        /// squeezed into the height of the face, the body's zone in front of the chest and the belly; a hanging hand's glove
+        /// at the hip (the short arm can't reach the knee).
+        /// </summary>
+        public static Vector3 HandOnChibi(Vector2 h, int side)
+        {
+            float rise = h.y - HeroPose.FaceLow;
+            float y = rise >= 0f ? ChinY + Mathf.Min(rise, 0.56f) * FaceUp : ChinY + Mathf.Max(rise, -0.5f) * BodyUp;
+            float x = side * Mathf.Clamp(Cheek + HandAcross * Mathf.Max(h.x * side, -0.12f), 0.06f, 0.45f);
+            return new Vector3(x, Mathf.Max(y, LowestY), rise >= 0f ? GuardDepth : GuardDepth - 0.04f);
+        }
+
+        /// <summary>The hands' metres onto the chibi's (its arms are short, its head big).</summary>
+        const float Cheek = 0.27f, HandAcross = 0.7f, ChinY = 0.98f, FaceUp = 0.38f, BodyUp = 0.75f, LowestY = 0.62f, GuardDepth = 0.26f;
+        /// <summary>The hero's gloves drawn this much bigger: they are the player's hands, seen from behind and above.</summary>
+        const float HeroGloveScale = 1.2f;
+
         /// <summary>The hero's pose: the guard, the lean and the duck the camera sees, and the rules' state (down, the super,
         /// the end).</summary>
         public void FollowHero(Bout b, bool guard, float lean, float duck, float dt)
         {
+            _hands = false;
+            FollowHeroPose(b, guard, lean, duck, dt);
+        }
+
+        void FollowHeroPose(Bout b, bool guard, float lean, float duck, float dt)
+        {
             _time += dt;
+            _holds[0] = _holds[1] = GloveAt.Face;
             float fall = 0f, pitch, roll;
             var targetLean = new Vector3(0.34f * lean, 0f, 0f);
             roll = 24f * lean;
             float crouch = 0.15f + 0.65f * duck;
             pitch = 10f * duck;
             _face = Chibi.Face.Smile;
-            _guardHigh = true;
             switch (b.Hero)
             {
                 case HeroState.Super:
@@ -301,7 +373,7 @@ namespace MoveIt.Games.Boxing
                     targetLean = new Vector3(0f, -0.9f * Mathf.Sin(rise * Mathf.PI * 0.5f) * (1f - dive), 0.7f * Ease(dive));
                     pitch = -10f * rise + 40f * dive;
                     // the right fist straight out all the way (held at the punch's full reach)
-                    _arm[1] = new ArmAction { Kind = 1, Blow = Blow.Straight, Start = _time - 0.4f, Duration = 1f };
+                    _arm[1] = new ArmAction { Kind = 1, Blow = Blow.Straight, Start = _time - Bout.PunchTravel(Blow.Straight) - 0.01f, Duration = 1f };
                     _face = Chibi.Face.Grin;
                     break;
                 }
@@ -326,16 +398,34 @@ namespace MoveIt.Games.Boxing
                     guard = false;
                     break;
             }
-            Compose(targetLean, roll, pitch, 0f, fall, crouch, guard, false, dt);
+            // a punch carries the body into it: the weight forward, the punching shoulder turned in (Wii's Mii leans into
+            // every punch)
+            float left = PunchReach(0), right = PunchReach(1);
+            targetLean.z += 0.13f * Size * Mathf.Max(left, right);
+            float yaw = 16f * (left - right);
+            Compose(targetLean, roll, pitch, yaw, fall, crouch, guard, false, dt);
         }
 
-        /// <summary>The arm an opponent's attack comes from (0 = its left): a hook from the screen's left is its right
+        /// <summary>The arm an opponent's attack comes from (0 = its left): the glove on the screen's left is its right
         /// hand (it faces the camera).</summary>
-        static int ArmFor(PlannedAttack a)
+        public static int ArmFor(PlannedAttack a)
         {
-            if (a.Side < 0) return 1;
-            if (a.Side > 0) return 0;
+            int hand = a.Hand != 0 ? a.Hand : a.Side;
+            if (hand < 0) return 1;
+            if (hand > 0) return 0;
             return a.Attack switch { Attack.Jab => 0, Attack.Body => 0, _ => 1 };
+        }
+
+        /// <summary>Arm <paramref name="s"/> does an action (2 a wind-up, 3 a strike) that started at
+        /// <paramref name="start"/>: a new one starts from where the glove is now; the same one, asked again each frame,
+        /// keeps its start.</summary>
+        void SetAction(int s, int kind, Attack attack, float start, float duration)
+        {
+            var now = _arm[s];
+            bool same = now.Kind == kind && now.Attack == attack && Mathf.Abs(now.Start - start) < 0.05f;
+            if (!same) _armFrom[s] = _glove[s];
+            _arm[s] = new ArmAction { Kind = kind, Attack = attack, Start = same ? now.Start : start, Duration = duration };
+            _actionSet[s] = true;
         }
 
         static float Ease(float u) => u * u * (3f - 2f * u);
@@ -362,53 +452,69 @@ namespace MoveIt.Games.Boxing
                 foreach (var r in _gloveRenderers) if (r != null) r.SetPropertyBlock(_gloveBlock);
             }
 
+            // the hit: the head and the body snap back on an under-damped spring and settle (a punch's weight you can see)
+            Spring.Bouncy(ref _snap, ref _snapV, 0f, 15f, 0.42f, dt);
+            float snap = Mathf.Clamp(_snap, -0.5f, 1.3f);
+
             Chibi.ResetPose();
-            // the boxer's bounce on bent knees
-            float bob = Mathf.Sin(_time * 7.5f) * 0.014f * (1f - _fall);
+            // a boxer's bounce on the balls of its feet, about twice a second (the hero's smaller: the camera is behind it)
+            float bob = (Mathf.Abs(Mathf.Sin(_time * 5.4f)) - 0.6f) * 0.026f * (IsHero ? 0.45f : 1f) * (1f - _fall);
             float knee = Mathf.Lerp(18f, 70f, Mathf.Clamp01(crouch));
             for (int s = 0; s < 2; s++) Chibi.BendLeg(s, knee * 0.55f + (s == 0 ? 6f : -4f), knee);
             float drop = Chibi.LegDrop(knee * 0.55f, knee);
-            // the hit: the head and the body snap back (a body blow folds it forward)
-            float hurt = Ease(Mathf.Clamp01(_hurt));
-            float hurtPitch = _hurtBody > 0.5f ? 18f * hurt : -16f * hurt;
-            float hurtRoll = -10f * hurt * _hurtSide;
+            float hurtPitch = _hurtBody > 0.5f ? 20f * snap : -18f * snap;
+            float hurtRoll = -12f * snap * _hurtSide;
             float flinch = -6f * _flinch;
             float cheerBounce = _cheer > 0f ? Mathf.Abs(Mathf.Sin(_time * 6f)) * 0.12f * Mathf.Clamp01(_cheer) : 0f;
-            var body = _lean + new Vector3(0f, -drop + bob + cheerBounce, -0.08f * hurt - 0.04f * _flinch);
+            var body = _lean + new Vector3(0f, -drop + bob + cheerBounce, -0.1f * snap - 0.04f * _flinch);
             _body.localPosition = body;
             // falling flat on its back, round its heels
             _body.localRotation = Quaternion.AngleAxis(-82f * EaseOut(_fall), Vector3.right);
             Chibi.TurnSpine(_yaw, _pitch + hurtPitch + flinch, _roll + hurtRoll);
-            Chibi.TurnHead(-_yaw * 0.4f + hurtRoll * 0.5f, -_pitch * 0.3f + (_hurtBody > 0.5f ? 0f : -14f * hurt));
+            Chibi.TurnHead(-_yaw * 0.4f + hurtRoll * 0.5f, -_pitch * 0.3f + (_hurtBody > 0.5f ? 0f : -16f * snap));
 
-            // the arms: the stance's glove places, then each arm's action on top
+            // the arms: where each glove wants to be (the stance, the player's hand, cheering, falling), and each arm's action
+            // on top: an action is a curve from where its glove was when it began; between actions the glove eases there on
+            // a spring, carrying its speed (no jumps from pose to pose)
+            bool heroHands = IsHero && _hands;
             for (int s = 0; s < 2; s++)
             {
-                var target = cover ? CoverPlace(s) : GlovePlace(s, guardUp);
-                var arm = _arm[s];
-                float w = 0f;
-                Vector3 action = target;
-                if (arm.Kind != 0)
-                {
-                    float u = Mathf.Clamp01((_time - arm.Start) / Mathf.Max(0.01f, arm.Duration));
-                    action = ActionPlace(s, arm, u, out w);
-                    if (arm.Kind == 1 && u >= 1f) _arm[s].Kind = 0;
-                }
-                var local = Vector3.Lerp(target, action, w);
-                // cheering: both fists pumped beside the big head, out and forward (a chibi's arms don't reach over its
-                // head: straight up, or in a V, the fists hid behind it), pumping with the bounce
-                if (_cheer > 0.01f && arm.Kind == 0)
+                var rest = cover ? CoverPlace(s) : heroHands ? _handAt[s] : GlovePlace(s, guardUp ? _holds[s] : GloveAt.Down);
+                // a waiting guard is alive: each glove circles a little, out of step with the other
+                if (!IsHero && !cover && guardUp)
+                    rest += new Vector3(Mathf.Sin(_time * 2.1f + s * 1.7f), 0.7f * Mathf.Sin(_time * 2.7f + s * 0.9f), 0f) * 0.016f * Size;
+                // cheering: both fists pumped beside the big head, out and forward (a chibi's arms don't reach over its head:
+                // straight up, or in a V, the fists hid behind it), pumping with the bounce
+                if (_cheer > 0.01f)
                 {
                     float pump = Mathf.Abs(Mathf.Sin(_time * 6f + s * 0.9f)) * 0.08f;
-                    local = Vector3.Lerp(local, Shoulder(s) + new Vector3(s == 0 ? -0.22f : 0.22f, 0.26f + pump, 0.2f) * Size, Ease(Mathf.Clamp01(_cheer * 1.5f)));
+                    rest = Vector3.Lerp(rest, Shoulder(s) + new Vector3(s == 0 ? -0.22f : 0.22f, 0.26f + pump, 0.2f) * Size, Ease(Mathf.Clamp01(_cheer * 1.5f)));
                 }
-                if (_fall > 0.01f) local = Vector3.Lerp(local, Shoulder(s) + new Vector3(s == 0 ? -0.4f : 0.4f, 0.1f, 0f), _fall);
-                // an action's curve moves the glove itself; between them it eases (a punch's end back to the guard, a guard
-                // changing) instead of jumping
-                bool driven = arm.Kind != 0 && w > 0.5f;
-                _glove[s] = !_gloveStarted || driven ? local : Vector3.Lerp(_glove[s], local, 1f - Mathf.Exp(-16f * dt));
-                local = _glove[s];
-                var world = _body.TransformPoint(local);
+                if (_fall > 0.01f) rest = Vector3.Lerp(rest, Shoulder(s) + new Vector3(s == 0 ? -0.4f : 0.4f, 0.1f, 0f), _fall);
+                var arm = _arm[s];
+                if (!_gloveStarted)
+                {
+                    _glove[s] = rest;
+                    _gloveVel[s] = Vector3.zero;
+                }
+                else if (arm.Kind != 0 && _fall < 0.5f)
+                {
+                    float elapsed = _time - arm.Start;
+                    float u = Mathf.Clamp01(elapsed / Mathf.Max(0.01f, arm.Duration));
+                    var local = arm.Kind == 1 ? HeroPunch(s, arm, elapsed, rest) : ActionPlace(s, arm, u);
+                    if (arm.Kind == 1 && u >= 1f) _arm[s].Kind = 0;
+                    // (its speed carried into the spring after it; a hit-stop's tiny steps must not make it huge)
+                    if (dt > 1e-3f) _gloveVel[s] = Vector3.ClampMagnitude((local - _glove[s]) / dt, 5f);
+                    _glove[s] = local;
+                }
+                else
+                {
+                    if (arm.Kind == 1) _arm[s].Kind = 0;
+                    // the player's hand leads (smoothed on the camera's clock already): a quick spring so a punch's end and
+                    // the hand meet smoothly; the opponent's guard changes ease in a tenth of a second or so
+                    Spring.Step(ref _glove[s], ref _gloveVel[s], rest, heroHands && _fall < 0.01f && _cheer < 0.01f ? 45f : IsHero ? 26f : 20f, dt);
+                }
+                var world = _body.TransformPoint(_glove[s]);
                 var pole = _body.TransformDirection(new Vector3(s == 0 ? -0.6f : 0.6f, -1f, -0.25f));
                 Chibi.ReachArm(s, world, pole);
             }
@@ -422,14 +528,64 @@ namespace MoveIt.Games.Boxing
         /// <summary>A shoulder in the body's frame (at this boxer's size).</summary>
         Vector3 Shoulder(int s) => new Vector3(s == 0 ? -0.2f : 0.2f, 0.86f, 0.02f) * Size;
 
-        /// <summary>Where a glove rests: in front of the chin (the high guard), the belly (low), or loose (open).</summary>
-        Vector3 GlovePlace(int s, bool guardUp)
+        /// <summary>Where a glove rests: in front of the chin on its side (the face), in front of the belly (the body), or
+        /// hanging loose (down).</summary>
+        Vector3 GlovePlace(int s, GloveAt at)
         {
             float inward = s == 0 ? 1f : -1f;
             var sh = Shoulder(s);
-            if (!guardUp) return sh + new Vector3(-inward * 0.05f, -0.18f, 0.16f) * Size;
-            if (!_guardHigh) return sh + new Vector3(inward * 0.06f, -0.14f, 0.24f) * Size;
-            return sh + new Vector3(inward * 0.09f, 0.14f, 0.22f) * Size;
+            if (at == GloveAt.Down) return sh + new Vector3(-inward * 0.05f, -0.24f, 0.13f) * Size;
+            if (at == GloveAt.Body) return sh + new Vector3(inward * 0.07f, -0.17f, 0.25f) * Size;
+            // a boxer's guard: the gloves at the chin and apart, its eyes over them (2026-12-14: both in front of its nose
+            // hid the face the player reads)
+            return sh + new Vector3(inward * 0.045f, 0.08f, 0.24f) * Size;
+        }
+
+        /// <summary>
+        /// The hero's punch, Wii's clip: from where its glove was when the camera saw the punch, out to the opponent (its
+        /// face, or its belly for a body blow) in the punch's travel (it lands then: <see cref="Bout.PunchTravel"/>) along
+        /// the punch's way (a straight ahead, a hook round from outside, an uppercut up from under), held a moment on the
+        /// target, then back to where the hand is now. The camera sees a jab at the TV hardly move, so the clip goes forward
+        /// whatever the hand did in the picture.
+        /// </summary>
+        Vector3 HeroPunch(int s, ArmAction a, float t, Vector3 hand)
+        {
+            float inward = s == 0 ? 1f : -1f;
+            var sh = Shoulder(s);
+            Vector3 to;
+            var aim = AimFor?.Invoke(s == 0 ? -1 : 1, a.Blow, a.Body) ?? (a.Body ? BodyAt : PunchAt);
+            if (aim.HasValue)
+            {
+                var target = _body.InverseTransformPoint(aim.Value);
+                // as far as the arm goes toward it (the body lunges in as it punches)
+                to = sh + Vector3.ClampMagnitude(target - sh, 0.62f * Size);
+            }
+            else to = sh + (a.Body ? new Vector3(inward * 0.08f, -0.22f, 0.55f) : new Vector3(inward * 0.12f, 0.12f, 0.6f)) * Size;
+            var from = _armFrom[s];
+            float travel = Bout.PunchTravel(a.Blow);
+            if (t <= travel)
+            {
+                float u = EaseOut(Mathf.Clamp01(t / travel));
+                return a.Blow switch
+                {
+                    Blow.Hook => Arc(from, to, u, new Vector3(-inward * 0.2f, 0.03f, 0.04f) * Size),
+                    Blow.Uppercut => Arc(from, to, u, new Vector3(0f, -0.14f, -0.02f) * Size),
+                    _ => Vector3.Lerp(from, to, u),
+                };
+            }
+            if (t <= travel + PunchHold) return to;
+            return Vector3.Lerp(to, hand, Ease(Mathf.Clamp01((t - travel - PunchHold) / PunchBack)));
+        }
+
+        /// <summary>How far into its punch arm <paramref name="s"/> is (0 at rest, 1 on the target): the body's lunge.</summary>
+        float PunchReach(int s)
+        {
+            var a = _arm[s];
+            if (a.Kind != 1) return 0f;
+            float t = _time - a.Start, travel = Bout.PunchTravel(a.Blow);
+            if (t <= travel) return EaseOut(Mathf.Clamp01(t / travel));
+            if (t <= travel + PunchHold) return 1f;
+            return 1f - Ease(Mathf.Clamp01((t - travel - PunchHold) / PunchBack));
         }
 
         /// <summary>The shell: both gloves pressed together in front of the face, the forearms covering the body.</summary>
@@ -439,35 +595,23 @@ namespace MoveIt.Games.Boxing
             return Shoulder(s) + new Vector3(inward * 0.15f, 0.1f, 0.16f) * Size;
         }
 
-        /// <summary>An arm's action at progress <paramref name="u"/>: where its glove goes and how much of it there is.</summary>
-        Vector3 ActionPlace(int s, ArmAction a, float u, out float weight)
+        /// <summary>An opponent's action at progress <paramref name="u"/> (2 a wind-up, 3 a strike): its curve, eased in from
+        /// where the glove was when the action began (the wind-up from wherever the guard had it, the strike from where the
+        /// wind-up left it).</summary>
+        Vector3 ActionPlace(int s, ArmAction a, float u)
+        {
+            var curve = ActionCurve(s, a, u);
+            float blendIn = a.Kind == 2 ? 0.35f : 0.3f;
+            return Vector3.Lerp(_armFrom[s], curve, Ease(Mathf.Clamp01(u / blendIn)));
+        }
+
+        /// <summary>An opponent's action's curve at progress <paramref name="u"/>: where its glove goes.</summary>
+        Vector3 ActionCurve(int s, ArmAction a, float u)
         {
             float inward = s == 0 ? 1f : -1f;
             var sh = Shoulder(s);
-            weight = 1f;
             switch (a.Kind)
             {
-                case 1:   // the hero's punch: out fast, back
-                {
-                    float outU = Mathf.Clamp01(u / 0.38f), back = Mathf.Clamp01((u - 0.55f) / 0.45f);
-                    weight = 1f - Ease(back);
-                    Vector3 from, to;
-                    switch (a.Blow)
-                    {
-                        case Blow.Hook:
-                            from = sh + new Vector3(-inward * 0.2f, 0.12f, 0.12f) * Size;
-                            to = sh + new Vector3(inward * 0.32f, 0.14f, 0.5f) * Size;
-                            return Arc(from, to, EaseOut(outU), new Vector3(0f, 0f, 0.14f) * Size);
-                        case Blow.Uppercut:
-                            from = sh + new Vector3(inward * 0.05f, -0.22f, 0.2f) * Size;
-                            to = sh + new Vector3(inward * 0.12f, 0.34f, 0.46f) * Size;
-                            return Vector3.Lerp(from, to, EaseOut(outU));
-                        default:
-                            from = GlovePlace(s, true);
-                            to = sh + (a.Body ? new Vector3(inward * 0.1f, -0.16f, 0.66f) : new Vector3(inward * 0.12f, 0.12f, 0.7f)) * Size;
-                            return Vector3.Lerp(from, to, EaseOut(outU));
-                    }
-                }
                 case 2:   // a wind-up: the arm drawn back the way the punch will come
                 {
                     float k = Ease(u);
@@ -487,7 +631,7 @@ namespace MoveIt.Games.Boxing
                     back = sh + (back - sh) * Size;
                     // a power punch's tell trembles at its end
                     if (Campaign.IsSpecial(a.Attack)) back += new Vector3(Mathf.Sin(_time * 60f), Mathf.Cos(_time * 53f), 0f) * 0.012f * k;
-                    return Vector3.Lerp(GlovePlace(s, true), back, k);
+                    return Vector3.Lerp(GlovePlace(s, _holds[s]), back, k);
                 }
                 default:  // the strike: from the wind-up to the hero (to where it aimed, when the game says where)
                 {
@@ -561,7 +705,7 @@ namespace MoveIt.Games.Boxing
                 if (Mathf.Abs(Vector3.Dot(dir, up)) > 0.95f) up = _body.forward;
                 _gloves[s].position = Chibi.HandCenter(s) - dir * 0.02f * Size;
                 _gloves[s].rotation = Quaternion.LookRotation(dir, up);
-                _gloves[s].localScale = new Vector3(s == 0 ? -1f : 1f, 1f, 1f) * Size;
+                _gloves[s].localScale = new Vector3(s == 0 ? -1f : 1f, 1f, 1f) * Size * (IsHero ? HeroGloveScale : 1f);
             }
         }
 

@@ -42,6 +42,10 @@ namespace MoveIt.Games.Sword
         public int VersusStage;
         /// <summary>The menu's players: 0 one, 1 against each other, 2 together.</summary>
         public int Players;
+        /// <summary>The map's game: 0 the duel (the climb), 1 Speed Slice, 2 Showdown (2026-12-08, after Wii Sports Resort's
+        /// Swordplay; saved at the end of "s1": older saves load as the duel).</summary>
+        public int Game;
+        public const int Games = 3;
         public int Fights, Wins;
 
         public int StarsOf(SwordDifficulty d, int fight) => _stars[(int)d, fight];
@@ -145,6 +149,7 @@ namespace MoveIt.Games.Sword
             sb.Append(';').Append(Outfit).Append(';').Append(Sword).Append(';').Append(Difficulty);
             for (int d = 0; d < Difficulties; d++) sb.Append(';').Append(Selected[d]);
             sb.Append(';').Append(Fights).Append(';').Append(Wins).Append(';').Append(VersusStage).Append(';').Append(Players);
+            sb.Append(';').Append(Game);
             return sb.ToString();
         }
 
@@ -177,6 +182,7 @@ namespace MoveIt.Games.Sword
                 p.Wins = Int(0);
                 p.VersusStage = Math.Max(0, Math.Min(SwordCampaign.Stages.Length - 1, Int(0)));
                 p.Players = Math.Max(0, Math.Min(2, Int(0)));
+                p.Game = Math.Max(0, Math.Min(Games - 1, Int(0)));
                 if (p.Outfit >= p.OutfitsUnlocked) p.Outfit = 0;
                 if (!p.SwordUnlocked(p.Sword)) p.Sword = 0;
                 if (!p.StageOpen(p.VersusStage)) p.VersusStage = 0;

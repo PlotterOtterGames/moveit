@@ -30,7 +30,7 @@ namespace MoveIt.Games.Tennis
         readonly List<Vector2> _uv = new List<Vector2>();
         readonly List<Color> _c = new List<Color>();
         readonly List<int> _t = new List<int>();
-        ParticleSystem _stars, _grass, _rings, _confetti;
+        ParticleSystem _stars, _grass, _rings, _confetti, _marks, _sweat;
         Transform _glow;
         Material _glowMaterial;
         MaterialPropertyBlock _glowBlock;
@@ -68,6 +68,10 @@ namespace MoveIt.Games.Tennis
             _grass = Particles("Grass bits", dot, 96, gravity: 6f, drag: 0.6f);
             _rings = Particles("Bounce rings", dot, 12, gravity: 0f, drag: 0f, flat: true);
             _confetti = Particles("Confetti", spark, 160, gravity: 2.2f, drag: 1.2f);
+            _marks = Particles("Bounce marks", dot, 8, gravity: 0f, drag: 0f, flat: true, grows: false);
+            var marks = _marks.main;
+            marks.startSize3D = true;   // (an oval: EmitParams.startSize3D counts only with this on)
+            _sweat = Particles("Sweat", dot, 32, gravity: 9.81f, drag: 0.4f);
 
             _glowMaterial = additiveDot;
             _glowBlock = new MaterialPropertyBlock();
@@ -83,7 +87,7 @@ namespace MoveIt.Games.Tennis
 
         /// <summary>A particle system that only emits when told (<see cref="ParticleSystem.Emit(ParticleSystem.EmitParams, int)"/>),
         /// its particles in world space; <paramref name="flat"/> ones lie on the ground.</summary>
-        ParticleSystem Particles(string name, Material material, int max, float gravity, float drag, bool flat = false)
+        ParticleSystem Particles(string name, Material material, int max, float gravity, float drag, bool flat = false, bool grows = true)
         {
             var go = new GameObject(name);
             go.transform.SetParent(transform, false);
@@ -118,7 +122,8 @@ namespace MoveIt.Games.Tennis
             colour.color = fade;
             var size = ps.sizeOverLifetime;
             size.enabled = true;
-            size.size = new ParticleSystem.MinMaxCurve(1f, flat ? AnimationCurve.Linear(0f, 0.5f, 1f, 1.6f) : AnimationCurve.Linear(0f, 1f, 1f, 0.35f));
+            size.size = new ParticleSystem.MinMaxCurve(1f, !grows ? AnimationCurve.Constant(0f, 1f, 1f)
+                : flat ? AnimationCurve.Linear(0f, 0.5f, 1f, 1.6f) : AnimationCurve.Linear(0f, 1f, 1f, 0.35f));
             var rotation = ps.rotationOverLifetime;
             rotation.enabled = !flat;
             rotation.z = new ParticleSystem.MinMaxCurve(-6f, 6f);
@@ -274,6 +279,35 @@ namespace MoveIt.Games.Tennis
             {
                 var v = new Vector3(Random.Range(-1f, 1f), Random.Range(1.6f, 3f), Random.Range(-1f, 1f));
                 Emit(_grass, ground, v, Random.Range(0.06f, 0.11f), Grass(), Random.Range(0.35f, 0.55f));
+            }
+        }
+
+        /// <summary>
+        /// Where the ball bounced stays on the grass for a moment: a chalky oval along its way, fading (Wii Sports' ball
+        /// leaves a mark; ours reads at TV distance: line calls, where a serve landed). Red-tinged when it was out.
+        /// </summary>
+        public void Mark(Vector3 at, Vector3 velocity, bool inside)
+        {
+            var e = new ParticleSystem.EmitParams
+            {
+                position = new Vector3(at.x, 0.015f, at.z), velocity = Vector3.zero, applyShapeToPosition = false,
+                startSize3D = new Vector3(0.5f, 0.9f, 1f), startLifetime = 1.8f,
+                // a horizontal billboard turns about the vertical: its long side along the ball's way
+                rotation = Mathf.Atan2(velocity.x, velocity.z) * Mathf.Rad2Deg,
+                startColor = inside ? new Color(1f, 0.98f, 0.82f, 0.75f) : new Color(1f, 0.45f, 0.38f, 0.85f),
+            };
+            _marks.Emit(e, 1);
+        }
+
+        /// <summary>A long rally: drops of sweat fly off the head of a toy that hits (Wii Sports' players sweat too).</summary>
+        public void Sweat(Vector3 head, float amount = 1f)
+        {
+            int n = Mathf.Clamp(Mathf.RoundToInt(4f * amount), 3, 8);
+            for (int i = 0; i < n; i++)
+            {
+                var v = new Vector3(Random.Range(-1.6f, 1.6f), Random.Range(1.4f, 2.6f), Random.Range(-0.6f, 0.6f));
+                Emit(_sweat, head + Random.insideUnitSphere * 0.1f, v, Random.Range(0.09f, 0.13f),
+                     new Color(0.62f, 0.86f, 1f, 1f), Random.Range(0.55f, 0.75f));
             }
         }
 

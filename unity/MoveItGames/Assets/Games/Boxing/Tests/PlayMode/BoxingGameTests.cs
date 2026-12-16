@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using MoveIt.Motion;
 using NUnit.Framework;
@@ -113,7 +114,10 @@ namespace MoveIt.Games.Boxing.Tests
             deadline = Time.realtimeSinceStartup + 8f;
             while (Time.realtimeSinceStartup < deadline && _game.Current != BoxingGame.Phase.Fight) yield return null;
             Assert.AreEqual(BoxingGame.Phase.Fight, _game.Current);
-            bool shotFight = false, shotHit = false, shotGuard = false, shotLean = false, shotDuck = false;
+            bool shotFight = false, shotHit = false, shotGuard = false, shotLean = false, shotDuck = false, shotLow = false;
+            bool lowLeft = false, lowRight = false;
+            int lowDrawn = 0, lowDrawnRight = 0;
+            float lowHeld = 0f;
             int lastLanded = 0;
             deadline = Time.realtimeSinceStartup + 75f;
             while (Time.realtimeSinceStartup < deadline && _game.Current == BoxingGame.Phase.Fight)
@@ -121,6 +125,25 @@ namespace MoveIt.Games.Boxing.Tests
                 var b = _game.Bout;
                 var pose = b.LastPose;
                 guardSeen |= pose.Guard;
+                // each glove its own: the body's left guarded with the right side's face open, and the other way round
+                bool nowLowLeft = pose.Guards(true, -1) && !pose.Guards(true, 1) && pose.Guards(false, 1);
+                bool nowLowRight = pose.Guards(true, 1) && !pose.Guards(true, -1) && pose.Guards(false, -1);
+                lowLeft |= nowLowLeft;
+                lowRight |= nowLowRight;
+                // the hero's gloves follow: the low one drawn lower than the raised one (once the guard has been held a
+                // quarter second: the drawn glove follows the hand on the camera's clock, a little behind)
+                lowHeld = nowLowLeft || nowLowRight ? lowHeld + Time.deltaTime : 0f;
+                if (lowHeld > 0.25f)
+                {
+                    float dy = _game.HeroGlove(nowLowLeft ? 1 : -1).y - _game.HeroGlove(nowLowLeft ? -1 : 1).y;
+                    lowDrawn++;
+                    if (dy > 0.08f) lowDrawnRight++;
+                }
+                if (!shotLow && (lowLeft || lowRight) && b.Phase == BoutPhase.Fighting)
+                {
+                    shotLow = true;
+                    yield return Screenshot("boxing_glove_low.png");
+                }
                 leanLeft |= pose.Lean < 0;
                 leanRight |= pose.Lean > 0;
                 duckSeen |= pose.Duck;
@@ -165,12 +188,16 @@ namespace MoveIt.Games.Boxing.Tests
                 yield return null;
             }
             Log($"thrown {thrown} (kinds {string.Join(", ", kinds)}, body {body}), landed {landed}, blocked {blocked}, their punches {impacts}; " +
-                $"guard {guardSeen}, lean left {leanLeft}, right {leanRight}, duck {duckSeen}, arms up {armsUp}; moves: glitches {_game.Moves.GlitchesIgnored}, raises {_game.Moves.RaisesIgnored}");
+                $"guard {guardSeen}, a glove low left {lowLeft}, right {lowRight}, lean left {leanLeft}, right {leanRight}, duck {duckSeen}, arms up {armsUp}; " +
+                $"moves: glitches {_game.Moves.GlitchesIgnored}, raises {_game.Moves.RaisesIgnored}");
             Assert.GreaterOrEqual(thrown, 15, "the scripted punches reach the fight");
             Assert.GreaterOrEqual(landed, 5, "and land");
             Assert.That(kinds.Contains(Blow.Straight), "jabs");
             Assert.That(kinds.Contains(Blow.Uppercut) || kinds.Contains(Blow.Hook), "an uppercut or a hook");
             Assert.That(guardSeen, "the guard is seen");
+            Assert.That(lowLeft && lowRight, "each glove on its own: one low over the belly, the other up");
+            Log($"the hero's gloves drawn with the low one lower: {lowDrawnRight} of {lowDrawn} frames");
+            Assert.Greater(lowDrawnRight, lowDrawn * 0.8f, "the hero's gloves are drawn where the hands are");
             Assert.That(leanLeft && leanRight, "dodges both ways");
             Assert.That(duckSeen, "the duck");
             Assert.That(armsUp, "both arms up");
@@ -219,6 +246,112 @@ namespace MoveIt.Games.Boxing.Tests
             Assert.IsTrue(_game.Progress.Won(BoxingDifficulty.Easy, 0));
             Assert.IsTrue(_game.Progress.Unlocked(BoxingDifficulty.Easy, 1));
             Assert.AreEqual(1, _game.SelectedFight, "the map moved on to the next fight");
+        }
+
+        /// <summary>The trainings (2026-12-07): the map with each drill chosen, then each drill played by the game itself
+        /// (dodging: the balls dodged; the mitts: punched with their hand and punch; the sandbag: pounded until it flies
+        /// off), each to its results with a medal and a best. Screenshots training_*.png.</summary>
+        [UnityTest, Timeout(240000)]
+        public IEnumerator Training_TheThreeDrills_FromTheMap_ToTheirResults()
+        {
+            yield return new WaitForSeconds(1f);
+            for (int k = 0; k < BoxingProgress.DrillCount; k++)
+            {
+                _game.ChooseMode(k);
+                yield return new WaitForSeconds(0.8f);
+                yield return Screenshot($"training_map_{k}.png");
+            }
+            _game.Autoplay = true;
+            // dodging
+            int dodged = 0, released = 0;
+            _game.DrillEvents += e =>
+            {
+                if (e.Kind == DrillEventKind.Dodged) dodged++;
+                if (e.Kind == DrillEventKind.Release) released++;
+            };
+            _game.BeginDrill(DrillKind.Dodge);
+            yield return new WaitForSeconds(0.6f);
+            yield return Screenshot("training_dodge_ready.png");
+            var dodge = (DodgeDrill)_game.Drill;
+            float deadline = Time.realtimeSinceStartup + 12f;
+            while (Time.realtimeSinceStartup < deadline && !dodge.Balls.Any(b => b.State == BallState.Flying && dodge.Time - b.ReleaseAt > 0.25)) yield return null;
+            yield return Screenshot("training_dodge_throw.png");
+            deadline = Time.realtimeSinceStartup + 15f;
+            while (Time.realtimeSinceStartup < deadline && dodged < 2) yield return null;
+            yield return new WaitForSeconds(0.1f);
+            yield return Screenshot("training_dodge.png");
+            yield return new WaitForSeconds(6f);
+            dodge.EndIn(0.2f);
+            deadline = Time.realtimeSinceStartup + 10f;
+            while (Time.realtimeSinceStartup < deadline && !_game.DrillResults) yield return null;
+            Assert.IsTrue(_game.DrillResults, "dodging ends in its results");
+            yield return new WaitForSeconds(2.7f);
+            yield return Screenshot("training_dodge_results.png");
+            Log($"dodging: {released} balls, dodged {dodge.Dodges}, hit {dodge.Hits}, level {dodge.Level + 1}, score {dodge.Score}, medal {dodge.Medal}");
+            Assert.GreaterOrEqual(dodge.Dodges, 3, "the game dodging by itself dodges");
+            Assert.AreEqual(dodge.Score, _game.Progress.DrillBest[(int)DrillKind.Dodge], "its best kept");
+            // the mitts
+            _game.BeginDrill(DrillKind.Mitts);
+            var mitts = (MittsDrill)_game.Drill;
+            deadline = Time.realtimeSinceStartup + 8f;
+            while (Time.realtimeSinceStartup < deadline && (mitts.Current == null || mitts.Time - mitts.Current.ShownAt < 0.3)) yield return null;
+            yield return Screenshot("training_mitts.png");
+            deadline = Time.realtimeSinceStartup + 8f;
+            while (Time.realtimeSinceStartup < deadline && mitts.Perfects < 2) yield return null;
+            yield return Screenshot("training_mitts_hit.png");
+            deadline = Time.realtimeSinceStartup + 30f;
+            while (Time.realtimeSinceStartup < deadline && !(mitts.Current != null && mitts.Current.Mitts.Any(m => !m.Open) && !mitts.Current.Resolved)) yield return null;
+            yield return Screenshot("training_mitts_closed.png");
+            yield return new WaitForSeconds(8f);
+            mitts.EndIn(0.2f);
+            deadline = Time.realtimeSinceStartup + 10f;
+            while (Time.realtimeSinceStartup < deadline && !_game.DrillResults) yield return null;
+            yield return new WaitForSeconds(2.7f);
+            yield return Screenshot("training_mitts_results.png");
+            Log($"mitts: {mitts.Calls} calls, perfect {mitts.Perfects}, good {mitts.Goods}, no {mitts.Nos}, missed {mitts.Misses}, score {mitts.Score}");
+            Assert.GreaterOrEqual(mitts.Perfects, 5, "the mitts punched with their hand and punch");
+            Assert.AreEqual(0, mitts.Nos, "never the closed one");
+            // the sandbag
+            _game.BeginDrill(DrillKind.Bag);
+            var bag = (BagDrill)_game.Drill;
+            yield return new WaitForSeconds(Drill.StartSeconds + 3f);
+            yield return Screenshot("training_bag.png");
+            bag.EndIn(1.5f);
+            deadline = Time.realtimeSinceStartup + 6f;
+            while (Time.realtimeSinceStartup < deadline && !bag.TimeIsUp) yield return null;
+            yield return new WaitForSeconds(0.5f);
+            yield return Screenshot("training_bag_fly.png");
+            deadline = Time.realtimeSinceStartup + 10f;
+            while (Time.realtimeSinceStartup < deadline && !_game.DrillResults) yield return null;
+            yield return new WaitForSeconds(2.7f);
+            yield return Screenshot("training_bag_results.png");
+            Log($"sandbag: {bag.Punches} punches, score {bag.Score}, hardest {bag.Hardest}, best combo {bag.BestCombo}");
+            Assert.GreaterOrEqual(bag.Punches, 8, "the bag pounded");
+            Assert.AreEqual(bag.Score, _game.Progress.DrillBest[(int)DrillKind.Bag]);
+            Assert.AreEqual((int)DrillKind.Bag, _game.Progress.Mode, "the map remembers the drill");
+        }
+
+        /// <summary>The sandbag through the camera: the scripted boxer's punches (fake_sender --script box) land on it.</summary>
+        [UnityTest, Timeout(120000)]
+        public IEnumerator Training_TheSandbag_TheScriptedBoxersPunchesThroughTheCamera()
+        {
+            StartFakePlayer("box");
+            float deadline = Time.realtimeSinceStartup + 8f;
+            while (Time.realtimeSinceStartup < deadline && (MotionSystem.Instance.ActiveBody == null || !MotionSystem.Instance.ActiveBody.IsTracking)) yield return null;
+            Assert.IsNotNull(MotionSystem.Instance.ActiveBody, "the scripted boxer is seen");
+            yield return new WaitForSeconds(1f);
+            _game.BeginDrill(DrillKind.Bag);
+            var bag = (BagDrill)_game.Drill;
+            int hits = 0;
+            _game.DrillEvents += e => { if (e.Kind == DrillEventKind.BagHit) hits++; };
+            yield return new WaitForSeconds(Drill.StartSeconds + 12f);
+            yield return Screenshot("training_bag_camera.png");
+            deadline = Time.realtimeSinceStartup + 30f;
+            while (Time.realtimeSinceStartup < deadline && !_game.DrillResults) yield return null;
+            Log($"sandbag through the camera: {bag.Punches} punches, {hits} landed, score {bag.Score}, best combo {bag.BestCombo}");
+            Assert.IsTrue(_game.DrillResults, "the half minute ends");
+            Assert.GreaterOrEqual(bag.Punches, 10, "the scripted punches reach the bag");
+            Assert.AreEqual(bag.Punches, hits, "each one lands");
         }
 
         static void Log(string text) => Debug.Log($"[BoxingTest] {text}");

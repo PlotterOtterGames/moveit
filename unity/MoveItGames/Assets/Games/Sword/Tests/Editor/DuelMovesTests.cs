@@ -124,6 +124,77 @@ namespace MoveIt.Games.Sword.Tests
             Assert.LessOrEqual(cuts, 10, "glitches of a still fighter read as cuts (100 s, 200 glitches)");
         }
 
+        /// <summary>
+        /// Speed Slice's arrows (2026-12-08): every way is read close to the way it was cut, the diagonals too, by a
+        /// right-hander with loose arcs (each end of the cut 8 cm off either way, a bow of up to 8 cm, 0.18-0.3 s) and the
+        /// box's glitches. Prints the angles; each way must land within its difficulty's tolerance 9 times in 10.
+        /// </summary>
+        [Test]
+        public void SpeedSlicesWays_AreReadWithinTheirTolerance()
+        {
+            var ways = new (SliceWay way, Vector3 from, Vector3 to)[]
+            {
+                (SliceWay.Left, new Vector3(0.35f, 0.08f, -0.2f), new Vector3(-0.45f, -0.05f, -0.32f)),
+                (SliceWay.Right, new Vector3(-0.4f, 0.08f, -0.25f), new Vector3(0.4f, -0.02f, -0.25f)),
+                (SliceWay.Down, new Vector3(0.05f, 0.4f, -0.1f), new Vector3(0f, -0.4f, -0.35f)),
+                (SliceWay.DownLeft, new Vector3(0.35f, 0.4f, -0.1f), new Vector3(-0.35f, -0.35f, -0.35f)),
+                (SliceWay.DownRight, new Vector3(-0.3f, 0.4f, -0.1f), new Vector3(0.38f, -0.35f, -0.35f)),
+            };
+            var log = new System.Text.StringBuilder("Speed Slice's ways as read (30 cuts each, glitches 0.5/s): mean / 90th percentile / worst error (deg), read\n");
+            var medium = SliceLevel.For(SwordDifficulty.Medium, 0);
+            var easy = SliceLevel.For(SwordDifficulty.Easy, 0);
+            foreach (var (way, from, to) in ways)
+            {
+                var errors = new List<float>();
+                int none = 0, inTolerance = 0;
+                for (int seed = 0; seed < 30; seed++)
+                {
+                    var rng = new Random(seed * 7 + (int)way * 101);
+                    Vector3 J() => new Vector3((float)(rng.NextDouble() - 0.5) * 0.16f, (float)(rng.NextDouble() - 0.5) * 0.16f, (float)(rng.NextDouble() - 0.5) * 0.08f);
+                    var f = from + J();
+                    var t = to + J();
+                    var along = (t - f).normalized;
+                    var bow = Vector3.Cross(along, Vector3.forward).normalized * (float)(rng.NextDouble() - 0.5) * 0.16f;
+                    float length = 0.18f + 0.12f * (float)rng.NextDouble();
+                    var r = Watch(Arc(1f, f, t, bow, length), 2.2f, rng, glitchesPerSecond: 0.5f);
+                    var cut = r.Cuts.Where(c => c.Time > 0.9 && c.Time < 1.5).ToList();
+                    if (cut.Count == 0) { none++; continue; }
+                    float error = Vector2.Angle(cut[0].Direction, SliceLevel.DirectionOf(way));
+                    errors.Add(error);
+                    var level = way is SliceWay.DownLeft or SliceWay.DownRight ? medium : easy;
+                    if (level.Matches(way, cut[0].Direction)) inTolerance++;
+                }
+                errors.Sort();
+                float p90 = errors.Count == 0 ? 180f : errors[Math.Min(errors.Count - 1, (int)(errors.Count * 0.9f))];
+                log.Append($"  {way,-9} {(errors.Count == 0 ? 0f : errors.Average()):0.0} / {p90:0.0} / {(errors.Count == 0 ? 0f : errors.Max()):0.0}, {30 - none}/30 read, " +
+                           $"{inTolerance}/30 within {(way is SliceWay.DownLeft or SliceWay.DownRight ? medium.Tolerance : easy.Tolerance):0} deg\n");
+                Assert.GreaterOrEqual(30 - none, 28, $"{way}: read as a cut");
+                Assert.GreaterOrEqual(inTolerance, 27, $"{way}: within its tolerance");
+                // Medium's and Hard's tighter tolerance for the straight ways too
+                if (way is SliceWay.Left or SliceWay.Right or SliceWay.Down)
+                    Assert.GreaterOrEqual(errors.Count(e => e <= medium.Tolerance), 26, $"{way}: within Medium's {medium.Tolerance} deg");
+            }
+            Debug.Log(log.ToString());
+        }
+
+        /// <summary>A cut along a bow: slowly from ready to <paramref name="from"/>, then quickly through the bow to
+        /// <paramref name="to"/> in <paramref name="length"/> s from <paramref name="start"/>, then slowly back.</summary>
+        static Func<float, Body> Arc(float start, Vector3 from, Vector3 to, Vector3 bow, float length) => t =>
+        {
+            var b = Ready();
+            var rest = b.RightWrist;
+            Vector3 w;
+            if (t < start) w = Vector3.Lerp(rest, from, Ease(t, start - 0.95f, 0.9f));
+            else
+            {
+                float u = Ease(t, start, length);
+                var along = Vector3.Lerp(from, to, u) + bow * (4f * u * (1f - u));
+                w = Vector3.Lerp(along, rest, Ease(t, start + length + 0.2f, 0.6f));
+            }
+            b.RightWrist = w;
+            return b;
+        };
+
         // ---------------------------------------------------------------- the simulated fighter
 
         const float CameraHeight = 0.95f, Distance = 2.5f, FovY = 50f, Aspect = 16f / 9f;

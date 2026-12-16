@@ -33,8 +33,10 @@ namespace MoveIt.Games.Sword
     /// </summary>
     public sealed partial class SwordGame : MonoBehaviour
     {
-        public enum Phase { Waiting, Intro, Duel, Result }
-        enum Row { Players, Duel, Difficulty, Outfit, Sword }
+        /// <summary>The map, the duel's intro, the duel, its results; Showdown (its intro, waves, boss and results inside:
+        /// SwordGame.Showdown.cs) and Speed Slice (its session's files) after Wii Sports Resort's (2026-12-08).</summary>
+        public enum Phase { Waiting, Intro, Duel, Result, Showdown, Slice }
+        enum Row { Game, Players, Duel, Difficulty, Outfit, Sword }
 
         [Header("Scene")]
         [SerializeField] Camera cam;
@@ -56,7 +58,16 @@ namespace MoveIt.Games.Sword
         public SwordDifficulty Difficulty => (SwordDifficulty)_progress.Difficulty;
         public int SelectedDuel => _progress.Selected[_progress.Difficulty];
         /// <summary>The players of the duel on (or the menu's, waiting): 0 one, 1 against each other, 2 together.</summary>
-        public int Mode => Current == Phase.Waiting ? _progress.Players : _mode;
+        public int Mode
+        {
+            get
+            {
+                if (Current != Phase.Waiting) return _mode;
+                int m = _progress.Game == 0 ? _progress.Players : 0;
+                if (_progress.Game == 1) SliceMapMode(ref m);
+                return m;
+            }
+        }
         public DuelReward LastReward { get; private set; }
         public FighterView Hero => _views[0];
         public FighterView Foe => _views[1];
@@ -136,6 +147,8 @@ namespace MoveIt.Games.Sword
             string mode = PerfSwitches.Get("mode");
             if (mode == "versus" || mode == "together") { _progress.Players = mode == "versus" ? 1 : 2; _measuring = true; }
             _measuring |= Autoplay;
+            ShowdownStart();
+            SliceStart();
             world.Init(art, sun, cam);
             // every material compiled now, behind the scene's load, not at its first use mid-game (SwordWorld.Prewarm)
             SwordWorld.Prewarm(new[]
@@ -185,7 +198,19 @@ namespace MoveIt.Games.Sword
         // ------------------------------------------------------------------ the fighters on the platform
 
         /// <summary>The place the menu's duel is at.</summary>
-        int PlaceNow => Mode == 1 ? Mathf.Clamp(_progress.VersusStage, 0, SwordCampaign.Stages.Length - 1) : SwordCampaign.Opponent(SelectedDuel).Stage;
+        int PlaceNow => Mode == 1 ? Mathf.Clamp(_progress.VersusStage, 0, SwordCampaign.Stages.Length - 1) : MapFoe.Stage;
+
+        /// <summary>The opponent the map shows: the chosen duel's, or the chosen Showdown stage's boss.</summary>
+        OpponentProfile MapFoe
+        {
+            get
+            {
+                if (_progress.Game == 2 && Current is Phase.Waiting or Phase.Showdown) return ShowdownBossNow;
+                var foe = SwordCampaign.Opponent(SelectedDuel);
+                if (_progress.Game == 1 && Current is Phase.Waiting or Phase.Slice) SliceMapFoe(ref foe);
+                return foe;
+            }
+        }
 
         /// <summary>The place of the duel chosen, the hero (or player 1) and the opponent (or player 2) standing on it.</summary>
         void ShowDuel(bool rebuildHero)
@@ -207,7 +232,7 @@ namespace MoveIt.Games.Sword
                 _heroLook = heroLook;
                 _portraits.Forget(0);
             }
-            string foeId = versus ? "#player2" : SwordCampaign.Opponent(SelectedDuel).Id;
+            string foeId = versus ? "#player2" : MapFoe.Id;
             if (_views[1] == null || _foeId != foeId)
             {
                 var watch = System.Diagnostics.Stopwatch.StartNew();
@@ -222,7 +247,7 @@ namespace MoveIt.Games.Sword
                 }
                 else
                 {
-                    var o = SwordCampaign.Opponent(SelectedDuel);
+                    var o = MapFoe;
                     var look = SwordLooks.Opponent(o.Id);
                     _views[1] = FighterView.Create(o.Name, world.transform, look.Look, o.Scale, false, 1, art.KitMesh(look.Sword.Mesh), look.Sword.Colours,
                                                    look.Shield.None ? null : art.KitMesh(look.Shield.Mesh), look.Shield.Colours, art.athlete, look.Cape, art.cape);
@@ -286,7 +311,7 @@ namespace MoveIt.Games.Sword
             float dt = Time.deltaTime;
             _phaseTime += dt;
             var tracker = MotionSystem.Instance != null ? MotionSystem.Instance.Tracker : null;
-            _slots.Locked = Current is Phase.Intro or Phase.Duel && _mode != 0;
+            _slots.Locked = Current is Phase.Intro or Phase.Duel or Phase.Slice && _mode != 0;
             if (tracker != null) _slots.Update(tracker.Bodies);
             AskForPeople();
             ReadBodies();
@@ -294,7 +319,18 @@ namespace MoveIt.Games.Sword
             {
                 case Phase.Waiting:
                     Menu();
-                    if (_phaseTime > 0.6f && _progress.Unlocked(Difficulty, SelectedDuel) || _phaseTime > 0.6f && Mode == 1)
+                    if (_progress.Game != 0)
+                    {
+                        // the solo games: both hands up or OK (the game playing itself: at once)
+                        // (Speed Slice may be two players side by side: both ready)
+                        bool sliceAlone = false;
+                        if (_phaseTime > 0.6f && (Autoplay && _phaseTime > 2f || ReadyToGo(_progress.Game == 1 ? Mode : 0, out sliceAlone)))
+                        {
+                            if (_progress.Game == 2) BeginShowdown();
+                            else SliceBegin(sliceAlone);
+                        }
+                    }
+                    else if (_phaseTime > 0.6f && _progress.Unlocked(Difficulty, SelectedDuel) || _phaseTime > 0.6f && Mode == 1)
                     {
                         if (Autoplay && _phaseTime > 2f) BeginIntro(Mode);
                         else if (ReadyToGo(Mode, out bool alone)) BeginIntro(alone ? 0 : Mode);
@@ -309,6 +345,12 @@ namespace MoveIt.Games.Sword
                     break;
                 case Phase.Duel:
                     DuelFrame(dt);
+                    break;
+                case Phase.Showdown:
+                    ShowdownFrame(dt);
+                    break;
+                case Phase.Slice:
+                    SliceFrame(dt);
                     break;
                 case Phase.Result:
                     ResultViews(dt);
@@ -409,8 +451,25 @@ namespace MoveIt.Games.Sword
             }
             int step = RemoteInput.Right ? 1 : RemoteInput.Left ? -1 : 0;
             if (step == 0) return;
+            if (_progress.Game == 1)
+            {
+                bool handled = false;
+                SliceMenu(_row, step, ref handled);
+                if (handled) return;
+            }
             switch (_row)
             {
+                case Row.Game:
+                    _progress.Game = (_progress.Game + step + SwordProgress.Games) % SwordProgress.Games;
+                    _readySince = -1f;
+                    _slots.ClearReady();
+                    if (!Rows().Contains(_row)) _row = Row.Game;
+                    ShowDuel(false);
+                    break;
+                case Row.Duel when _progress.Game == 2:
+                    if (!ShowdownStep(step)) { GameAudio.Sfx("ui_back", 0.5f); return; }
+                    ShowDuel(false);
+                    break;
                 case Row.Players:
                     _progress.Players = (_progress.Players + step + 3) % 3;
                     _readySince = -1f;
@@ -470,7 +529,12 @@ namespace MoveIt.Games.Sword
         /// sword: player 2 has neither).</summary>
         List<Row> Rows()
         {
-            var rows = new List<Row> { Row.Players, Row.Duel, Row.Difficulty };
+            var rows = new List<Row> { Row.Game };
+            if (_progress.Game == 1) SliceRows(rows);
+            // the solo games (Speed Slice, Showdown) have no players' row; Speed Slice no duel's
+            if (_progress.Game == 0) rows.Add(Row.Players);
+            if (_progress.Game != 1) rows.Add(Row.Duel);
+            rows.Add(Row.Difficulty);
             if (Mode != 1) { rows.Add(Row.Outfit); rows.Add(Row.Sword); }
             return rows;
         }
@@ -518,7 +582,8 @@ namespace MoveIt.Games.Sword
             foreach (var p in _players) p.Moves.Recenter();
             _slots.Recenter();
             _blockedInRow = 0;
-            _coverTipShown = _teeterShown = false;
+            _coverTipShown = _teeterShown = _feintTipShown = false;
+            _tickSecs = -1;
             _slowMo = 1f;
             _overAt = -1f;
             _splashed = false;
@@ -540,6 +605,7 @@ namespace MoveIt.Games.Sword
             _duel.Step(step);
             foreach (var e in _duel.Events) Handle(e);
             _duel.Events.Clear();
+            Countdown();
             UpdateViews(step);
             if (_duel.Sudden) world.StepPlanks(_duel.EdgeHero, _duel.EdgeFoe, (float)_duel.Time);
             if (_duel.Phase == DuelPhase.Over && _overAt < 0f) _overAt = Time.time;
@@ -547,6 +613,21 @@ namespace MoveIt.Games.Sword
         }
 
         float _overAt = -1f;
+        bool _feintTipShown;
+        int _tickSecs = -1;
+
+        /// <summary>The round's last ten seconds tick (Wii's countdown: a knock each second, a brighter double knock for
+        /// the last three; the HUD's clock pulses with it).</summary>
+        void Countdown()
+        {
+            if (_duel.Phase != DuelPhase.Fighting || _duel.Sudden) return;
+            int secs = Mathf.CeilToInt(_duel.RoundClock);
+            if (secs == _tickSecs || secs > 10 || secs < 1) return;
+            _tickSecs = secs;
+            if (secs == 10) GameAudio.Sfx("sword_tick_hi", 0.6f, 0.8f);
+            else if (secs <= 3) GameAudio.Sfx("sword_tick_hi", 0.65f);
+            else GameAudio.Sfx("sword_tick", 0.55f);
+        }
 
         /// <summary>Two players: the duel waits while one of them is out of view (unseen for <see cref="GoneAfter"/>) or
         /// hasn't stood still since coming back.</summary>
@@ -589,7 +670,7 @@ namespace MoveIt.Games.Sword
             {
                 var v = _views[i];
                 if (v == null) continue;
-                v.transform.localPosition = new Vector3(0f, SwordWorld.PlatformY, i == 0 ? -0.9f : 0.9f * (i == 1 && Mode != 1 ? 1f + 0.12f * (SwordCampaign.Opponent(SelectedDuel).Scale - 1f) : 1f));
+                v.transform.localPosition = new Vector3(0f, SwordWorld.PlatformY, i == 0 ? -0.9f : 0.9f * (i == 1 && Mode != 1 ? 1f + 0.12f * (MapFoe.Scale - 1f) : 1f));
                 v.transform.localRotation = Quaternion.Euler(0f, i == 0 ? 0f : 180f, 0f);
                 bool human = i == 0 || Mode == 1;
                 var guard = human && !UsingKeys ? _players[PlayerOf(i)].Moves.Pose.Shield : Guard.Front;
@@ -772,6 +853,16 @@ namespace MoveIt.Games.Sword
             p.LastSample = body.SampleTime;
             p.Cuts.Clear();
             p.Moves.Update(body.SampleTime, body.Raw, body.Visibility, p.Cuts);
+            if (Current == Phase.Showdown)
+            {
+                ShowdownBody(body, p.Moves, p.Cuts);
+                return;
+            }
+            if (Current == Phase.Slice)
+            {
+                SliceCuts(body, p.Cuts);
+                return;
+            }
             int fighter = FighterOf(k);
             var view = _views[Mode == 1 ? k : 0];
             bool fighting = Current == Phase.Duel && !_paused && !UsingKeys && !Autoplay && _duel != null;
@@ -890,7 +981,7 @@ namespace MoveIt.Games.Sword
 
         void AutoDefend(DuelEvent e)
         {
-            if (e.Kind != DuelEventKind.WindUp && e.Kind != DuelEventKind.BoltThrown) return;
+            if (e.Kind != DuelEventKind.WindUp && e.Kind != DuelEventKind.BoltThrown && e.Kind != DuelEventKind.Feint) return;
             var a = _duel.Foe.Attack;
             bool bolt = e.Kind == DuelEventKind.BoltThrown;
             if (bolt) _autoDefence = default;   // a ball: swung back (below)
@@ -958,6 +1049,7 @@ namespace MoveIt.Games.Sword
                     world.ResetPlanks();
                     _splashed = false;
                     _teeterShown = false;
+                    _tickSecs = -1;
                     break;
                 }
                 case DuelEventKind.Swung:
@@ -1012,10 +1104,13 @@ namespace MoveIt.Games.Sword
                         PopupAt(target.HeadPosition + Vector3.up * 0.5f, SwordStrings.Teeter, Coral);
                     }
                     GameAudio.Sfx("arcade_boing", 0.3f, 0.7f);
+                    // Wii's crowd gasps as someone reaches the edge
+                    GameAudio.Sfx("box_ooh", 0.45f, 1.05f);
                     world.CheerCrowd(0.3f);
                     break;
                 case DuelEventKind.RingOut:
                     GameAudio.Sfx("sword_whoa", 0.45f);   // a slide whistle: a pure tone, ~3x the loudness of the other sounds at the same peak
+                    GameAudio.Sfx("box_cheer", 0.55f);    // Wii's "last hit" roar from the stands
                     world.CheerCrowd(1f);
                     SlowMotion(0.45f, 0.9f);
                     Call(SwordStrings.IntoThe(world.Place), null, heroSide ? Coral : Sun, 1.6f, 130, 0.6f,
@@ -1030,6 +1125,21 @@ namespace MoveIt.Games.Sword
                 case DuelEventKind.GuardBroken:
                     if (target != null) PopupAt(target.ShieldCentre + Vector3.up * 0.3f, SwordStrings.GuardBroken, Coral);
                     GameAudio.Sfx("sword_block", 0.8f, 0.7f);
+                    break;
+                case DuelEventKind.Recoil:
+                    // Wii's recoil: the cutter's blade bounces off the shield and is thrown back (the blocker's moment)
+                    target?.Recoil();
+                    GameAudio.Sfx("sword_bounce", 0.7f, (heroSide && _mode != 1 ? 1.08f : 0.92f) + Random.Range(-0.05f, 0.05f));
+                    break;
+                case DuelEventKind.Feint:
+                    // the opponent's blade turns mid wind-up: a quick whip, and (once a duel, not on Hard) a word
+                    GameAudio.Sfx("sword_swish", 0.5f, 1.35f);
+                    if (!_feintTipShown && _mode != 1)
+                    {
+                        _feintTipShown = true;
+                        PopupAt(_views[1].HeadPosition + Vector3.up * 0.45f, SwordStrings.Feint, Coral);
+                        Tip(SwordStrings.FeintTip);
+                    }
                     break;
                 case DuelEventKind.PowerFull:
                     GameAudio.Sfx("box_power", 0.8f);
@@ -1127,8 +1237,13 @@ namespace MoveIt.Games.Sword
                 case Outcome.Interrupted:
                 case Outcome.Broken:
                 {
-                    bool big = e.Counter || e.CoverBroken || e.Outcome == Outcome.Broken || SwordCampaign.IsPower(e.Cut) || e.Combo >= 3;
-                    GameAudio.Sfx(big ? "sword_hit" : "sword_hurt", big ? 0.95f : 0.8f, 1f + Random.Range(-0.08f, 0.08f));
+                    // Wii's three hit classes: a light cut a small spark and a short stop, a hard one its sting, a bigger
+                    // burst, a longer stop and the crowd
+                    bool hard = e.Class == HitClass.Big;
+                    bool big = hard || e.Counter || e.CoverBroken || e.Outcome == Outcome.Broken || SwordCampaign.IsPower(e.Cut) || e.Combo >= 3;
+                    bool light = e.Class == HitClass.Small && !big;
+                    if (hard) GameAudio.Sfx("sword_hit_big", atHero ? 0.7f : 0.8f, 1f + Random.Range(-0.05f, 0.05f));
+                    else GameAudio.Sfx(big ? "sword_hit" : "sword_hurt", big ? 0.95f : light ? 0.6f : 0.8f, (light ? 1.12f : 1f) + Random.Range(-0.08f, 0.08f));
                     _fx.Hit(at, big, atHero ? Coral : big ? Sun : Color.white, big ? (e.CoverBroken || e.Outcome == Outcome.Broken ? "bam" : "zing") : "", big ? 1.1f : 0.8f);
                     target.Hurt(e.Side, big ? 1f : 0.65f);
                     if (e.Counter) PopupAt(at + Vector3.up * 0.6f, SwordStrings.Counter, Sun);
@@ -1136,12 +1251,13 @@ namespace MoveIt.Games.Sword
                     else if (e.Outcome == Outcome.Interrupted) PopupAt(at + Vector3.up * 0.6f, SwordStrings.Interrupted, Sun);
                     else if (e.Combo >= 3) PopupAt(at + Vector3.up * 0.5f, $"{e.Combo}x", Color.white);
                     _blockedInRow = 0;
-                    HitStop(big ? 0.09f : 0.05f);
+                    HitStop(hard ? 0.11f : big ? 0.09f : light ? 0.035f : 0.05f);
                     if (big) _fx.Shockwave(at, atHero ? Coral : Sun);
-                    _shake = Mathf.Max(_shake, atHero ? (big ? 0.6f : 0.35f) : big ? 0.22f : 0.1f);
-                    _kick = Mathf.Max(_kick, atHero ? 0f : big ? 1f : 0.5f);
+                    _shake = Mathf.Max(_shake, atHero ? (big ? 0.6f : light ? 0.25f : 0.35f) : hard ? 0.3f : big ? 0.22f : light ? 0.06f : 0.1f);
+                    _kick = Mathf.Max(_kick, atHero ? 0f : big ? 1f : light ? 0.3f : 0.5f);
                     if (atHero) _hurtFlash = big ? 0.6f : 0.4f;
-                    if (big) world.CheerCrowd(0.45f);
+                    if (hard) world.CheerCrowd(0.7f);
+                    else if (big) world.CheerCrowd(0.45f);
                     break;
                 }
                 case Outcome.Blocked:

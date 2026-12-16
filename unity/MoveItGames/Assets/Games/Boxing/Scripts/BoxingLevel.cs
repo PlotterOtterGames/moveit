@@ -42,8 +42,20 @@ namespace MoveIt.Games.Boxing
         public float OpenShare;
         /// <summary>How long its guard stays the same while it waits (s).</summary>
         public float GuardHold;
-        /// <summary>Knockdowns it takes to stay down (3 in one round is always a TKO).</summary>
+        /// <summary>Its health on getting up, times Wii's 90 / 80 / 70 / 60 % (<see cref="Bout.GetUpHealth"/>): Wii's health
+        /// is a few big punches, Superboks!'s 44-80 plain ones, so a share of it (0.6 for the gentlest, 0.55 for the
+        /// strongest, who get up more often: <see cref="ExtraGetUps"/>).</summary>
+        public float GetUpShare = 1f;
+        /// <summary>Knockdowns it gets up from at most (the climb's ceiling: 2 for the gentlest, 3, a champion one more):
+        /// before it, Wii's count rule decides (<see cref="Bout.GetUpCount"/>: a flurry's knockdown is a knockout); three
+        /// knockdowns in one round are always a TKO.</summary>
         public int DownsToKO;
+        /// <summary>Knockdowns it shrugs off in Wii's count (<see cref="Bout.GetUpCount"/>): a strong opponent (strength
+        /// from 0.5) one, a champion one more: they get up from a flurry a rookie stays down from.</summary>
+        public int ExtraGetUps;
+        /// <summary>How much a punch rocks it (times <see cref="Bout.StaggerOf"/>): the gentlest fully, the strongest 0.85
+        /// (a stronger chin).</summary>
+        public float StaggerScale = 1f;
         /// <summary>Share of its attacks that are power punches (champions).</summary>
         public float SpecialShare;
         /// <summary>A fireball's flight (s).</summary>
@@ -93,7 +105,8 @@ namespace MoveIt.Games.Boxing
 
         public float RoundSeconds = 60f;
         public int Rounds = 3;
-        public const float CountInterval = 0.9f, RestSeconds = 5f, StartSeconds = 1.8f;
+        /// <summary>The referee's count over the opponent, Wii's 50 frames a number (0.83 s).</summary>
+        public const float CountInterval = 0.83f, RestSeconds = 5f, StartSeconds = 1.8f;
 
         static float Lerp(float a, float b, float t) => a + (b - a) * Mathf.Clamp01(t);
 
@@ -116,9 +129,11 @@ namespace MoveIt.Games.Boxing
         {
             s = Mathf.Clamp01(s);
             var l = new BoxingLevel { Difficulty = difficulty, Strength = s, Opponent = o };
-            l.Tell = Lerp(1.0f, 0.55f, s) * o.Tell;
-            l.JabTell = Lerp(0.72f, 0.38f, s) * o.Tell;
-            l.SpecialTell = Lerp(1.45f, 0.95f, s) * Mathf.Sqrt(o.Tell);
+            // the wind-ups (2026-12-12: shorter, a boxer's natural draw-back rather than a prompt to answer: the gloves
+            // that guard are already up; Wii's own is 0.2 s, a camera and a child need more)
+            l.Tell = Lerp(0.8f, 0.45f, s) * o.Tell;
+            l.JabTell = Lerp(0.58f, 0.32f, s) * o.Tell;
+            l.SpecialTell = Lerp(1.3f, 0.9f, s) * Mathf.Sqrt(o.Tell);
             l.StrikeTime = Lerp(0.28f, 0.17f, s);
             l.DamageScale = Lerp(0.65f, 1.5f, s) * o.Power;
             l.MaxHealth = Lerp(44f, 80f, s) * o.Toughness * (o.Champion ? 1.15f : 1f);
@@ -128,13 +143,16 @@ namespace MoveIt.Games.Boxing
             l.InterruptChance = Lerp(0.5f, 0.05f, s);
             l.OpenShare = Mathf.Clamp(Lerp(0.5f, 0.14f, s) * o.OpenGuard, 0.05f, 0.9f);
             l.GuardHold = Lerp(3.4f, 2.0f, s);
+            l.GetUpShare = Lerp(0.6f, 0.55f, s);
             l.DownsToKO = (s < 0.35f ? 2 : 3) + (o.Champion ? 1 : 0);
+            l.ExtraGetUps = (s >= 0.5f ? 1 : 0) + (o.Champion ? 1 : 0);
+            l.StaggerScale = Lerp(1f, 0.85f, s);
             l.SpecialShare = o.Specials.Length == 0 ? 0f : Lerp(0.2f, 0.32f, s);
             l.FireballFlight = Lerp(1.35f, 0.95f, s);
             // its mind
             l.Reaction = Lerp(0.42f, 0.15f, s);
             l.ThinkInterval = Lerp(0.36f, 0.15f, s);
-            l.AttackGap = Lerp(2.5f, 1.05f, s) / o.Aggression;
+            l.AttackGap = Lerp(2.2f, 0.95f, s) / o.Aggression;
             l.Smart = Lerp(0.2f, 0.92f, s);
             l.DefendSkill = Mathf.Clamp(Lerp(0.03f, 0.34f, s) * o.Defense, 0f, 0.6f);
             l.CounterRate = Mathf.Clamp(Lerp(0.1f, 0.55f, s) * o.Counter, 0f, 0.85f);
@@ -177,7 +195,7 @@ namespace MoveIt.Games.Boxing
                     l.HitRadius = 0.125f;
                     l.BlockChip = 0.15f;
                     l.ComboToDizzy = 6;
-                    l.HeroCountInterval = 0.9f;
+                    l.HeroCountInterval = 0.83f;
                     l.GetUpPunches = 8;
                     l.HeroGetUpHealth = 0.5f;
                     l.PowerDodge = 0.1f;
@@ -212,13 +230,15 @@ namespace MoveIt.Games.Boxing
         };
 
         /// <summary>How much of the opponent's health the hero's punch takes, in plain punches (before counters): its kind
-        /// (a hook a quarter more, an uppercut half again) and how hard it was thrown.</summary>
+        /// and how hard it was thrown, after Wii Sports Boxing (docs/wii-boxing.md: damage = the kind's scale × the punch's
+        /// strength; a hook and an uppercut 15 against a straight's 10). A hook or an uppercut half again a straight; a punch
+        /// seen at 2.2 torso lengths a second counts 0.85, from 6 a second 1.2 (Wii's strength, kept forgiving: the camera's
+        /// speeds are noisy and a child's punches slower).</summary>
         public static float PunchDamage(Blow blow, float speed)
         {
-            float kind = blow switch { Blow.Hook => 1.25f, Blow.Uppercut => 1.5f, _ => 1f };
-            // a punch seen at 2.2 torso lengths a second is a plain one; up to 6 a hard one (+25 %)
+            float kind = blow switch { Blow.Hook => 1.5f, Blow.Uppercut => 1.5f, _ => 1f };
             float hard = Mathf.Clamp01((speed - 2.2f) / 3.8f);
-            return kind * (0.92f + 0.25f * hard);
+            return kind * (0.85f + 0.35f * hard);
         }
     }
 }

@@ -545,6 +545,125 @@ The user writes informal English, wants clear recommendations rather than option
   `builds/android/Tundu-2026-11-24-before-sword-overhaul.apk`). **Not yet**: the split screen back to a steady 30 in a
   duel on a hot box; the user's and a child's look and play test (the lettering, the HUD, the faces, the four songs); the
   Albanian (`SwordStrings`, as listed above).
+  **Wii Swordplay's mechanics from the disc (2026-12-08, the user: "take more mechanics from the wii [sword] game, while
+  keeping the progressive gameplay of ours")**: Wii Sports Resort's Swordplay read from the user's disc as Tenis! and
+  Superboks! were (**`docs/wii-sword.md`**: Resort is one DOL, `US/sys/resort/WiiSports2P.dol`, no RELs; Swordplay is the
+  `SwfScene`, its code 0x805F0000-0x80655400; the computer's numbers are a named database, `Cpu/Sp2SwfCpuData.exbin`: 100
+  ranked duellists x 55 fields; everything extracted and decompiled stays in `D:\WiiStudy\resort`, the tools in
+  `D:\WiiStudy\scripts3`). Taken, the climb, opponents and their lessons, rewards, difficulties, versus and together
+  unchanged: **the block's recoil, both ways** (Wii's core loop: an opponent's cut stopped by the hero's shield knocks its
+  sword back, staggered `SwordLevel.Recoil` 0.85 .. 0.5 s, a cut into it a counter ×1.6; a strong one sometimes presses a
+  blocked combo on, `RetryShare`; the hero's cut into its shield bounces back: 0.45 s in which its cut is a counter ×1.25,
+  and it strikes into that at its rank's counter rate; two players: a blocked cut staggers its cutter; event `Recoil`,
+  `FighterView.Recoil`: the sword thrown back over the shoulder, sound `sword_bounce`), **hit classes by the swing's speed**
+  (Wii's three: light under 4 torso lengths a second, hard from 6.5, its 8 : 13 step; `SwordLevel.ClassOf`, `HitClass`,
+  `DuelEvent.Class`; the push grows with the speed from `SlowPush` 0.95 / 0.85 / 0.8 by difficulty to 1.25; the opponent
+  flinches 0.25 / 0.35 / 0.6 s (`SwordLevel.HurtOf`) and shrugs off light cuts more; each class its sound (new
+  `sword_hit_big`), hit-stop 0.035 / 0.05 / 0.11 s, shake, crowd), **the mind on Wii's curves** (`WiiSwordplay`: strength 0
+  .. 1 = Wii's rank 99 .. 25; `DefendSkill` and `CounterRate` (×0.75) from its bands: the strongest strike back much more,
+  the middle a little less), **feints** (Wii's top third: from Hard's late duels, half Wii's rate, the wind-up shows the cut
+  the other shield stops and turns into the real one at the commit with at least 0.4 s left, `Duel.FeintLeft`; the blade
+  glides to its new pose; "Fintë!" and a tip the first time; never on Easy or Medium), **the countdown** (the round's last
+  ten seconds tick: `sword_tick`, `sword_tick_hi`) and **the crowd** (a gasp at the edge, `box_ooh`; a roar at the
+  ring-out, `box_cheer`). New sounds in `tools/music/sfx.py` `sword_wii`. Balance (`Balance_ByDifficulty`, the simulated
+  players now swing at their own speeds: a child 3-6 torso lengths a second, a good player 4-8, a perfect one 4.5-9; wins of
+  6 at the first / middle / last duel): Easy everyone 6 6 6; Medium perfect, good, careful child, child 6 6 6, struggling 6
+  6 0, masher 6 6 2; Hard perfect, good 6 6 6, careful child 6 6 3, child 6 6 0, struggling 6 1 0, masher 6 6 0; a turtle
+  and standing still never win; duels 0.3-1.9 minutes. Tests: EditMode `MoveIt.Games.Sword.Tests` 38/38 in Unity (new
+  `WiisRecoil_...`, `WiisHitClasses_...`, `AFeint_...`, `WiisCurves_ByRank_...`; quick runner as above plus
+  `$S/Scripts/WiiSwordplay.cs`, 36), PlayMode `SwordGameTests` 5/5. **On the box** (2026-12-08 ~17:35,
+  `builds/android/Tundu.apk`; the one before is `builds/android/Tundu-2026-12-08-before-wii-sword.apk`): each place's
+  champion fought by autoplay 30.0 fps (0-0.3 % of frames late, main 9.1-11.2 ms, render 5.6-7.1 ms); a live duel with
+  `fake_sender --script sword` over Wi-Fi 30.0 fps (0-1.3 % of frames over 34 ms, main 9-11 ms, 67 °C, the GPU at the
+  policy's 600 MHz), 28 cuts read, Bardhi beaten 2-0 (the box's saved progress has that duel won); no errors.
+  **Not yet**: the user's and a child's play test (does block-then-strike-back read and feel fair with the camera's lag, are
+  hard cuts reachable for a child (the classes are in torso lengths a second: a guess), the feints on Hard, the ticks and the
+  crowd over the music), the Albanian (`SwordStrings.Feint` "Fintë!", `FeintTip` "Fintë! Shiko shpatën deri në fund.").
+  Speed Slice and Showdown were built after (below).
+  **Speed Slice (2026-12-08, a side session: "build a Speed Slice mode ... after Wii Sports Resort's"; docs/wii-sword.md
+  "Speed Slice, built")**: the map's "Loja" row (the Showdown session's: DUELI / PRERJA / PËRBALLJA, `SwordProgress.Game`,
+  `SwordGame.Modes.cs`'s `partial void Slice*` hooks) chooses it. A thing drops onto a wooden stand between the two knights on
+  the place's platform, a moment later an arrow shows the way, whoever cuts that way first scores; first to ten (Wii's,
+  read from the disc: 0x8062D864), a match point at nine. A cut the wrong way or before the arrow bounces off and stuns its
+  cutter (Wii's three-second caution: here 2 / 2.4 / 2.8 s by difficulty, a medallion counting down over its head). Ways:
+  ← → ↓ on Easy (within 50 degrees), the two diagonals down too on Medium and Hard (40 / 35); never up (a raise). Judged
+  at the moment the camera saw each cut (`SpeedSlice`, engine-free): a point waits for the other player's camera, the
+  computer's up to 0.35 s; a cut the wrong way followed within 0.45 s by a quicker one back the arrow's way was a wind-up.
+  The computer on Wii's `makiwariResponse` / `makiwariSpeed` by rank (the ladder's strength 0..1 = Wii's rank 99..0,
+  `WiiSpeedSlice`) with Wii's rubber band (±0.3 five points apart), scaled to a person through a camera: from the arrow to
+  its cut Easy's first rival 2.19 s .. Hard's last 0.74 s, never under 0.3 s to react; it cuts the wrong way itself 12-3 %.
+  Against the climb's twelve knights one after another per difficulty (`SliceProgress`, saved apart as "sword.slice": the
+  duel's progress untouched), or two players side by side (the split screen). The things as code (`art/sword/slice.py`:
+  watermelon, melon, orange, apple, pumpkin, pineapple, cake, loaf, cheese, log, candle, egg, the stand; standalone:
+  `blender --background --factory-startup --python art/sword/slice.py -- --ao --preview --export` ->
+  `Sword/Resources/Slice.fbx`, readable), cut open at runtime along the winner's cut (`MeshSlicer`: the cut face in the
+  thing's inside colours, `SliceView.Inside`), the halves tumbling onto the planks or into the water. HUD
+  (`SwordGame.SliceHud.cs`): the arrow drawn as shapes in the batch over the thing, the score on a walnut board, a seed a
+  point, the caution, the results on parchment; the map's card, rival row and ladder. Sounds `sword_slice_*` (sfx.py
+  `sword_slice`). Code: `SpeedSlice.cs` (+ `SliceLevel`, `WiiSpeedSlice`), `SliceProgress.cs`, `SliceView.cs`,
+  `MeshSlicer.cs`, `SwordGame.Slice.cs`, `SwordGame.SliceHud.cs`, `SliceStrings.cs`. Keys: ← → ↓, Z ↙, X ↘ (the remote's ← →
+  ↓). PerfLab `game=slice` (+ `autoplay=1`, `diff=0-2`, `rival=0-11`, `mode=versus`). Balance
+  (`SpeedSliceTests.Balance_ByDifficulty`, `SliceSim`; wins of 6 against rivals 1 / 6 / 12): Easy perfect, good, careful
+  child, child, struggling 6 6 6, masher 0 2 1; Medium perfect, good, careful child 6 6 6, child 6 6 4, struggling 6 3 1,
+  masher 1 0 0; Hard perfect, good 6 6 6, careful child 6 6 1, child 6 5 0, struggling 1 0 0, masher 0 0 0; standing still
+  never; 0.6-1.4 minutes a match. Tests: EditMode `SpeedSliceTests` 12, `DuelMovesTests.SpeedSlicesWays_AreReadWithinTheirTolerance`
+  (every way read within 28 degrees at worst on simulated arms with the box's glitches); quick runner as the duel's plus
+  `$S/Scripts/{SpeedSlice,SliceProgress}.cs` and `$S/Tests/Editor/{SliceSim,SpeedSliceTests}.cs` (filter `SpeedSlice`, seconds);
+  PlayMode `SpeedSliceGameTests` (port 5036; `fake_sender --script sword_slice`: a cut every 3 s, each way in turn; the test
+  shows each arrow just before the script's cut, every third a trap): 10-0 through the camera, all five ways scored, the
+  traps bounced off; `TwoPlayers_SideBySide_TheScreenSplit`. **On the box** (2026-12-12, under the app's own heat policy,
+  the NPU loaded like the players): Hard's last rival (the Dragon Knight above the clouds) played by autoplay for 5 min 30.0
+  fps (0-0.7 % of frames late, main ~10 ms, render ~7 ms, 59-61 °C; autoplay won 10-8, 10-9, 10-7, 10-9); the split screen
+  for two 29.4-30.0 fps (0-4.4 % late, main ~18 ms, render ~15 ms: over the heat budget like the duel's split screen);
+  `fake_sender --script sword_slice` over Wi-Fi: started from the map by both hands up, every cut read as its way, 30.0 fps,
+  no errors. The box runs `builds/android/Tundu.apk` (2026-12-12 13:47, with Showdown; the one before is
+  `builds/android/Tundu-2026-12-09-showdown.apk`). **Not yet**: the user's and a child's play test (is the arrow read in
+  time at TV distance, the stun's length, the diagonals for a child, the rival's pace by difficulty), a hot box, the
+  Albanian (`SliceStrings`: all of it; the game row's "PRERJA" is ShowdownStrings.GameName's).
+  **Showdown (2026-12-08/12, a side session: "build a Showdown mode for Shpata! after Wii Sports Resort's"; docs/wii-sword.md
+  "Showdown, read and built")**: the third game on the map's "Loja" row (`SwordProgress.Game` 2, appended to "s1"; the row,
+  `Phase.Showdown` / `Phase.Slice`, `MapFoe` and the dispatch into each mode were built here: `SwordGame.Modes.cs`). Read
+  from the disc first: Kumite's database is 20 stages of 35-70 enemies each (an ordered list of body types and computer
+  records), body types with a life of 1 / 2 / 3, the grunts' records attacking once in ~8 s with a 1.7 s tell, the stance
+  guards striking back every time a cut bounces (`D:\WiiStudy\scripts3\kumite_dump.py`). Built: the path is the climb's four
+  places, a stage each (opened in turn per difficulty: `ShowdownProgress`, saved apart as "sword.showdown"), five waves
+  (22 / 24 / 26 / 28 enemies) and the place's champion at the end (6-13 cuts, its power attack). **One enemy at a time in
+  front of the hero** a duel's gap away, the others waiting behind on the walkway (four at most), leaping up out of the
+  water (a cloud) at its far end, knocked back into it (a camera can't aim a cut at one of a crowd, so Wii's crowd became a
+  queue). Kinds (`EnemyKind`): soldiers (one cut, bucklers mostly down), brutes (two cuts, a hard cut counts two, shield up
+  ~2/3 of the time), long-legged ones (two cuts, no shield, thrusts, sweeps from the cove on: jump), guards (behind a
+  shield, slow to attack, strike straight back into a bounce), the champion. Their cuts are the duel's (`Duel.Meets`, the
+  shield's two places, the defence window, the impact waiting for the camera) with long tells (1.45 s .. 0.85 s, power
+  1.65 .. 1.15, a glint at the end); a cut in a soldier's wind-up stops it, brutes, guards and the champion often shrug it off
+  ("S'u ndal: mbrohu!"); some step up already swinging (15-55 %). Wii's recoil both ways: their cut into the shield opens
+  them (a cut counts double), the hero's cut into a shield knocks its sword back and no cut counts for 0.5-0.65 s (Wii's
+  stunned loop). Hearts 6 / 5 / 3, combos on every landed cut (calls at 5, 10, 20...; a hit resets), balloons between waves
+  (3 / 2 / 1, any cut pops one: a heart back), the super knocks the whole walkway in (three cuts on the champion); stars:
+  cleared, at most 2 / 1 / 1 hearts lost, a combo of 10 (Hard 15). The view is the duel's (behind the see-through hero at
+  `ShowdownLevel.HeroZ` -1.45), shots for the stage's start, the champion landing, the super, the end; the enemies the
+  chibis in each place's clothes (`ShowdownLooks`: the lake's cadets, the cove's pirates, the castle's guards, the Dragon's
+  horned shadow knights; the waiting ones in low detail, the looks built one a frame through the first call, pooled); HUD
+  (`SwordGame.ShowdownHud.cs`): the crest and hearts (a new `heart` piece in tools/sword/hud_art.py), the waves as little
+  shields and the champion's star on a walnut board (its crest and life as planks once it's on), the combo top right, the
+  super's sword, the map's card and the path on the scroll, the results; 3D balloons; sounds `sword_leap`, `sword_combo`,
+  `sword_heart` (sfx.py `sword_showdown`); `SwordFx.Splash` got `size` / `word` (Showdown's small splashes). Code:
+  `Showdown.cs`, `ShowdownLevel.cs`, `ShowdownProgress.cs`, `ShowdownLooks.cs`, `ShowdownStrings.cs`,
+  `SwordGame.Showdown.cs`, `SwordGame.ShowdownHud.cs`; `FighterView.FollowState` / `FollowPlayer` (the duel's posing
+  without a `Duel`). PerfLab `showdown=0-3` (+ `autoplay=1`: that stage again and again, nothing saved). Balance
+  (`ShowdownTests.Balance_ByDifficulty`, the duel's simulated players; stages cleared of 6 at the lake / the clouds, ~1
+  minute each): Easy everyone 6 / 6; Medium struggling and masher 6 / 5, the rest 6 / 6; Hard perfect, good, careful child
+  6 / 6, child 5 / 4, struggling 4 / 1, masher 4 / 1; standing still never (Showdown is the climb's lighter side, as Wii's
+  is). Tests: EditMode `ShowdownTests` 17 (quick runner as the duel's plus `$S/Scripts/{ShowdownLevel,Showdown,ShowdownProgress}.cs`
+  and `$S/Tests/Editor/{DuelSim,ShowdownSim,ShowdownTests}.cs`, filter `Showdown`; list the test files: the folder has
+  Speed Slice's too), Unity's `MoveIt.Games.Sword.Tests` 68/68; PlayMode `SwordShowdownTests` 2/2 (port 5013): `fake_sender
+  --script sword` starts it from the map by its raised hands and knocks the lake's enemies in through the camera (19 cuts,
+  13 down, both shields, 9 of their cuts met), the game playing itself clears the lake (56 s, 3 stars; `showdown_*.png`).
+  **On the box**: (2026-12-12, measured on the Speed Slice session's build, which carries Showdown unchanged; `unity/captures/showdown-20261208`: `fit.sh`, `product.sh`): the game playing itself, under the product's caps (CPU 1.416 GHz, GPU 600 MHz, the NPU loaded like one followed person) every stage 30.0 fps (0-0.1 % of frames late, main 12.3-12.8 ms, render 7.9-8.3 ms, the GPU 30-34 % busy at ~550 MHz), heading for 77.8-78.6 °C by the heat model against the duel's 77.7 °C at the same place: at the budget, like the duel; under the app's own policy 9.5 minutes of the castle (the warmest) 30.0 fps, the clocks never trimmed (a box cold from a reboot: 55 -> 59 °C); a stage's start dips to 28.7-29.4 fps for a window (the place and the looks built); no errors. The box runs that build (2026-12-12 ~12:47; before: `builds/android/Tundu-2026-12-09-showdown.apk` (Showdown alone), `Tundu-2026-12-08-before-showdown.apk`). Seen on the TV and fixed after (not built yet): the round shields' wooden back colour on their face (`ShowdownLooks`).
+  **Not yet**: the user's and a child's play test (one enemy at a time: enough pressure? the tells' length, the queue
+  readable at TV distance, the recoil's 0.5-0.65 s without cuts, the balloons), two players (Showdown is solo), the
+  Albanian (`ShowdownStrings`: "Loja", "DUELI / PRERJA / PËRBALLJA", "Përballja!", "Etapa", "Vala {n}!", "Vala e fundit!",
+  "Kampioni!", "Godit balonat: zemra!", "Zemër!", "{n} RRESHT!", "S'u ndal: mbrohu!", "U kthye!", the tips, "Mbetën: {n}",
+  "Në fund: {name}", the results' lines).
 - **Superboks! (game 6; replaced Fluturo! on 2026-11-18; overhauled 2026-11-19 evening, user: "i need a complete
   graphics and gameplay overhaul of the boxing game, to make it production ready and fun like the wii box game. keep in
   mind the performance of the box, and dont over AI it, keep it well designed. i also dont like first person
@@ -672,6 +791,198 @@ The user writes informal English, wants clear recommendations rather than option
   breaks it, the dodge's slow motion, the shots between), the Albanian (`BoxingStrings`: everything, the opponents'
   names, titles and tips, the stage names, the moves' captions, "Superboks!", "NGRIHU!"), two players, a training mode
   (Wii's bag and dodging drills).
+  **Wii Boxing's mechanics from the disc (2026-12-07, the user: "take more mechanics from the wii box game, while keeping
+  the progressive gameplay of ours")**: Wii Sports Boxing read from the user's disc as Tenis! was (**`docs/wii-boxing.md`**:
+  its code at 0x802FC0B4-0x8034A000 of `SportsPackUP.dol`, the punch table (jab 5, straight 10, hook and uppercut 15 × the
+  swing's strength × how square it landed), hit classes, the damage gauge and its stagger, the knockdown rule, the count at
+  50 frames, slow-motion presets, the crowd's excitement, no music in the ring, the 39 ranked opponents by skill points,
+  the three trainings; the decompile in `D:\WiiStudy\out\box_v.c`, `D:\WiiStudy\scripts2\fn.sh <address>` prints one
+  function with the paired-single noise taken out by `clean.py`; the computer's moment-to-moment choices weren't traced).
+  Taken, the climb, opponents, stars and difficulties unchanged: **Wii's knockdown rule** (`Bout.Stagger` 0..1: every
+  landed punch rocks the opponent, `StaggerOf` 0.13 × its damage up to 0.3, times its chin `BoxingLevel.StaggerScale`
+  1..0.85; it drains only once left alone, Wii's ramp; a knockdown gets up at the count `2 × (4 × stagger + knockdowns -
+  ExtraGetUps)` (`Bout.GetUpCount`; one for strength from 0.5, one for a champion), from ten it stays down; the climb's
+  `DownsToKO` ceiling kept; Superboks!'s addition: the opponent landing a punch keeps 35 % of its stagger, `StaggerKept`,
+  else a player punching nonstop without defending won 79 % of Hard's middle fight; a gold gauge under its plate, a star
+  when a knockdown would be a knockout), getting up with Wii's 90/80/70/60 % × `GetUpShare` 0.6..0.55, +10 % between
+  rounds, the count at 0.83 s, a hook = an uppercut = 1.5 straights, speed 0.85..1.2, **hit classes** (`Bout.ClassOf`,
+  `BoutEvent.Class`: small, medium, big, counter, each its burst, sound, shake and a hit-stop 0.03-0.13 s in
+  `BoxingGame`), a knockout's fall at 12 % speed, **no music during the rounds** (`BoxingGame.FightMusic` false; the music
+  on the intro and the results): `box_crowd` (a murmur loop), `box_ooh`, `box_cheer` (tools/music/sfx.py) and an
+  excitement level after Wii's. Balance (`Balance_ByDifficulty`, wins of 6 at the first / middle / last fight): Easy all 6
+  6 6; Medium perfect, good, careful child 6 6 6, child 6 6 3, struggling 6 6 0, masher 6 6 1; Hard perfect, good 6 6 6,
+  careful child 6 6 4, child 6 3 0, struggling 6 0 0, masher 6 3 0; turtle and still never; fights 0.4-2.9 min (the old
+  table within one win). Tests: EditMode 35 in Unity (new `WiisKnockdownRule_...`, `TheStagger_BuildsWithPunchesInARow_...`;
+  quick runner 33), PlayMode `BoxingGameTests` 3/3 (the scripted boxer's flurry knocked Beni out at the first knockdown,
+  stagger 1.0). **On the box** (2026-12-07 ~22:15, `builds/android/Tundu.apk`; the one before is
+  `builds/android/Tundu-2026-12-07-before-wii-boxing.apk`): each stage's champion fighting by itself 30.0 fps (0-0.3 %
+  late, main ~10 ms, render ~6 ms, 57-59 °C), a live fight with `fake_sender --script box` over Wi-Fi 30.0 fps, 0 % late,
+  73 punches read, no errors. **Not yet**: the user's and a child's play test (do flurry knockouts feel earned, is the gold
+  gauge readable at TV distance, the crowd instead of music, the hit-stops' weight; no new strings), the training drills
+  (Wii's mitts, dodging thrown balls, the sandbag).
+  **The general polish (2026-12-07 night, the user: "do a general polish now")**: **our own comic lettering**
+  (`tools/boxing/lettering.py`: Shpata!'s stroke alphabet for the whole Albanian alphabet leant forward like a comic's
+  action lettering, heavier, an ink outline, a 3D block with halftone dots; a white set the HUD tints and a gold set;
+  `--preview` writes `tools/boxing/out/lettering.png`), packed into `boxing_ui.png` (now 2048 x 2496, `BoxingArtImport`
+  up to 4096) and laid out by `BoxingLettering.cs` (Shpata!'s `SwordLettering` with Superboks!'s metrics): the title
+  "SUPERBOKS!", the names on the plates, the clock, the round, "SUPER", the popups, the count, "NGRIHU!", the calls (gold
+  for the big ones, popping in), the intro's stage and VS cards, the map's names and stages, the results; **comic cards**
+  (the sheet's `card` piece: a thick ink outline, a lit top edge, a shaded bottom, over a soft offset shadow:
+  `BoxingGameHud.Card`) for every panel; **the faces in their true colours** (`Portraits.Atlas`: every boxer's face cut
+  round into one texture by `Resources/TunduPortraitAtlas`, the batch's second texture: drawn by IMGUI they came out pale
+  on the box; mind that `HudBatch.Nine` reads the second texture unless `fromSheet: true`: the first polish build drew
+  every panel from the faces' atlas, i.e. not at all); **the see-through hero's hair as one glassy volume**
+  (Tundu/AthleteGhost's `_GhostHead` set to the hero's head every frame, as Shpata!'s; runtime copies of the ghost's two
+  materials); **a glint at the end of every tell** on the opponent's wind-up glove (earlier on Easy); **the map's own
+  tune** "Rruga e Kampionit" (`boxing_map.ogg`, `tools/music/boxing_songs.py`: a training montage's swagger, G major, 112
+  BPM, whistle over electric piano and pizzicato, 34 s, at the others' loudness), replacing Fluturo!'s "Sky Patrol". Tests:
+  EditMode Superboks!'s 35 pass (the run also had the training session's `TrainingTests`, its balance test failing while
+  that work goes on), PlayMode `BoxingGameTests` 3/3 (screenshots in the new style). **On the box** (2026-12-07 ~22:50,
+  `builds/android/Tundu.apk`; the one before the polish is `builds/android/Tundu-2026-12-07-wii-boxing.apk`): each
+  stage's champion fighting by itself 30.0 fps (0 % late, main 8.4-9.8 ms, render 5.6-6.2 ms, 62 °C), a live fight with
+  `fake_sender --script box` 30.0 fps, 0 % late, 75 punches read, no errors; the lettering, cards and faces checked in the
+  TV's screenshots. **Not yet**: the user's look at the lettering and the map's tune on the TV.
+  **The trainings (2026-12-07/08, a side session: Wii Sports Boxing's three, docs/wii-boxing.md "The trainings, built")**:
+  the map's new first row ("Loja": the climb, or a drill; remembered) opens three drills in the gym's ring, the referee as
+  the coach (`RefereeView.FollowCoach`: throwing, holding mitts, clapping), the climb, stars, belts and difficulties
+  untouched. Rules engine-free (`Drill` and `DodgeDrill`, `MittsDrill`, `BagDrill`; what the camera saw decides, every
+  moment waits up to 0.25 s for its news): **Shmangu!** (dodging): Wii's ten levels read again from the disc (speed 0.8-2,
+  a spin, the pause after a throw 20, 16, 4, 8, 2, 3, 3, 5, 10, 5 frames, the next level once the score passes 3, 6, 10, 15,
+  25, 35, 40, 50, 55, a special chance, two patterns): a tennis ball at the head (ping-pong on the curving levels), two
+  with one beside the head (which way not to go: a baseball on level 3+), an underhand bowling ball (big), a golf ball
+  (quick); aimed at the head as he lets go, `Bout.Meets`' geometry over the last 0.25 s; score dodged minus hit (Wii's);
+  **the third hit ends it** (at most 100 s: a timed minute gave every good player the same score); **Dorashkat** (the
+  mitts): 7 patterns (straight, hook or uppercut mitt for either hand, a one-two), taught one at a time, 2.3 s to punch
+  shrinking to 1 s, its hand = 1 point, its punch too = 2, the closed (turned-away) mitt = the coach's "no", -2; a minute;
+  **Thesi** (the sandbag): 30 s, Wii's punch table (a hook or an uppercut 1.5x) times how hard, punches in a row up to
+  x2, the bag a pendulum, flying off at the whistle. Medals bronze to platinum (`Drill.MedalScores`), each drill's best
+  in `BoxingProgress` "b3" ("b2" still loads). Views: `TrainingView` (balls, mitts, bag; art/boxing/boxing.py's new
+  `Mitt`, `Ball_PingPong/Tennis/Baseball/Golf/Bowling` in Boxing.fbx, the old `Bag`), dodging and the mitts from a
+  three-quarter camera behind the right shoulder (`BoxingGame.DrillCamera`: straight behind, the hero's head hid the
+  coach), the bag the fight's; HUD `BoxingGame.TrainingHud.cs` (score card, clock, lives / streak / combo, a figure over
+  each open mitt for the first calls, results with a medal and a best, the map's drills panel), pictures in
+  `tools/boxing/training_art.py` (badges, medals, a ball, hook and uppercut figures; art.py adds them), sounds `box_throw`,
+  `box_ball_*`, `box_mitt`, `box_mitt_perfect`, `box_mitt_no`, `box_bag`, `box_bag_chain`, `box_bag_fly`, `box_level`
+  (sfx.py `training`). Keys: ← → lean, ↓ duck, J K straights, U I hooks, N M uppercuts, OK the open mitt / the bag.
+  PerfLab `drill=0|1|2` (+ `autoplay=1`): that drill by itself, nothing saved. Balance (`TrainingTests.Drills_ByPlayer`,
+  `TrainingSim`, 6 seeds, mean score (medal)): dodging perfect 65 (platinum), good 64 (P), careful child 48 (gold), child
+  14 (bronze), struggling 5, masher and still 0; mitts 161 (P), 111 (G), 77 (silver), 42 (B), 14, masher 57 (S), still 0;
+  sandbag 2857 (P), 1949 (G), 1197 (S), child 1243 (S), 693 (B), masher 2191 (G). Tests: EditMode
+  `MoveIt.Games.Boxing.Tests` 48/48 in Unity (`TrainingTests` 12, a b3 progress test); quick runner as above plus
+  `$B/Scripts/{Drill,DodgeDrill,MittsDrill,BagDrill}.cs` (filter `Training`); PlayMode `BoxingGameTests` 5/5 (new
+  `Training_TheThreeDrills_FromTheMap_ToTheirResults`: the game playing each drill, `training_*.png`;
+  `Training_TheSandbag_TheScriptedBoxersPunchesThroughTheCamera`: 15-17 punches of `fake_sender --script box`, each landed).
+  **On the box** (2026-12-08 ~11:30, `builds/android/Tundu.apk`; the one before is
+  `builds/android/Tundu-2026-12-07-boxing-polish.apk`): each drill playing itself 30.0 fps (0-1 % late, main 8.5-10 ms,
+  render 5.2-5.7 ms, 45-48 °C), no errors; a live drill through fake_sender over Wi-Fi not checked (its packets didn't
+  arrive). **Not yet**: the user's and a child's play test (does a lean read in time against the quicker levels, the mitts'
+  hand-and-punch reading with a real camera, the three-quarter view on the TV, the bag's flight), the Albanian
+  (`BoxingStrings.Training.cs`: all of it), the trainings' own music (Wii has three tunes; "Champion's Corner" plays).
+  **Each glove the player's hand, an opponent that boxes, less is more (2026-12-12, the user: "make the box hands move
+  independently like in the wii game, the ai more behaving like ai and not quick time events, but rather boxing like in
+  the wii game, where you move the hands to try and find openings. reduce overall sloppiness and ai wordings, effects.
+  less is more")**. Wii's computer boxer traced from the disc first (**docs/wii-boxing.md "The computer boxer and the two
+  gloves, traced"**: it writes the same input record as a player's controllers; a mode a frame, a row of personality
+  bytes (its wait 0.5-1.5 s, its power, its hand, its slips); it watches the player's body and punch, lines up and
+  throws; it never chooses a guard: its gloves rest in front of it and a punch into a glove is the block; each controller
+  is one glove). **The hero's gloves** (`HeroPose.LeftGlove` / `RightGlove`, metres against the shoulders' middle): each
+  the player's own hand (`BoutMoves`: the median of three of the wrist carried on along the arm like `Body.HandPoint`, an
+  unsure wrist holds it), drawn there on the camera's clock (`BoxingGame._hands`, `HandInterpolator` 1 / 4 / 2, margin
+  0.5), the face's zone mapped onto the chibi's face (`BoxerView.FollowHero(b, left, right, ...)`; the hero's gloves 1.2x);
+  a punch carries its glove out toward the opponent along its way and back (`BoxerView.Thrust`). **Blocks are physical,
+  both ways**: a hero glove in the face's zone (-0.11 .. 0.45 m, `HeroPose.FaceLow`...) on the side a punch comes down
+  (`PlannedAttack.Hand`), or in the body's zone (down to -0.46 m) on its side, blocks it (`HeroPose.Guards`); an uppercut
+  comes up between the gloves, power punches go through; a punching glove guards nothing for 0.4 s
+  (`HeroPose.LeftOut`, `BoutMoves.OutSeconds`; a quick raise read as an uppercut with the arm folding doesn't count,
+  `RaiseFold`). The opponent has two gloves (`Bout.HoldOf(side)`, `GloveAt` Down / Face / Body; `Bout.Guard` is now
+  derived, `Guard.Mixed` new): the hero's punch down a side (`BoutPunch.Side`: where the fist was heading,
+  `BoutMoves.SideOf`) is blocked by its glove there; an uppercut by a glove held low; the glove it punches with is out
+  (`Bout.GloveOut`). **The opponent** (`Bout.Brain.cs` rewritten in its middle): sees the hero's gloves through its
+  reaction time, throws into the zone they leave open (`Decide`: each move down each side weighted by `Opening(guarded)`,
+  an uppercut against gloves held high, a hook at a lean), sooner when it sees one, sooner still when no glove is up;
+  puts the glove on that side where a punch is coming (`SeesPunch`, by `DefendSkill`) or slips; its gloves drift to where
+  it was hit (`PreferredHold`, one glove at a time: `Restance`); its stance from the profile (Rina both up, Magneta both
+  low, Beni mostly down); the shadow guards the zone hit most. **Wii's counter**: its punch landing while a hero glove is
+  out counts 1.3x (`Bout.TradeHit`); a hero punch into its glove invites its counter into the side that punched.
+  **Shorter wind-ups**: `Tell` 0.8 .. 0.45 s, jab 0.58 .. 0.32, power punches 1.3 .. 0.9, `AttackGap` 2.2 .. 0.95 s.
+  **Less is more**: the fight shows the names, the health, the round and its clock, the super's gauge (its word and
+  "raise both arms" line gone), the count, "NGRIHU!" with the punch figure and its bar, the result's word; gone: every
+  popup (block, dodge, counter, the cover broken, dizzy, combos), the guard tips, "BOKS!", "RRËZIM!", "Pushim", the power
+  punches' names, the super's call, the stagger's gold gauge, the red flash, the dodge's speed lines, the glint at the end
+  of every tell, the comic words on ordinary punches (`BoxingFx.Tap`: a few sparks), the camera's kicks, the duplicate
+  "KO!" burst; kept: hit-stops, the dodge's and the knockdowns' slow motion, the bursts on knockdowns and the super, the
+  crowd. The map lost its subtitle, the fight card's tip and the places' lines; the intro its lines and the champion's
+  call; the results one stat line; the drills their "+1 / -1", lives and streak calls (the mitts' judgements stay). **The
+  fight's camera** higher (0.4, 3.1, -2.85) looking at (0.02, 0.95, 0.6), 45 degrees: the opponent's belly-high gloves
+  were behind the see-through hero's head (placed by numbers). Keys: ↑ both gloves up, ↓ a duck with the gloves low,
+  else loose at the belly. The pose model: **full** (`BoxGraphics` "Boxing", was "auto"). `fake_sender --script box`
+  adds a glove lowered over the belly while the other jabs, each side (`low_guard_jab`). Balance (`Balance_ByDifficulty`,
+  `BoutSim` rewritten: simulated players hold a stance with two gloves moving at a hand's speed, bring the glove on the
+  punch's side into its zone or dodge, punch into open zones, their punching glove out; the camera's lag and glove
+  glitches; wins of 6 at the first / middle / last fight): Easy perfect, good, careful child, child, masher 6 6 6,
+  struggling 6 6 4; Medium perfect, good, careful child 6 6 6, child 6 6 1, struggling 6 2 0, masher 6 6 1; Hard perfect
+  6 6 6, good 6 6 5, careful child 6 5 1, child 6 0 0, struggling 6 0 0, masher 6 1 0; a turtle and standing still never
+  win; fights 0.4-2.8 minutes (a child loses more of the late fights than before: Medium's last 1 of 6, was 3). Tests:
+  quick runner 52 (`TheHerosGloves_EachGuardsItsOwnSide_APunchingGloveGuardsNothing`, `ItsGloves_GuardTheirSide_TheOneItPunchesWithIsOut`,
+  `ItThrowsIntoTheZoneTheGlovesLeaveOpen` (Magneta on Hard: 40 into the open zones, 10 into gloves),
+  `ItsGlove_GoesWhereThePunchesCome`, `TheGloves_FollowEachHand_OnTheirOwn_TheModelsGlitchesDontMoveThem`,
+  `APunch_GoesDownTheSideItsGloveHeadsFor_AndItsGloveIsOut`), Unity EditMode `MoveIt.Games.Boxing.Tests` 54/54, PlayMode
+  `BoxingGameTests` 5/5 (the scripted boxer: 37 punches read, both one-glove-low guards seen, the hero's drawn gloves with
+  the low one lower in 432 of 472 held frames; `boxing_glove_low.png`). **On the box** (2026-12-12 ~19:50, `builds/android/Tundu.apk`;
+  the one before is `builds/android/Tundu-2026-12-12-before-boxing-hands.apk`), under the app's own heat policy: each
+  stage's champion fighting by itself with the NPU loaded like one tracked person 29.9-30.0 fps (0-0.5 % late), with full
+  main 12.1-12.2 ms, render 7.5-7.9, NPU 18.9-19.6 ms, 30 poses/s, 0 skipped (lite: main 10.8-11.1, render 6.5-6.8, NPU
+  12.8-13.1): main + render ~20 ms, at the heat budget's edge like the duel's; 8 minutes of live fights with
+  `fake_sender --script box` over Wi-Fi 30.0 fps (0-0.3 % late, main 8.6-10.8 ms, render 5.3-7.1), 64-66 °C flat, no
+  errors; the scripted boxer beat Rina and Leka on Easy (the box's saved climb has them won now). The TV's screenshots:
+  the opponent's guard shows above the see-through hero; the knockout said "KO!" and "NOKAUT!" (the burst removed after,
+  in this build).
+  **Not yet**: the user's and a child's play test (above all: do the gloves feel like their hands at TV distance, is the
+  face's zone right (a guard at the chin counts, the chest doesn't), the higher camera, the shorter wind-ups for a child,
+  whether the opponent's openings read at TV distance), the Albanian that changed: `FinalRound` "RAUNDI I FUNDIT",
+  `MenuHint` "↑ ↓ ← →  ·  OK: boks!", `KeyboardHelp` "J K grushta · U aperkat · B në bark · ↑ dorezat lart · ← → anoju ·
+  ↓ ulu · S super", `TrainingLine` "Me trajnerin" (was "... si te Wii": Nintendo's name out of the UI), `DrillLine` "Shmangu
+  topave. Tre goditje: mbaron." / "Godit dorashkën e hapur." / "Godit thesin: 30 sekonda."; the remaining strings
+  (`BoxingStrings`, `BoxingStrings.Training.cs`) are the screens' whole text now.
+  **The gloves read Wii's way, the opponent in focus (2026-12-14, the user: "the boxing game is not working correctly ...
+  cleaner, simpler and less is more design, while giving focus to the enemy movements ... the boxing hands to be tracked
+  better, following the logic how the wii game does the boxing game, this is the big issue ... the combat feel very smooth
+  like in the wii game")**; details in docs/wii-boxing.md "The gloves read Wii's way". Seen first in the PlayMode
+  screenshots: from the old fight camera (3.1 m up, 2.35 m behind) the hero's gloves were small, over the opponent's belly,
+  in the same red as most opponents' gloves (four red gloves in a heap; the opponent 37 % of the screen's height). Measured
+  on the box's routine recording against the heavy teacher (**`tools/motion/box_bench/GloveBench.cs`**, run with the quick
+  runner, header has the command; `teacher_jsonl.py` turns a tracklab teacher .npz into a recording): the 12-12 gloves
+  followed the hand closely but moved 9.2 cm (on the chibi) on each of the pose model's glitches (~33 a minute) and flipped
+  the guard 65 times a minute. Now: **`GloveTracker`** (engine-free, `GloveTrackerTests` 6): the hand trusted only for
+  moves a hand can make (over 0.15 m in a sample waits for four agreeing samples; the way back from a jump that passed is
+  never held up), a **hold** per glove (face / body / nothing: raised at once, lowered after three samples, a margin to
+  stay) that the rules see (`HeroPose.LeftGlove` = the hold's place, `HeroPose.Guard` both at the face), a punch's way out
+  and back ignored; drawn at the trusted hand through the camera-clock interpolator as before. On the recording: held still
+  0.34 cm a frame (teacher 0.27, before 0.46), 7.5 cm on glitches (9.2), guard switches 49 a minute (65; the teacher's
+  hand 60), missed 1.4 % (1.3), forgiven 6.8 % (0.6), ~33 ms more lag (a rope and snapping to holds cost more: left out).
+  **The punch** is Wii's clip from where the glove is (`BoxerView.HeroPunch`): out in `Bout.PunchTravel`, held 0.07 s,
+  back in 0.24 s, at the opponent's face, belly or the glove that guards that lane (`BoxerView.AimFor`); the body leans in.
+  **The view**: `BoxingGame.FightView(size)`: close behind the see-through hero (1.95 m up, 1.15 m behind it, centred;
+  higher, further and wider for a bigger opponent, placed with tools/boxing/shots.py): the opponent 63-75 % of the screen's
+  height, its face over the hero's head; the hero 0.78 (was 0.88), fainter
+  (`_Alpha` 0.17 on the runtime copy), its gloves at its cheeks (`BoxerView.HandOnChibi`), big at the bottom, in its
+  corner's blue (`BoxingLooks.Gloves[0]`, was red); the referee by the ropes out of the picture while they box
+  (`RefereeView.RoundWatch`). **The opponent moves**: a weave, its weight in and out, its gloves circling a little while it
+  waits; every action starts from where its glove is (`SetAction`, `_armFrom`: wind-up and strike poses jumped), springs
+  between actions (`Spring` in GloveTracker.cs), its guard at the chin and apart (it hid its face), steps into its punches,
+  a hit snaps it back on an under-damped spring (`_snap`), a softer flash. **The screen**: a face, a name and one slim
+  health bar a side whose lost part trails off, a small clock; the super's gauge gone (the gloves glow when it's ready).
+  Tests: quick runner 58 (the 52 + `GloveTrackerTests` 6; the balance unchanged: the simulated players set their gloves
+  directly), PlayMode `BoxingGameTests` 5/5 (twice, in Unity from the command line; ShootBlock was open in the editor).
+  **On the box** (2026-12-14, `builds/android/Tundu.apk`; the one before is
+  `builds/android/Tundu-2026-12-14-before-wii-gloves.apk`; `unity/captures/boxing-wii-20261214`: `boxrun.sh` each stage's
+  champion by itself, `live.sh` a live fight with `fake_sender --script box` over Wi-Fi): on a quiet box every stage 30.0
+  fps (0-0.3 % late, main 11.0-12.6 ms, render 6.6-8.3, 71-72 °C: as the 12-12 build; a first run while Google Play
+  Services compiled after the install, dex2oat at load 8-9, gave 24-29 fps: void); live, 92 punches
+  read in 96 s, a knockdown and its count, no errors; the TV's screenshots show the view as designed. **Not yet**: the
+  user's and a child's play test (above all: do the gloves feel like theirs now, is a guard held as it should be, the
+  close camera and the hero's faint outline on the TV, the opponent's moves), a loss's results shot against a big opponent (the camera behind its back: as before), the measuring bot never punching
+  Jeti (it defends his sweeps all round).
 - **Boks! (game 14, 2026-12-14, bare bones: the core system only).** The user: "i need a box game that matches the mechanics of
   the wii sports boxing game ... start by ignoring all the work in superboks ... the very basic bare bones game and work only
   on physics and mechanics. no other graphics". Superboks! is untouched and nothing of it is used. Built from assumptions
@@ -1234,6 +1545,48 @@ The user writes informal English, wants clear recommendations rather than option
   (was 12). **On the box**: a scripted live match 29.7-30.0 fps, 0-1.7 % of frames late; the box runs this build
   (2026-11-07 20:00). **Not yet**: the user's feel of the sure rallies (five may be too many on Easy for a
   small child, too few on Hard), whether swings up now feel right as drives.
+  **Round 8 (2026-12-06, the user: "start with analyzing tennis, and making our tennis game feel better by studying the
+  wii sports physics" on their own disc, `Wii Sports + Wii Sports Resort (USA).iso` in the repo root, gitignored).**
+  Read with Dolphin's DolphinTool, Ghidra 12.2 and the Gekko CPU from the GameCube loader extension: **docs/wii-tennis.md**
+  (the method, every number, what was taken; the extracted and decompiled files stay in `D:\WiiStudy`, the tools in
+  `D:\Tools`, nothing of Nintendo's in the repo). Wii's tennis: decimetres, 240 physics steps a second, gravity 12.44
+  m/s², air drag (29 % of the speed a second), spin decaying 70 % a second, a Magnus push that builds up only as the ball
+  nears the net (topspin dips after it, never into it; a slice's lift turned mostly into speed: it skids), bounces as an
+  impulse (restitution 0.75, friction 0.2 of the fall's speed: the ball comes on), rally shots from a designed table
+  (distance from the net x power x drive-to-lob x contact height: drives 22-34 m/s clearing the net by ~0.6 m, crossing
+  in 0.8-1.4 s; power is depth), serves by the contact height (the rocket serve at the toss's top 2 %), the racket a
+  swept arc 0.5-2.5 m round the player, the computer's skill 2 x the player's rating. **Tenis! now flies its ball like
+  that** (`BallPhysics`: gravity, drag, spin decay, the Magnus push with its net ramp, the bounce's friction; gravity and
+  drag integrated exactly per step; `Aim` a drag-aware solver flying the same steps; restitution **0.68**, a grass court's:
+  at Wii's 0.75 our slower, loopier balls came up to 1.7-2.1 m behind the baseline), **launch speeds per kind**
+  (`TennisMatch.LaunchSpeed`, fitted with `tools/tennis/wii_ball.py calibrate` to reach the other player when the old
+  flight did at pace 1, times `Quicker` 1.05): a ball leaves quicker and arrives slower, flies lower (a 13 m/s rally ball
+  peaks at 3.5 m, was 3.9; topspin 3.7, was 5.7) and is met at 0.5-1.5 m (was 0.35-1.05); **the rally's pace**: below 1
+  the pace-1 arc in slow motion (gravity then ~Earth's), above 1 the ball really hit harder, flatter (before, the pace sped
+  up time at every pace: at the top pace the ball fell at twice gravity; as a harder hit only, the slow start was a 6.7 m
+  moon ball). Balance kept: a ball the toy would reach with less than 0.05 s to spare goes by (`ReadyBefore`; the slower
+  balls after the bounce let toys a step late reach Hard's balls), the together mode's net reach 1.5 m (was 1.7: lower
+  arcs gave the net toy as many balls as the back toy), a ball that bounces twice before the camera has shown its window's
+  end counts as missed. Balance (`Balance_ByDifficulty`, wins of 10 E0/E2/M0/M2/H0/H2): perfect 10 everywhere; good 10
+  everywhere, Hard's final 82-19 in points (was 87-30); child 5/4/3/1/0/0 (was 6/4/2/1/0/0); careful child 10/10/10/9/7/0
+  (was 10/10/10/9/5/0). Tests: EditMode Tenis! + Volejboll! 98/98 in Unity (new `WiisFlight_DragSlows_TopspinDipsPastTheNet_SliceSkids`,
+  `TheBounce_KeepsMostOfTheFall_AndComesOn`, `APacedBall_BelowOne_FliesTheSameArcSlower_AboveOne_IsHitHarder`; the aim test's
+  swings 0.25 s early / 0.15 late), quick runner 67; PlayMode `TennisGameTests` 7/7. `Aim` now solves numerically: ~0.35 ms
+  a shot on the PC. **On the box** (2026-12-06 ~20:03 box time; `builds/android/Tundu-2026-12-06-wii-ball.apk`, the one
+  before is `Tundu-2026-12-05-kart2.apk`): a live Hard match with the scripted player over Wi-Fi 30.0 fps, 0-0.3 % of
+  frames late, worst frame 33-34 ms at the hits (50 ms once, at the match's end), main thread 9-11 ms, 57 °C, no errors.
+  **Not yet**: the user's feel of the new ball on the TV.
+  **Wii's feel in our style (2026-12-07, the user: "match with our own style, their vibe and feel, for example animations
+  and graphics")**, from the disc (docs/wii-tennis.md: the forehand's keyframes, the effects' list, the sound list): the
+  swing's held finish (`TennisPlayerView.HoldSeconds` 0.22, the body turning on `HoldTurn` 0.45), a split step as the other
+  side hits, bounce marks that stay 1.8 s (`TennisFx.Mark`), sweat from the 10th hit of a rally (`TennisFx.Sweat`), the
+  crowd's "ooh" (rally hit 8, then every 6; a ball within 0.35 m inside a line) and applause after rallies of 8+, a camera
+  punch on power serves and smashes, and **no music during play** (Wii has none; `TennisGame.MatchMusic` false brings it
+  back): a crowd murmur bed instead. New sounds `tennis_ooh`, `tennis_clap`, `tennis_crowd` (tools/music/sfx.py). PlayMode
+  practice test adds `tennis_mark.png`, `tennis_sweat.png`. Tests: EditMode 67, PlayMode 7. On the box
+  (`builds/android/Tundu-2026-12-06-wii-feel.apk`, the box runs it): a live match 30.0 fps, 0 % late, main 9-10.5 ms,
+  no errors; a 30 s screen recording shows the marks. **Not yet**: the user's look and listen on the TV (the murmur's
+  level, whether they miss the music in play).
 - **Two players (2026-11-05, user: "make a 2 player system; see the box's components and power; optimize to handle 2
   people if possible; evaluate; make tennis the first 2 player game, played like the Wii tennis version").** Details in
   docs/hardware.md "Two players on the X98K Pro". **The evaluation**: the RK3566 has one NPU core; two people = two
@@ -3005,6 +3358,7 @@ for screens without a sheet of their own: Tenis!'s and Volejboll!'s waiting menu
 | `tools/motion/hand_replay.py` | Every other hand cursor on a box recording against the heavy teacher (2026-11-17 night; imports wand_replay.py): Pikturo!'s brush on the paper, Lunapark!'s hands (`arcadeu`: their filter in torso lengths), `BodyHands`, Zana!'s wand, each with hand points `tip`, `wrist`, `stip`, `ftip`, `mtip`, `armK` (Body.HandPoint with K), `/nofade`, `/sfade`: jumps a minute, error, distance from the hand's middle, the teacher's floor. `python tools/motion/hand_replay.py D:/rknn/bench/routine-20261101.heavy.teacher.npz D:/rknn/bench/box/routine-20261101.full-new.jsonl --points tip,wrist,arm0.1` |
 | `tools/motion/wand_replay.py` | Zana!'s wand on a box recording against the heavy teacher (rewritten 2026-11-17 night): the game's wand pipeline per game frame (the hand point, the zone, the raise rule, the visibility gate, HandInterpolator on the camera clock) and variants (`now`, `before`, `wrist only`, `now+tip`, `now+filter1/4/2`, `now+margin0.5`, `now+palm`, `now+vis0.3`), scored as jumps a minute (a frame's cursor step the teacher's path doesn't make, > 40 / 80 / 150 HUD px), error and lag. `python tools/motion/wand_replay.py D:/rknn/bench/spells/spells-20261117.heavy.teacher.npz D:/rknn/bench/spells/box/outspells/spells-20261117.full.jsonl --variants all` |
 | `tools/motion/filter_bench.py` | Do picture filters help the pose AI? `dim` (a two-stops-darker copy of a clip, grain calibrated on the box camera's still clips), `run` (MediaPipe lite/full through gamma, auto levels, CLAHE, blur, bilateral, median, temporal denoise, sharpen, edges, edge boost, gray, the mirrored twin, `find-<filter>` = the filter only while nobody is followed (the detector's frames), `lowdet` = detection threshold 0.3, `control` = JPEG 95), `score` (lost %, time to find, spikes, 3D forearm, error vs a both-ways-smoothed reference, also on the frames the unfiltered run found) |
+| `tools/tennis/wii_ball.py`, `docs/wii-tennis.md` | Tenis!'s ball after Wii Sports' (2026-12-06): `wii` (Wii's own step on its rally shots), `shots` (the new flight against the old: launch, apex, where the other player meets it, by pace), `calibrate` (fits `TennisMatch.LaunchSpeed`). A mirror of `BallPhysics`: keep them in step. The doc: what Wii's code does and what Tenis! took |
 | `tools/motion/swing_replay.py` | Tenis!'s swing detector, an exact Python mirror of `SwingDetector.cs` (and of the one before 2026-11-06): `recordings` (swings a minute, glitches ignored, `--list`), `agree <a> <b>` (two models' recordings of the same frames: real swings against glitches), `sim` (simulated flicks, swings and the box's glitches). Keep it in step with the C# when changing either |
 | `tools/compile-check/` | `check.py`: compiles every asmdef except MoveIt.Editor as its own .NET project (same sources, defines, references) against Unity's UnityEngine reference assemblies (NuGet `UnityEngine.Modules` 2021.3) and `Stubs/` (Input System, test runner), for the Android player and the editor. Names Unity 6 added are listed in `UNITY6_ONLY` |
 | `tools/motion/box_clip.py`, `clip_models.py`, `model_errors.py`, `clip_video.py`, `mjpeg_clip.py`, `clip_crop.py` | Model A/B on identical pictures (`clip_crop.py`: a clip cropped to a window, e.g. the player half out of the picture): record the box camera's raw MJPEG frames with capture times (root `v4l2-ctl`, the app paused), run MediaPipe lite / full on them into recordings the scorers below read, count only impossible events (one-frame spikes, 3D bones changing length, lost frames, disagreement), and a side-by-side video of each model's skeleton on its own frame |
@@ -3355,6 +3709,16 @@ for screens without a sheet of their own: Tenis!'s and Volejboll!'s waiting menu
   pulls, checks in Unity and merges.
 
 ## Gotchas (learned the hard way)
+- **Reading Wii code with Ghidra** (2026-12-06, docs/wii-tennis.md): stock Ghidra's PowerPC can't decode Gekko's
+  paired-single instructions (CodeWarrior uses them even to copy vectors): 13 % of the tennis functions came out cut
+  short. Compile the GameCube loader extension's `ppc_gekko_broadway.slaspec` (`support/sleigh.bat`) and import with
+  `PowerPC:BE:32:Gekko_Broadway`. Ghidra 12 needs JDK 25; its OSGi cache under AppData failed ("The data file must be
+  inside the data dir"): `application.settingsdir/cachedir/tempdir` on D: in `support/launch.properties`. Mark `.rodata`
+  and `.sdata2` read-only in the ELF and set r2/r13 before analysis, else constants stay unresolved; `lfd` constants are
+  doubles (a float read of one gave 1.87 for 0.9986). Resort (2026-12-08) has its own registers (r2 0x80700640, r13
+  0x806FA6C0) and section order (data4 is an embedded archive, data5 `.rodata`): read them from each DOL. Its tuning data
+  sits in `.exbin` files that carry their own field names (`D:\WiiStudy\scripts3\exbin_dump.py`); look for those before
+  decompiling, and map sound ids to names from the brsar (`brsar_ids.py`) to find the code that plays them.
 - **The box's `sh` (mksh) reads `|` inside `${var%%|*}` as a pattern alternation** (2026-12-04): it removed the whole
   value, so a measuring script's names and PerfLab lines came out wrong and 26 minutes measured the resting home screen.
   Quote it (`${c%%"|"*}`) and check the first config's [Perf] lines before leaving a script to run.

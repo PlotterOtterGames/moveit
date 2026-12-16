@@ -85,5 +85,34 @@ namespace MoveIt.Games.Boxing.Tests
             Assert.AreEqual(0, r.Outfit);
             Assert.AreEqual(0, r.Gloves);
         }
+
+        [Test]
+        public void TheDrills_BestsKept_SavedAsB3_AnOldB2SaveStillLoads()
+        {
+            var p = new BoxingProgress();
+            for (int i = 0; i < 3; i++) p.Record(BoxingDifficulty.Easy, i, true, 2);
+            string b2 = p.Save().Replace("b3;", "b2;");
+            b2 = b2.Substring(0, b2.Length - (";-1;0;0;0;0;0;0").Length);   // as the old build wrote it
+            var old = BoxingProgress.Load(b2);
+            Assert.AreEqual(6, old.TotalStars, "a b2 save keeps its climb");
+            Assert.AreEqual(-1, old.Mode, "the map on the climb");
+            for (int k = 0; k < BoxingProgress.DrillCount; k++) Assert.AreEqual(0, old.DrillBest[k]);
+            Assert.IsTrue(old.RecordDrill(DrillKind.Mitts, 40), "a first score is a best");
+            Assert.IsFalse(old.RecordDrill(DrillKind.Mitts, 30));
+            Assert.IsTrue(old.RecordDrill(DrillKind.Mitts, 41));
+            Assert.IsFalse(old.RecordDrill(DrillKind.Bag, 0), "nothing scored is no best");
+            old.RecordDrill(DrillKind.Dodge, 20);
+            old.Mode = (int)DrillKind.Bag;
+            var q = BoxingProgress.Load(old.Save());
+            StringAssert.StartsWith("b3;", old.Save());
+            Assert.AreEqual(old.Save(), q.Save());
+            Assert.AreEqual(41, q.DrillBest[(int)DrillKind.Mitts]);
+            Assert.AreEqual(3, q.DrillPlays[(int)DrillKind.Mitts]);
+            Assert.AreEqual(20, q.DrillBest[(int)DrillKind.Dodge]);
+            Assert.AreEqual(1, q.DrillPlays[(int)DrillKind.Bag]);
+            Assert.AreEqual((int)DrillKind.Bag, q.Mode);
+            Assert.AreEqual(6, q.TotalStars, "the climb untouched");
+            Assert.AreEqual(Drill.MedalOf(DrillKind.Dodge, 20), q.DrillMedal(DrillKind.Dodge));
+        }
     }
 }

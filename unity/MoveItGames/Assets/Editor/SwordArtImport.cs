@@ -15,10 +15,11 @@ namespace MoveIt.EditorTools
     sealed class SwordArtImport : AssetPostprocessor
     {
         public const string ArtDir = "Assets/Games/Sword/Art/";
+        const string SliceModel = "Assets/Games/Sword/Resources/Slice.fbx";
 
         void OnPreprocessModel()
         {
-            if (!assetPath.StartsWith(ArtDir)) return;
+            if (!assetPath.StartsWith(ArtDir) && assetPath != SliceModel) return;
             var importer = (ModelImporter)assetImporter;
             importer.materialImportMode = ModelImporterMaterialImportMode.None;
             importer.importCameras = false;
@@ -36,6 +37,12 @@ namespace MoveIt.EditorTools
             if (assetPath.EndsWith("Places.fbx"))
             {
                 importer.optimizeMeshVertices = true;
+                importer.weldVertices = true;
+            }
+            // Speed Slice's things (art/sword/slice.py, 2026-12-08): loaded by name, cut open at runtime (MeshSlicer reads them)
+            if (assetPath == SliceModel)
+            {
+                importer.isReadable = true;
                 importer.weldVertices = true;
             }
         }

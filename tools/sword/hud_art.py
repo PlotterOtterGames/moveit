@@ -17,6 +17,7 @@ soft pillow shading, deep violet outlines), the brand's palette:
     seal                  a red wax seal with crossed swords (the results)
     duel_shield           a little heraldic shield (white: tinted): the climb's duels
     logo                  "SHPATA!" in the gold lettering, a sword through it
+    heart                 Showdown's lives: a glossy coral heart (2026-12-08)
 
 Units in a cell: half its smaller side (-1..1), y down. Used by tools/sword/art.py (it writes the sheet).
 """
@@ -505,8 +506,31 @@ def logo(glyph_images, metrics):
     return canvas
 
 
+def heart():
+    """A heart (Showdown's lives, 2026-12-08): glossy coral red in an ink outline, a highlight (the HUD darkens a lost one)."""
+    p = cell("heart", 128)
+    pts = []
+    for i in range(72):
+        t = 2 * math.pi * i / 72
+        x = 16 * math.sin(t) ** 3 / 17.5
+        y = -(13 * math.cos(t) - 5 * math.cos(2 * t) - 2 * math.cos(3 * t) - math.cos(4 * t)) / 17.5 + 0.06
+        pts.append((x * 0.92, y * 0.92))
+    m = p.mask(pts)
+    shadow_under(p, m, dy=0.05, soft=0.05, alpha=0.45)
+    p.paint(dilate(m, p.units(0.07)), color=INK)
+    st.solid(p, m, hexc("#FF5A4E"), form=st.dome(p, m, 0.3), spec=0.7, shininess=18, line=0.0)
+    p.paint(blur(p.mask(ellipse_pts(-0.4, -0.32, 0.17, 0.1, 24)), p.units(0.03)), color=WHITE, alpha=0.7)
+    return p
+
+
+def showdown_cells():
+    """Showdown's pieces (2026-12-08): the hero's hearts."""
+    return [heart()]
+
+
 def cells():
     out = [crest(), crest_back(), flag_cloth(), flag_cloth("flag_empty", empty=True), flag_pole(), board(), plank(), water(),
            medallion(), crossed_swords(), parchment(), wood_tile(), seal(), duel_shield()]
     out += ribbon_pieces() + gauge_pieces()
+    out += showdown_cells()
     return out

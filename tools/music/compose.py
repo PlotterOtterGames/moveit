@@ -865,7 +865,9 @@ def main():
     import runner_songs                    # Vrapo!'s songs (tools/music/runner_songs.py, 2026-11-18: they replace runner() here)
     import space_songs                     # Yjet!'s songs (tools/music/space_songs.py), one per planet
     import sword_songs                     # Shpata!'s songs (tools/music/sword_songs.py, 2026-11-24: they replace sword() here)
+    import boxing_songs                    # Superboks!'s map (tools/music/boxing_songs.py, 2026-12-07)
     songs = {**SONGS, **space_songs.SONGS, **fairy_songs.SONGS, **runner_songs.SONGS, **dress_songs.SONGS, **sword_songs.SONGS}
+    songs.update(boxing_songs.SONGS)
     ap = argparse.ArgumentParser(description="Write Tundu's soundtrack as MIDI files")
     ap.add_argument("songs", nargs="*", help=f"which ones (default: all): {', '.join(songs)}")
     ap.add_argument("--force", action="store_true", help="overwrite existing .mid files (your edits are lost)")

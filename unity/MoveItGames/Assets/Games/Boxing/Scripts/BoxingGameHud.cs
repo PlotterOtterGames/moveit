@@ -35,9 +35,60 @@ namespace MoveIt.Games.Boxing
             if (art.sheet == null || art.sheetJson == null) return false;
             _ui = BoxingFx.Sheet(art.sheetJson);
             _uvPx = new Vector2(1f / art.sheet.width, 1f / art.sheet.height);
-            _hudBatch = new HudBatch(art.sheet, art.sheet);
+            // the faces' atlas the batch's second texture (in their true colours on the box)
+            _hudBatch = new HudBatch(art.sheet, _portraits != null ? (Texture)_portraits.Atlas : art.sheet);
+            _letters = new BoxingLettering(art.sheetJson);
+            _letterQuad = LetterQuad;
             return true;
         }
+
+        BoxingLettering _letters;
+        System.Action<Rect, Rect, Color, float> _letterQuad;
+        static readonly Color CardNavy = new Color(0.13f, 0.15f, 0.33f);
+
+        void LetterQuad(Rect r, Rect uv, Color c, float degrees)
+        {
+            if (_pass == HudPass.Pictures) _hudBatch.Image(r, uv, c, degrees);
+            else if (_pass == HudPass.All)
+            {
+                var old = GUI.color;
+                GUI.color = c;
+                GUI.DrawTextureWithTexCoords(r, art.sheet, uv);
+                GUI.color = old;
+            }
+        }
+
+        /// <summary>Words in our comic lettering (tools/boxing/lettering.py), capitals <paramref name="cap"/> high, their
+        /// middle at <paramref name="at"/>.y: the white set tinted, or the gold set as it is. Into the batch (IMGUI's
+        /// textures when not batching); before the sheet has its glyphs, the batch's own words.</summary>
+        void Letters(string text, Vector2 at, float cap, Color tint, BoxingLettering.Align align = BoxingLettering.Align.Center,
+                     bool gold = false, float age = -1f, float bounce = 0f, float wave = 0f, float tilt = 0f)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            if (_letters == null || !_letters.Ready)
+            {
+                var anchor = align == BoxingLettering.Align.Left ? TextAnchor.MiddleLeft : align == BoxingLettering.Align.Right ? TextAnchor.MiddleRight : TextAnchor.MiddleCenter;
+                float half = 1400f;
+                float x = align == BoxingLettering.Align.Left ? at.x : align == BoxingLettering.Align.Right ? at.x - 2f * half : at.x - half;
+                Words(new Rect(x, at.y - cap, 2f * half, cap * 2f), text, Mathf.RoundToInt(cap * 1.25f), gold ? Sun : tint, anchor, 3f);
+                return;
+            }
+            if (_pass == HudPass.Words) return;
+            _letters.Draw(text, at, cap, tint, align, gold, _letterQuad, age, bounce, wave, Time.time, -1f, tilt);
+        }
+
+        /// <summary>The comic card (the polish of 2026-12-07): the sheet's card in nine pieces (a thick ink outline, a lit
+        /// top edge, a shaded bottom), tinted, over a soft offset shadow.</summary>
+        void Card(Rect r, Color tint, float corner = 24f, bool shadow = true)
+        {
+            if (shadow) Panel(new Rect(r.x + 7f, r.y + 9f, r.width, r.height), new Color(0f, 0f, 0.03f, 0.38f * tint.a), corner);
+            if (!_ui.TryGetValue("card", out var uv)) { Panel(r, tint, corner); return; }
+            var border = new Vector2(40f * _uvPx.x, 40f * _uvPx.y);
+            if (_pass == HudPass.Pictures) _hudBatch.Nine(r, Mathf.Min(corner, Mathf.Min(r.width, r.height) * 0.5f), uv, border, tint, fromSheet: true);
+            else if (_pass == HudPass.All) SportHud.Rounded(r, tint, corner);
+        }
+
+        static Color Navy(float a) => new Color(CardNavy.r, CardNavy.g, CardNavy.b, a);
 
         void OnGUI()
         {
@@ -60,6 +111,11 @@ namespace MoveIt.Games.Boxing
 
         void Screens(float w)
         {
+            if (_drillStage != DrillStage.None)
+            {
+                DrawDrill(w);
+                return;
+            }
             switch (Current)
             {
                 case Phase.Waiting: DrawMap(w); break;
@@ -90,7 +146,7 @@ namespace MoveIt.Games.Boxing
         {
             if (!_ui.TryGetValue("panel", out var uv)) return;
             var border = new Vector2(40f * _uvPx.x, 40f * _uvPx.y);
-            if (_pass == HudPass.Pictures) _hudBatch.Nine(r, Mathf.Min(corner, Mathf.Min(r.width, r.height) * 0.5f), uv, border, tint);
+            if (_pass == HudPass.Pictures) _hudBatch.Nine(r, Mathf.Min(corner, Mathf.Min(r.width, r.height) * 0.5f), uv, border, tint, fromSheet: true);
             else if (_pass == HudPass.All) SportHud.Rounded(r, tint, corner);
         }
 
@@ -107,10 +163,25 @@ namespace MoveIt.Games.Boxing
         {
             Pic("disc", new Rect(centre.x - radius, centre.y - radius, radius * 2f, radius * 2f), new Color(Night.r, Night.g, Night.b, 0.92f));
             Pic("ring", new Rect(centre.x - radius * 1.12f, centre.y - radius * 1.12f, radius * 2.24f, radius * 2.24f), ring);
+            var r = new Rect(centre.x - radius * 0.94f, centre.y - radius * 0.94f, radius * 1.88f, radius * 1.88f);
+            if (_portraits != null && _portraits.Has(index))
+            {
+                var uv = Portraits.Uv(index);
+                var tint = new Color(1f, 1f, 1f, ring.a);
+                if (_pass == HudPass.Pictures) _hudBatch.Picture(r, uv, tint, true, 0f, r.center);
+                else if (_pass == HudPass.All)
+                {
+                    var old = GUI.color;
+                    GUI.color = HudBatch.Tint(tint);
+                    GUI.DrawTextureWithTexCoords(r, _portraits.Atlas, uv);
+                    GUI.color = old;
+                }
+                return;
+            }
+            // before the atlas has it (or without its shader): IMGUI's picture as before
             if (_pass == HudPass.Pictures) return;
             var tex = _portraits?[index];
             if (tex == null || portraitMaterial == null) return;
-            var r = new Rect(centre.x - radius * 0.94f, centre.y - radius * 0.94f, radius * 1.88f, radius * 1.88f);
             Graphics.DrawTexture(r, tex, portraitMaterial);
         }
 
@@ -119,86 +190,67 @@ namespace MoveIt.Games.Boxing
         void DrawFight(float w)
         {
             if (_bout == null) return;
-            if (_hurtFlash > 0.01f) Pic("panel", new Rect(-60f, -60f, w + 120f, GameHud.Height + 120f), new Color(0.9f, 0.1f, 0.15f, _hurtFlash * 0.28f));
-            if (_dodgeFlash > 0.01f) DodgeLines(w);
+            // Wii's screen, smaller still (2026-12-14, the user: "cleaner, simpler and less is more"): each boxer's face,
+            // name and one slim health bar in the top corners, the clock between them; nothing else while they box (the
+            // super's power shows as the hero's gloves glowing). The count over whoever is down, the round's and the
+            // fight's call.
             DrawPlates(w);
             DrawClock(w);
-            DrawPower();
-            DrawPopups();
             if (_bout.Phase == BoutPhase.Down) DrawCount(w);
             DrawCalls(w);
-            if (_tip != null && Time.time < _tipUntil)
-            {
-                float tw = Mathf.Min(w - 120f, 24f * _tip.Length * 0.62f + 80f);
-                Panel(new Rect(w / 2f - tw / 2f, 990f, tw, 62f), new Color(Night.r, Night.g, Night.b, 0.88f), 31f);
-                Words(new Rect(w / 2f - tw / 2f, 990f, tw, 62f), _tip, 28, Sun, TextAnchor.MiddleCenter, 0f);
-            }
             if (_pass == HudPass.Pictures) return;
             if (_paused) PlayerGate.DrawPaused(w, _input);
             else if (!UsingKeys) PlayerGate.DrawEdgeWarning(w, _input, 880f);
         }
 
-        /// <summary>The two boxers' plates: the face, the name, the health in ten segments, the knockdowns.</summary>
+        /// <summary>The two boxers' plates: the face, the name, the health as one bar whose lost part trails off (a hit
+        /// you can read at a glance), a star a knockdown.</summary>
         void DrawPlates(float w)
         {
             var o = _bout.Opponent;
-            Plate(new Vector2(110f, 104f), false, BoxingStrings.Hero, null, _bout.HeroHealth / Bout.HeroMax, _bout.HeroKnockdowns, Sky, 0);
-            Plate(new Vector2(w - 110f, 104f), true, o.Name.ToUpperInvariant(), string.IsNullOrEmpty(o.Title) ? null : o.Title,
-                  _bout.Health / _bout.MaxHealth, _bout.Knockdowns, Coral, 1);
+            Plate(new Vector2(84f, 78f), false, BoxingStrings.Hero, _bout.HeroHealth / Bout.HeroMax, _bout.HeroKnockdowns, Sky, 0);
+            Plate(new Vector2(w - 84f, 78f), true, o.Name.ToUpperInvariant(), _bout.Health / _bout.MaxHealth, _bout.Knockdowns, Coral, 1);
         }
 
-        void Plate(Vector2 face, bool right, string name, string title, float health, int downs, Color colour, int index)
+        readonly float[] _trail = { 1f, 1f };
+
+        void Plate(Vector2 face, bool right, string name, float health, int downs, Color colour, int index)
         {
+            const float barW = 400f, barH = 24f;
             float dir = right ? -1f : 1f;
-            const float barW = 470f, segW = 38f, segGap = 47f;
-            float x0 = face.x + dir * 98f;
-            // the panel behind the bar
-            var panel = right ? new Rect(x0 - barW - 26f, 60f, barW + 56f, 92f) : new Rect(x0 - 30f, 60f, barW + 56f, 92f);
-            Panel(panel, new Color(Night.r, Night.g, Night.b, 0.82f), 30f);
-            Face(face, 70f, index, colour);
-            // the name (and the title, gold, under it for the opponent)
-            var nameRect = right ? new Rect(x0 - barW, 8f, barW, 48f) : new Rect(x0, 8f, barW, 48f);
-            Words(nameRect, name, 34, Color.white, right ? TextAnchor.MiddleRight : TextAnchor.MiddleLeft, 3f);
-            // ten segments: full ones in the colour (lighter at the top), the one being lost part-full, the rest dark
+            float x0 = face.x + dir * 62f;
+            var bar = right ? new Rect(x0 - barW, 74f, barW, barH) : new Rect(x0, 74f, barW, barH);
+            Panel(new Rect(bar.x - 6f, bar.y - 6f, bar.width + 12f, bar.height + 12f), Navy(0.82f), (barH + 12f) * 0.5f);
+            Face(face, 48f, index, colour);
+            Letters(name, new Vector2(x0 + dir * 4f, 46f), 24f, Color.white, right ? BoxingLettering.Align.Right : BoxingLettering.Align.Left);
             health = Mathf.Clamp01(health);
+            // the lost part waits a moment, then drains to the health (Wii's meters do the same)
+            ref float trail = ref _trail[index];
+            if (health > trail || _bout.Phase == BoutPhase.Rest) trail = health;
+            else trail = Mathf.MoveTowards(trail, health, Time.unscaledDeltaTime * 0.6f);
             bool low = health < 0.3f;
-            bool blink = low && Mathf.Repeat(Time.time, 0.6f) < 0.3f;
-            for (int i = 0; i < 10; i++)
+            var c = low && Mathf.Repeat(Time.time, 0.6f) < 0.3f ? Color.Lerp(colour, Color.white, 0.4f) : colour;
+            Rect Fill(float k) => right ? new Rect(bar.xMax - barW * k, bar.y, barW * k, barH) : new Rect(bar.x, bar.y, barW * k, barH);
+            if (trail > health + 0.004f) Panel(Fill(trail), new Color(1f, 0.95f, 0.85f, 0.85f), barH * 0.5f);
+            if (health > 0.004f)
             {
-                float sx = right ? x0 - segW - i * segGap : x0 + i * segGap;
-                var r = new Rect(sx, 72f, segW, 66f);
-                float fill = Mathf.Clamp01(health * 10f - i);
-                Pic("seg", r, new Color(0.05f, 0.06f, 0.14f, 0.7f));
-                if (fill <= 0.01f) continue;
-                var c = low ? Color.Lerp(Coral, Sun, 0.25f) : colour;
-                if (blink) c = Color.Lerp(c, Color.white, 0.45f);
-                var inner = new Rect(r.x + 4f, r.yMax - 4f - (r.height - 8f) * fill, r.width - 8f, (r.height - 8f) * fill);
-                Pic("seg", inner, c);
-                Pic("seg", new Rect(inner.x + 4f, inner.y + 3f, inner.width - 8f, Mathf.Min(inner.height * 0.35f, 18f)), new Color(1f, 1f, 1f, 0.35f));
+                var f = Fill(Mathf.Max(health, barH / barW));
+                Panel(f, c, barH * 0.5f);
+                Panel(new Rect(f.x + 8f, f.y + 4f, Mathf.Max(0f, f.width - 16f), 7f), new Color(1f, 1f, 1f, 0.3f), 3.5f);
             }
-            // knockdowns: stars under the bar
             for (int i = 0; i < downs && i < 6; i++)
-            {
-                float sx = right ? x0 - 30f - i * 34f : x0 + i * 34f;
-                Pic("star", new Rect(sx, 150f, 30f, 30f), Sun);
-            }
-            if (title != null)
-            {
-                var t = right ? new Rect(x0 - barW, 148f, barW - 6f - downs * 34f, 36f) : new Rect(x0 + downs * 34f, 148f, barW, 36f);
-                Words(t, title, 24, Sun, right ? TextAnchor.MiddleRight : TextAnchor.MiddleLeft, 2f);
-            }
+                Pic("star", new Rect(right ? bar.xMax - 26f - i * 28f : bar.x + i * 28f, bar.yMax + 12f, 24f, 24f), Sun);
         }
 
         int _clockSecs = -1;
         string _clockText = "";
 
-        /// <summary>The round and its clock in the middle, the bell's gold.</summary>
+        /// <summary>The round and its clock between the plates, small.</summary>
         void DrawClock(float w)
         {
-            var r = new Rect(w / 2f - 104f, 24f, 208f, 108f);
-            Panel(r, new Color(Night.r, Night.g, Night.b, 0.9f), 34f);
-            Panel(new Rect(r.x + 6f, r.y + 6f, r.width - 12f, 34f), new Color(Sun.r, Sun.g, Sun.b, 0.95f), 17f);
-            Words(new Rect(r.x, r.y + 6f, r.width, 34f), BoxingStrings.Round(_bout.Round), 24, Night, TextAnchor.MiddleCenter, 0f);
+            var r = new Rect(w / 2f - 78f, 26f, 156f, 84f);
+            Card(r, Navy(0.88f), 28f);
+            Letters(BoxingStrings.Round(_bout.Round), new Vector2(r.center.x, r.y + 22f), 16f, Sun);
             int secs = Mathf.CeilToInt(_bout.RoundClock);
             if (secs != _clockSecs)
             {
@@ -206,61 +258,7 @@ namespace MoveIt.Games.Boxing
                 _clockText = $"{secs / 60}:{secs % 60:00}";
             }
             bool hurry = secs <= 10 && _bout.Phase == BoutPhase.Fighting;
-            Words(new Rect(r.x, r.y + 40f, r.width, 64f), _clockText, 52, hurry ? Coral : Color.white, TextAnchor.MiddleCenter, 0f);
-        }
-
-        /// <summary>The super punch's power, bottom left: a glove and a gauge; full, it glows and the little figure shows
-        /// how (both arms up).</summary>
-        void DrawPower()
-        {
-            bool full = _bout.Power >= 1f;
-            float pulse = full ? 0.5f + 0.5f * Mathf.Sin(Time.time * 8f) : 0f;
-            var gauge = new Rect(150f, 968f, 380f, 46f);
-            Panel(new Rect(gauge.x - 8f, gauge.y - 8f, gauge.width + 16f, gauge.height + 16f), new Color(Night.r, Night.g, Night.b, 0.85f), 31f);
-            float k = Mathf.Clamp01(_bout.Power);
-            if (k > 0.02f)
-            {
-                var fill = new Rect(gauge.x, gauge.y, Mathf.Max(gauge.height, gauge.width * k), gauge.height);
-                Panel(fill, full ? Color.Lerp(Sun, Color.white, pulse * 0.6f) : Color.Lerp(Coral, Sun, k), 23f);
-                Panel(new Rect(fill.x + 10f, fill.y + 5f, fill.width - 20f, 12f), new Color(1f, 1f, 1f, 0.32f), 6f);
-            }
-            for (int i = 1; i < 5; i++) Pic("seg", new Rect(gauge.x + gauge.width * i / 5f - 2f, gauge.y + 10f, 4f, gauge.height - 20f), new Color(1f, 1f, 1f, 0.22f));
-            Pic("glove", new Rect(28f, 922f, 130f, 130f), full ? Color.Lerp(Sun, Color.white, pulse * 0.5f) : new Color(1f, 0.6f, 0.55f), -18f);
-            Words(new Rect(gauge.x + 8f, gauge.y - 46f, 300f, 40f), "SUPER", 30, full ? Sun : Color.white, TextAnchor.MiddleLeft, 2.5f);
-            if (full && _bout.Hero == HeroState.Fighting)
-            {
-                Pic("arms_up", new Rect(gauge.xMax + 24f, 920f - pulse * 10f, 120f, 120f), Sun);
-                Words(new Rect(gauge.xMax + 150f, 950f, 560f, 70f), BoxingStrings.PowerFull, 32, Sun, TextAnchor.MiddleLeft, 3f);
-            }
-        }
-
-        /// <summary>Speed lines from the sides for a moment after a dodge (Wii's slow motion).</summary>
-        void DodgeLines(float w)
-        {
-            float a = _dodgeFlash;
-            for (int i = 0; i < 7; i++)
-            {
-                float y = 180f + i * 120f + (i % 2) * 40f;
-                float len = 380f + (i % 3) * 120f;
-                float slide = (1f - a) * 160f;
-                Pic("streak", new Rect(-60f + slide, y, len, 30f), new Color(0.85f, 1f, 0.9f, a * 0.65f));
-                Pic("streak", new Rect(w + 60f - slide, y + 60f, -len, 30f), new Color(0.85f, 1f, 0.9f, a * 0.65f));
-            }
-        }
-
-        void DrawPopups()
-        {
-            foreach (var p in _popups)
-            {
-                var screen = cam.WorldToScreenPoint(p.World);
-                if (screen.z <= 0f) continue;
-                var g = GameHud.FromScreen(screen);
-                var c = p.Color;
-                c.a = Mathf.Clamp01(1.3f - p.Age);
-                float grow = p.Age < 0.12f ? Mathf.Lerp(1.6f, 1f, p.Age / 0.12f) : 1f;
-                g.y = Mathf.Clamp(g.y, 220f, 880f);   // under the plates, over the power
-                Words(new Rect(g.x - 300f, g.y - 36f, 600f, 72f), p.Text, 50, c, TextAnchor.MiddleCenter, 4f, grow: grow);
-            }
+            Letters(_clockText, new Vector2(r.center.x, r.y + 58f), 36f, hurry ? Coral : Color.white, wave: hurry ? 0.04f : 0f);
         }
 
         /// <summary>The referee's count, big, on a burst over whoever is down (the side shots show the opponent on the
@@ -274,13 +272,14 @@ namespace MoveIt.Games.Boxing
                 var c = _bout.DownFighter == 0 ? Coral : Sun;
                 float cx = _bout.DownFighter == 0 ? w * 0.7f : w * 0.3f;
                 Pic("burst", new Rect(cx - 140f * pop, 340f - 140f * pop, 280f * pop, 280f * pop), new Color(c.r, c.g, c.b, 0.85f), Time.time * 20f);
-                Words(new Rect(cx - 300f, 230f, 600f, 220f), _bout.Count.ToString(), Mathf.RoundToInt(160 * pop), Color.white, TextAnchor.MiddleCenter, 7f);
+                Letters(_bout.Count.ToString(), new Vector2(cx, 340f), 120f * pop, Color.white, gold: _bout.DownFighter == 1);
             }
-            // under the hero on the canvas (the side shot shows it lying across the screen's middle)
+            // under the hero on the canvas (the side shot shows it lying across the screen's middle): get up, punching (the
+            // figure punching, the bar filling with the punches)
             if (_bout.DownFighter != 0) return;
-            Words(new Rect(0f, 770f, w, 110f), BoxingStrings.GetUp, 100, Color.white, TextAnchor.MiddleCenter, 6f);
-            Words(new Rect(0f, 872f, w, 54f), BoxingStrings.GetUpHow, 38, Sun, TextAnchor.MiddleCenter, 3f);
+            Letters(BoxingStrings.GetUp, new Vector2(w / 2f, 840f), 84f, Color.white, wave: 0.04f);
             var r = new Rect(w / 2f - 300f, 936f, 600f, 46f);
+            Pic("punch", new Rect(r.x - 118f, r.y - 37f, 120f, 120f), Color.white);
             Panel(r, new Color(Night.r, Night.g, Night.b, 0.88f), 24f);
             float k = _bout.GetUpNeeded > 0 ? Mathf.Clamp01(_bout.GetUpProgress / (float)_bout.GetUpNeeded) : 0f;
             if (k > 0.02f) Panel(new Rect(r.x + 6f, r.y + 6f, Mathf.Max(36f, (r.width - 12f) * k), r.height - 12f), Color.Lerp(Coral, Leaf, k), 18f);
@@ -301,11 +300,12 @@ namespace MoveIt.Games.Boxing
             // before the bell's fight, in the middle; in the fight, low over the see-through hero (the opponent's arms, its
             // wind-ups, stay clear)
             float y = _bout != null && _bout.Phase == BoutPhase.Starting || Current == Phase.Intro ? 420f : 790f;
-            if (c.size >= 120)
+            if (c.size >= 140)
                 Pic("burst", new Rect(w / 2f - 260f * pop, y - 170f * pop + 40f, 520f * pop, 340f * pop), new Color(c.colour.r, c.colour.g, c.colour.b, 0.5f * fade));
             var col = Color.white;
             col.a = fade;
-            Words(new Rect(0f, y - 20f, w, c.size * 1.3f), c.text, Mathf.RoundToInt(c.size * pop), col, TextAnchor.MiddleCenter, 7f);
+            bool gold = Mathf.Abs(c.colour.r - Sun.r) + Mathf.Abs(c.colour.g - Sun.g) + Mathf.Abs(c.colour.b - Sun.b) < 0.05f;
+            Letters(c.text, new Vector2(w / 2f, y - 20f + c.size * 0.65f), c.size * 0.8f * pop, col, gold: gold, age: age, bounce: 0.025f);
             if (!string.IsNullOrEmpty(c.sub))
             {
                 var sub = c.colour;
@@ -326,8 +326,7 @@ namespace MoveIt.Games.Boxing
                 float a = Mathf.Clamp01(t / 0.25f) * Mathf.Clamp01((1.5f - t) / 0.25f);
                 var c = new Color(1f, 1f, 1f, a);
                 Pic(StageIcon(o.Stage), new Rect(w / 2f - 70f, 90f, 140f, 140f), c);
-                Words(new Rect(0f, 240f, w, 110f), BoxingStrings.Stage(o.Stage).ToUpperInvariant(), 96, new Color(Sun.r, Sun.g, Sun.b, a), TextAnchor.MiddleCenter, 6f);
-                Words(new Rect(0f, 344f, w, 60f), BoxingStrings.StageLine(o.Stage), 40, c, TextAnchor.MiddleCenter, 3f);
+                Letters(BoxingStrings.Stage(o.Stage), new Vector2(w / 2f, 295f), 82f, new Color(1f, 1f, 1f, a), gold: true, age: t, bounce: 0.025f);
                 return;
             }
             if (t > 3.2f) return;
@@ -338,14 +337,10 @@ namespace MoveIt.Games.Boxing
             Face(new Vector2(260f - slide, 760f), 120f, 0, new Color(Sky.r, Sky.g, Sky.b, u));
             Face(new Vector2(w - 260f + slide, 760f), 120f, 1, new Color(Coral.r, Coral.g, Coral.b, u));
             Pic("vs", new Rect(w / 2f - 130f, 660f, 260f, 225f), white, Mathf.Sin(t * 6f) * 4f);
-            Words(new Rect(60f, 890f, 400f, 60f), BoxingStrings.Hero, 40, white, TextAnchor.MiddleCenter, 3f);
-            Words(new Rect(w - 520f, 890f, 520f, 60f), o.Name.ToUpperInvariant(), 44, white, TextAnchor.MiddleCenter, 3f);
+            Letters(BoxingStrings.Hero, new Vector2(260f - slide, 920f), 36f, new Color(Sky.r * 0.4f + 0.6f, Sky.g * 0.4f + 0.6f, 1f, u));
+            Letters(o.Name, new Vector2(w - 260f + slide, 920f), 38f, white);
             if (!string.IsNullOrEmpty(o.Title))
-                Words(new Rect(w - 520f, 944f, 520f, 44f), o.Title, 32, new Color(Sun.r, Sun.g, Sun.b, u), TextAnchor.MiddleCenter, 2.5f);
-            Words(new Rect(0f, 40f, w, 50f), $"{BoxingStrings.Stage(o.Stage).ToUpperInvariant()} · {BoxingStrings.FightOf(SelectedFight + 1, Campaign.Fights)}", 32,
-                  new Color(Cream.r, Cream.g, Cream.b, u), TextAnchor.MiddleCenter, 3f);
-            if (o.Champion)
-                Words(new Rect(0f, 88f, w, 60f), BoxingStrings.ChampionFight, 40, new Color(Sun.r, Sun.g, Sun.b, u), TextAnchor.MiddleCenter, 3f);
+                Letters(o.Title, new Vector2(w - 260f + slide, 968f), 24f, white, gold: true);
         }
 
         static string StageIcon(int stage) => stage switch { 0 => "stage_gym", 1 => "stage_roof", 2 => "stage_mountain", _ => "stage_stars" };
@@ -354,33 +349,37 @@ namespace MoveIt.Games.Boxing
 
         void DrawMap(float w)
         {
+            if (DrillChosen)
+            {
+                DrawDrillMap(w);
+                return;
+            }
             var o = Campaign.Opponent(SelectedFight);
             // the title
-            Words(new Rect(60f, 30f, 900f, 120f), BoxingStrings.Title, 104, Sun, TextAnchor.MiddleLeft, 6f, imgui: true);
-            Words(new Rect(66f, 140f, 900f, 50f), BoxingStrings.Climb, 38, Color.white, TextAnchor.MiddleLeft, 3f);
+            Letters(BoxingStrings.Title, new Vector2(62f, 88f), 86f, Color.white, BoxingLettering.Align.Left, gold: true, wave: 0.015f);
             DrawClimb(w);
-            // the chosen fight
-            var card = new Rect(50f, 210f, 680f, 222f);
-            Panel(card, new Color(Night.r, Night.g, Night.b, 0.88f), 30f);
-            Panel(new Rect(card.x, card.y, card.width, 10f), o.Champion ? Sun : Coral, 5f);
+            // the chosen fight: its place, the opponent, the stars (no tip: the opponent shows how it fights)
+            var card = new Rect(50f, 170f, 680f, 150f);
+            Card(card, Navy(0.92f), 30f);
+            Panel(new Rect(card.x + 30f, card.y + 9f, card.width - 60f, 8f), o.Champion ? Sun : Coral, 4f);
             Pic(StageIcon(o.Stage), new Rect(card.x + 22f, card.y + 26f, 92f, 92f), Color.white);
             Words(new Rect(card.x + 130f, card.y + 20f, card.width - 160f, 40f),
                   $"{BoxingStrings.Stage(o.Stage).ToUpperInvariant()} · {SelectedFight % Campaign.FightsPerStage + 1}/{Campaign.FightsPerStage}", 28, Sky,
                   TextAnchor.MiddleLeft, 0f);
-            Words(new Rect(card.x + 130f, card.y + 56f, card.width - 160f, 76f), o.Name + (string.IsNullOrEmpty(o.Title) ? "" : " " + o.Title), 54,
-                  o.Champion ? Sun : Color.white, TextAnchor.MiddleLeft, 3f);
-            string line = !_progress.Unlocked(Difficulty, SelectedFight) ? BoxingStrings.Locked : BoxingStrings.Tip(o.Id);
-            Words(new Rect(card.x + 30f, card.y + 136f, card.width - 60f, 76f), line, 28, Cream, TextAnchor.MiddleLeft, 0f);
+            bool open = _progress.Unlocked(Difficulty, SelectedFight);
+            Letters(o.Name + (string.IsNullOrEmpty(o.Title) ? "" : " " + o.Title), new Vector2(card.x + 130f, card.y + 94f), 40f,
+                    open ? Color.white : new Color(1f, 1f, 1f, 0.4f), BoxingLettering.Align.Left, gold: o.Champion && open);
             Stars(new Vector2(card.xMax - 150f, card.y + 26f), _progress.StarsOf(Difficulty, SelectedFight), 40f);
             // the rows
-            var panel = new Rect(50f, 452f, 680f, 4 * 62f + 24f);
-            Panel(panel, new Color(Night.r, Night.g, Night.b, 0.88f), 30f);
-            RowLine(panel, 0, Row.Fight, BoxingStrings.FightRow, BoxingStrings.FightOf(SelectedFight + 1, Campaign.Fights));
-            RowLine(panel, 1, Row.Difficulty, BoxingStrings.DifficultyRow, BoxingStrings.Difficulty(Difficulty));
+            var panel = new Rect(50f, 340f, 680f, 5 * RowHeight + 24f);
+            Card(panel, Navy(0.92f), 30f);
+            RowLine(panel, 0, Row.Mode, BoxingStrings.ModeRow, BoxingStrings.ModeClimb);
+            RowLine(panel, 1, Row.Fight, BoxingStrings.FightRow, BoxingStrings.FightOf(SelectedFight + 1, Campaign.Fights));
+            RowLine(panel, 2, Row.Difficulty, BoxingStrings.DifficultyRow, BoxingStrings.Difficulty(Difficulty));
             string outfit = BoxingLooks.Outfits[_progress.Outfit].name;
             int nextStars = _progress.OutfitsUnlocked < BoxingProgress.OutfitStars.Length ? BoxingProgress.OutfitStars[_progress.OutfitsUnlocked] : -1;
-            RowLine(panel, 2, Row.Outfit, BoxingStrings.OutfitRow, outfit + (nextStars > 0 ? $"   ({_progress.TotalStars}/{nextStars} ★)" : ""));
-            RowLine(panel, 3, Row.Gloves, BoxingStrings.GlovesRow, $"{_progress.Gloves + 1} / {BoxingProgress.GloveCount}");
+            RowLine(panel, 3, Row.Outfit, BoxingStrings.OutfitRow, outfit + (nextStars > 0 ? $"   ({_progress.TotalStars}/{nextStars} ★)" : ""));
+            RowLine(panel, 4, Row.Gloves, BoxingStrings.GlovesRow, $"{_progress.Gloves + 1} / {BoxingProgress.GloveCount}");
             // the moves: little figures doing them
             float mx = 50f, my = panel.yMax + 18f;
             string[] figures = { "punch", "guard", "lean", "duck", "arms_up" };
@@ -388,7 +387,7 @@ namespace MoveIt.Games.Boxing
             for (int i = 0; i < figures.Length; i++)
             {
                 var r = new Rect(mx + i * 136f, my, 128f, 150f);
-                Panel(r, new Color(Night.r, Night.g, Night.b, 0.7f), 22f);
+                Card(r, Navy(0.82f), 22f);
                 Pic(figures[i], new Rect(r.x + 14f, r.y + 6f, 100f, 100f), Color.white);
                 Words(new Rect(r.x, r.y + 102f, r.width, 44f), captions[i], 22, Cream, TextAnchor.MiddleCenter, 0f);
             }
@@ -403,13 +402,16 @@ namespace MoveIt.Games.Boxing
             Words(new Rect(58f, my + 156f, 900f, 34f), BoxingStrings.MenuHint, 22, new Color(1f, 1f, 1f, 0.7f), TextAnchor.MiddleLeft, 2f);
         }
 
+        /// <summary>A map row's height (five rows since the trainings' mode row, 2026-12-07).</summary>
+        const float RowHeight = 54f;
+
         void RowLine(Rect panel, int i, Row row, string label, string value)
         {
-            float ry = panel.y + 12f + i * 62f;
+            float ry = panel.y + 12f + i * RowHeight;
             bool selected = _row == row;
-            if (selected) Panel(new Rect(panel.x + 10f, ry, panel.width - 20f, 58f), new Color(1f, 1f, 1f, 0.13f), 22f);
-            Words(new Rect(panel.x + 26f, ry, 240f, 58f), label, 30, selected ? Sun : new Color(1f, 1f, 1f, 0.85f), TextAnchor.MiddleLeft, 0f);
-            Words(new Rect(panel.x + 250f, ry, panel.width - 270f, 58f), (selected ? "‹  " : "") + value + (selected ? "  ›" : ""), 30,
+            if (selected) Panel(new Rect(panel.x + 10f, ry, panel.width - 20f, RowHeight - 4f), new Color(1f, 1f, 1f, 0.13f), 22f);
+            Words(new Rect(panel.x + 26f, ry, 240f, RowHeight - 4f), label, 30, selected ? Sun : new Color(1f, 1f, 1f, 0.85f), TextAnchor.MiddleLeft, 0f);
+            Words(new Rect(panel.x + 250f, ry, panel.width - 270f, RowHeight - 4f), (selected ? "‹  " : "") + value + (selected ? "  ›" : ""), 30,
                   Color.white, TextAnchor.MiddleLeft, 0f);
         }
 
@@ -426,7 +428,7 @@ namespace MoveIt.Games.Boxing
         {
             float x0 = w - 640f, top = 60f, rowH = 196f;
             var panel = new Rect(x0, top - 14f, 600f, rowH * Campaign.Stages.Length + 20f);
-            Panel(panel, new Color(Night.r, Night.g, Night.b, 0.78f), 34f);
+            Card(panel, Navy(0.86f), 34f);
             for (int s = 0; s < Campaign.Stages.Length; s++)
             {
                 int row = Campaign.Stages.Length - 1 - s;
@@ -434,8 +436,8 @@ namespace MoveIt.Games.Boxing
                 bool belt = _progress.Belt(Difficulty, s);
                 bool open = _progress.Unlocked(Difficulty, s * Campaign.FightsPerStage);
                 Pic(StageIcon(s), new Rect(x0 + 22f, y + 20f, 110f, 110f), open ? Color.white : new Color(1f, 1f, 1f, 0.35f));
-                Words(new Rect(x0 + 146f, y + 16f, 260f, 50f), BoxingStrings.Stage(s), 36, belt ? Sun : Color.white, TextAnchor.MiddleLeft, 2f);
-                Words(new Rect(x0 + 146f, y + 62f, 300f, 40f), BoxingStrings.StageLine(s), 21, new Color(1f, 1f, 1f, 0.65f), TextAnchor.MiddleLeft, 0f);
+                Letters(BoxingStrings.Stage(s), new Vector2(x0 + 146f, y + 41f), 30f, open ? Color.white : new Color(1f, 1f, 1f, 0.45f),
+                        BoxingLettering.Align.Left, gold: belt);
                 if (belt) Pic("belt", new Rect(x0 + 146f, y + 104f, 104f, 65f), Color.white);
                 for (int i = 0; i < Campaign.FightsPerStage; i++)
                 {
@@ -472,15 +474,15 @@ namespace MoveIt.Games.Boxing
             float pop = Mathf.Lerp(0.6f, 1f, Mathf.Clamp01(_phaseTime / 0.25f));
             var tint = won ? Sun : Coral;
             Pic("burst", new Rect(cx - 300f * pop, 22f, 600f * pop, 270f * pop), new Color(tint.r, tint.g, tint.b, 0.35f), Time.time * 8f);
-            Words(new Rect(cx - 500f, 48f, 1000f, 150f), won ? BoxingStrings.YouWon : BoxingStrings.YouLost, Mathf.RoundToInt(120 * pop), tint,
-                  TextAnchor.MiddleCenter, 7f);
+            Letters(won ? BoxingStrings.YouWon : BoxingStrings.YouLost, new Vector2(cx, 123f), 100f * pop, won ? Color.white : Coral, gold: won,
+                    age: _phaseTime, bounce: 0.025f);
             string how = _bout.Ending switch
             {
                 Ending.KO => BoxingStrings.KO,
                 Ending.TKO => BoxingStrings.TKO,
                 _ => won ? BoxingStrings.WonOnPoints : BoxingStrings.LostOnPoints,
             };
-            Words(new Rect(cx - 500f, 196f, 1000f, 60f), how, 44, Color.white, TextAnchor.MiddleCenter, 3f);
+            Letters(how, new Vector2(cx, 228f), 34f, Color.white, age: _phaseTime - 0.25f);
             // what it opened: two to a row under the stats (the card as tall as what it holds)
             var r = LastReward;
             var pills = new List<(string text, string icon)>();
@@ -494,7 +496,7 @@ namespace MoveIt.Games.Boxing
             float statsY = won ? 206f : 60f;
             float height = pills.Count > 0 ? statsY + 116f + 72f * ((pills.Count + 1) / 2) + 10f : statsY + 116f;
             var panel = new Rect(cx - 400f, 280f, 800f, height);
-            Panel(panel, new Color(Night.r, Night.g, Night.b, 0.88f), 40f);
+            Card(panel, Navy(0.93f), 40f);
             if (won)
             {
                 string[] labels = { BoxingStrings.StarWin, BoxingStrings.StarNoDown, BoxingStrings.StarKO };
@@ -509,7 +511,6 @@ namespace MoveIt.Games.Boxing
                 }
             }
             Words(new Rect(panel.x, panel.y + statsY, panel.width, 50f), BoxingStrings.Punches(_bout.Landed, _bout.Thrown), 32, Color.white, TextAnchor.MiddleCenter, 0f);
-            Words(new Rect(panel.x, panel.y + statsY + 46f, panel.width, 50f), BoxingStrings.Defences(_bout.Dodges, _bout.Blocks), 32, Color.white, TextAnchor.MiddleCenter, 0f);
             for (int i = 0; i < pills.Count; i++)
             {
                 int row = i / 2, inRow = Mathf.Min(2, pills.Count - row * 2);
@@ -522,7 +523,8 @@ namespace MoveIt.Games.Boxing
             if (_phaseTime > resultDelay)
             {
                 float y = panel.yMax + 36f;
-                Words(new Rect(cx - 520f, y, 1040f, 70f), won ? BoxingStrings.NextFight : BoxingStrings.TryAgain, 46, Sun, TextAnchor.MiddleCenter, 4f);
+                Letters(won ? BoxingStrings.NextFight : BoxingStrings.TryAgain, new Vector2(cx, y + 35f), 32f, Color.white, gold: true,
+                        wave: 0.03f);
                 Words(new Rect(cx - 520f, y + 70f, 1040f, 50f), BoxingStrings.BackToMap, 30, Color.white, TextAnchor.MiddleCenter, 2f);
             }
         }

@@ -32,6 +32,8 @@ Material:
     - _Bob: 0.035
     - _Jump: 0.2
     m_Colors:
+    - _CheerBox: {r: 0, g: 0, b: 1, a: 1}
+    - _ClapBox: {r: 0, g: 0, b: 1, a: 1}
     - _ShadeColor: {r: 0.54999995, g: 0.58, b: 0.78, a: 1}
     - _Tint: {r: 1, g: 1, b: 1, a: 1}
   m_BuildTextureStacks: []

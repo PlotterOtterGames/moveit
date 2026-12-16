@@ -43,17 +43,20 @@ namespace MoveIt.Games.Sword.Tests
             public float Return = 0.6f;
             /// <summary>The camera's lag (s).</summary>
             public float Lag = 0.13f, LagJitter = 0.03f;
+            /// <summary>How fast its cuts are, as the camera sees them (torso lengths a second, uniform between these): a
+            /// child's lazy swing ~3-6, an adult's 4-9 (the cut threshold is 2.6).</summary>
+            public float SwingMin = 3.5f, SwingMax = 7.5f;
             public bool UsesSuper = true;
             public bool Turtle, Masher, Still;
             public override string ToString() => Name;
         }
 
-        public static readonly Player Perfect = new Player { Name = "perfect", Reaction = 0.18f, Read = 1f, ShieldShare = 0.4f, Patience = 0.75f, Move = 0.26f, MoveSpeed = 2.2f, Rate = 2.2f, Careless = 0f, Aim = 1f, Counter = 0.9f, Cleave = 0.9f, Return = 0.95f };
-        public static readonly Player Good = new Player { Name = "good", Reaction = 0.3f, Read = 0.9f, ShieldShare = 0.5f, Patience = 0.55f, Move = 0.22f, MoveSpeed = 1.8f, Rate = 1.8f, Careless = 0.2f, Aim = 0.7f, Counter = 0.6f, Cleave = 0.6f, Return = 0.7f };
-        public static readonly Player CarefulChild = new Player { Name = "careful child", Reaction = 0.42f, Read = 0.8f, ShieldShare = 0.65f, Patience = 0.3f, Move = 0.2f, MoveSpeed = 1.4f, Rate = 1.4f, Careless = 0.3f, Aim = 0.4f, Counter = 0.4f, Cleave = 0.3f, Return = 0.45f };
-        public static readonly Player Child = new Player { Name = "child", Reaction = 0.55f, Read = 0.65f, Defends = 0.8f, ShieldShare = 0.55f, Patience = 0.1f, Move = 0.18f, MoveSpeed = 1.2f, Rate = 1.5f, Careless = 0.6f, Aim = 0.25f, Counter = 0.3f, Cleave = 0.15f, Return = 0.3f };
-        public static readonly Player Struggling = new Player { Name = "struggling", Reaction = 0.7f, Read = 0.45f, Defends = 0.6f, ShieldShare = 0.5f, Patience = 0f, Move = 0.15f, MoveSpeed = 1f, Rate = 1.1f, Careless = 0.7f, Aim = 0.1f, Counter = 0.15f, Cleave = 0.05f, Return = 0.15f };
-        public static readonly Player Masher = new Player { Name = "masher", Masher = true, Rate = 2.4f, Defends = 0f, Careless = 1f, Aim = 0f, Counter = 0f, Cleave = 0.1f, Return = 0f };
+        public static readonly Player Perfect = new Player { Name = "perfect", Reaction = 0.18f, Read = 1f, ShieldShare = 0.4f, Patience = 0.75f, Move = 0.26f, MoveSpeed = 2.2f, Rate = 2.2f, Careless = 0f, Aim = 1f, Counter = 0.9f, Cleave = 0.9f, Return = 0.95f, SwingMin = 4.5f, SwingMax = 9f };
+        public static readonly Player Good = new Player { Name = "good", Reaction = 0.3f, Read = 0.9f, ShieldShare = 0.5f, Patience = 0.55f, Move = 0.22f, MoveSpeed = 1.8f, Rate = 1.8f, Careless = 0.2f, Aim = 0.7f, Counter = 0.6f, Cleave = 0.6f, Return = 0.7f, SwingMin = 4f, SwingMax = 8f };
+        public static readonly Player CarefulChild = new Player { Name = "careful child", Reaction = 0.42f, Read = 0.8f, ShieldShare = 0.65f, Patience = 0.3f, Move = 0.2f, MoveSpeed = 1.4f, Rate = 1.4f, Careless = 0.3f, Aim = 0.4f, Counter = 0.4f, Cleave = 0.3f, Return = 0.45f, SwingMin = 3.2f, SwingMax = 6.5f };
+        public static readonly Player Child = new Player { Name = "child", Reaction = 0.55f, Read = 0.65f, Defends = 0.8f, ShieldShare = 0.55f, Patience = 0.1f, Move = 0.18f, MoveSpeed = 1.2f, Rate = 1.5f, Careless = 0.6f, Aim = 0.25f, Counter = 0.3f, Cleave = 0.15f, Return = 0.3f, SwingMin = 3f, SwingMax = 6f };
+        public static readonly Player Struggling = new Player { Name = "struggling", Reaction = 0.7f, Read = 0.45f, Defends = 0.6f, ShieldShare = 0.5f, Patience = 0f, Move = 0.15f, MoveSpeed = 1f, Rate = 1.1f, Careless = 0.7f, Aim = 0.1f, Counter = 0.15f, Cleave = 0.05f, Return = 0.15f, SwingMin = 2.8f, SwingMax = 5.5f };
+        public static readonly Player Masher = new Player { Name = "masher", Masher = true, Rate = 2.4f, Defends = 0f, Careless = 1f, Aim = 0f, Counter = 0f, Cleave = 0.1f, Return = 0f, SwingMin = 4f, SwingMax = 8f };
         public static readonly Player Turtle = new Player { Name = "turtle", Turtle = true, Rate = 0f, UsesSuper = false, Return = 0f };
         public static readonly Player Still = new Player { Name = "still", Still = true, Rate = 0f, Defends = 0f, UsesSuper = false, Return = 0f };
 
@@ -65,10 +68,12 @@ namespace MoveIt.Games.Sword.Tests
             public float Seconds;
             public int Stars, Rounds, Falls, FoeFalls, Thrown, Landed, Dodges, Blocks, HitsTaken, Clashes, Supers, Counters;
             public int FoeThrown, FoeDefended, FoeCounters, CoversBroken, GuardsBroken, BoltsReturned, Sudden;
+            public int Recoils, FoeRecoils, BigHits, Feints;
             public override string ToString() =>
                 $"{(Won ? "won" : "lost")} {Seconds:0}s stars {Stars} rounds {Rounds} falls {Falls}/{FoeFalls} cuts {Landed}/{Thrown} " +
                 $"dodges {Dodges} blocks {Blocks} clashes {Clashes} hits {HitsTaken} supers {Supers} | foe {FoeThrown} defended {FoeDefended} " +
-                $"counters {FoeCounters} covers broken {CoversBroken} guards broken {GuardsBroken} sudden {Sudden}";
+                $"counters {FoeCounters} covers broken {CoversBroken} guards broken {GuardsBroken} sudden {Sudden} | recoils {Recoils}/{FoeRecoils} " +
+                $"big hits {BigHits} feints {Feints}";
         }
 
         /// <summary>A simulated player against the opponent of <paramref name="level"/>.</summary>
@@ -112,7 +117,18 @@ namespace MoveIt.Games.Sword.Tests
                         defendFrom = start + wait + Gauss(rng, 0.04f);
                         defendUntil = end + player.Hold + 0.15;
                     }
-                    else if (e.Kind == DuelEventKind.Landed && e.Attacker == 1 && e.Outcome != Outcome.Hit || e.Kind == DuelEventKind.Clash)
+                    else if (e.Kind == DuelEventKind.Feint && e.Attacker == 1)
+                    {
+                        // the blade turned: a player who waited for the cut sees it and changes the defence, if there's time
+                        if (player.Still || player.Masher || player.Turtle) continue;
+                        float rest = duel.Foe.ActLength - duel.Foe.ActTime + level.StrikeTime;
+                        if (rest - player.Reaction * 0.7f < 0.12f || rng.NextDouble() >= player.Read * (0.3 + 0.7 * player.Patience)) continue;
+                        defence = Choose(duel.Foe.Attack, player, level, rng);
+                        defendFrom = Math.Max(Math.Min(defendFrom, now + rest), now + player.Reaction * 0.7);
+                        defendUntil = now + rest + player.Hold + 0.15;
+                    }
+                    else if (e.Kind == DuelEventKind.Landed && e.Attacker == 1 && e.Outcome != Outcome.Hit || e.Kind == DuelEventKind.Clash
+                             || e.Kind == DuelEventKind.Recoil && e.Fighter == 1)
                         counterUntil = now + 0.8;
                 }
                 duel.Events.Clear();
@@ -179,7 +195,7 @@ namespace MoveIt.Games.Sword.Tests
                 while (pending.Count > 0 && pending.Peek().arrive <= now)
                 {
                     var p = pending.Dequeue();
-                    if (p.cut) duel.Swing(0, p.time, p.kind, p.side, 3.5f + (float)rng.NextDouble() * 4f);
+                    if (p.cut) duel.Swing(0, p.time, p.kind, p.side, player.SwingMin + (float)rng.NextDouble() * (player.SwingMax - player.SwingMin));
                     else
                     {
                         duel.Pose(0, p.time, p.pose);
@@ -199,6 +215,7 @@ namespace MoveIt.Games.Sword.Tests
             Clashes = duel.Hero.Clashes, Supers = duel.Hero.Supers, Counters = duel.Hero.Counters, FoeThrown = duel.Foe.Thrown,
             FoeDefended = duel.Foe.Defended, FoeCounters = duel.Foe.CountersMade, CoversBroken = duel.Hero.CoversBroken,
             GuardsBroken = duel.Hero.GuardsBroken, BoltsReturned = duel.Hero.BoltsReturned, Sudden = sudden,
+            Recoils = duel.Hero.Recoils, FoeRecoils = duel.Foe.Recoils, BigHits = duel.Hero.BigHits, Feints = duel.Foe.Feints,
         };
 
         /// <summary>The defence a player picks: the right shield or a way out (by its reading skill), else a guess.</summary>
@@ -282,7 +299,7 @@ namespace MoveIt.Games.Sword.Tests
                 while (pending.Count > 0 && pending.Peek().arrive <= now)
                 {
                     var p = pending.Dequeue();
-                    if (p.cut) duel.Swing(p.who, p.time, p.kind, p.side, 3.5f + (float)rng.NextDouble() * 4f);
+                    if (p.cut) duel.Swing(p.who, p.time, p.kind, p.side, players[p.who].SwingMin + (float)rng.NextDouble() * (players[p.who].SwingMax - players[p.who].SwingMin));
                     else
                     {
                         duel.Pose(p.who, p.time, p.pose);

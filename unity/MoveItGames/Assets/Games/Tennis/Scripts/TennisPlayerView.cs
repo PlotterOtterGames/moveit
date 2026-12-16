@@ -45,6 +45,13 @@ namespace MoveIt.Games.Tennis
         /// turning there takes at <see cref="WindUpTurn"/> degrees per second.</summary>
         const float SlowHitSeconds = 0.14f, FastHitSeconds = 0.07f, LateHitSeconds = 0.08f, WindUpTurn = 450f;
         const float SlowFollowSeconds = 0.3f, FastFollowSeconds = 0.2f, ReturnSeconds = 0.35f;
+        /// <summary>The finish is held this long (s) after the follow-through, the body turning on through it by
+        /// <see cref="HoldTurn"/> of its follow-through turn, then the arm recovers (<see cref="ReturnSeconds"/>). After Wii
+        /// Sports' forehand (docs/wii-tennis.md): its racket arm stops dead after the hit and holds the finish ~0.25 s
+        /// while the hips turn on another 40 degrees, then recovers in ~0.33 s; before 2026-12-06 ours eased straight back.</summary>
+        const float HoldSeconds = 0.22f, HoldTurn = 0.45f;
+        /// <summary>A split step: a little hop (m, s) as the other side hits, landing ready to run.</summary>
+        const float SplitHop = 0.07f, SplitSeconds = 0.28f;
 
         /// <summary>The racket arm and the racket, in the model's frame: where the arm points (shoulder to hand), where the
         /// handle points (hand to the racket's head) and the way the strings face.</summary>
@@ -127,7 +134,7 @@ namespace MoveIt.Games.Tennis
         CourtPlayer _player;
         // the swing under way: from the pose it started in, the backswing until _windUpEnd, the hit at _contact (a quick
         // one goes straight from where it started to the hit), its own tempo
-        double _swingStart = -10, _windUpEnd = -10, _contact = -10;
+        double _swingStart = -10, _windUpEnd = -10, _contact = -10, _splitAt = -10;
         float _hitSeconds = SlowHitSeconds, _followSeconds = SlowFollowSeconds;
         bool _quick;
         Pose _swingFrom, _pose;
@@ -185,6 +192,10 @@ namespace MoveIt.Games.Tennis
             if (_chibi != null) _chibi.Flash(color, amount * 0.6f);
             _grinUntil = Time.time + 0.8f;
         }
+
+        /// <summary>A split step (a little hop as the other side hits, landing ready to run), at match time
+        /// <paramref name="now"/>.</summary>
+        public void SplitStep(double now) => _splitAt = now;
 
         /// <summary>Called by the game every frame with the rules' player and the match clock.</summary>
         public void Animate(CourtPlayer p, double now, float dt, bool rightHanded)
@@ -275,10 +286,15 @@ namespace MoveIt.Games.Tennis
                 crouch = 0.06f;
             }
 
-            Swinging = now < _contact + _followSeconds;
-            // after the follow-through, back to the rest pose at a capped turn (the rest pose may change any moment: a
-            // cheer, a ball coming; blending toward it made the racket jump when it did)
-            float follow = 1f - Mathf.Exp(-(now < _contact + _followSeconds + ReturnSeconds ? 9f : 14f) * dt);
+            // a split step as the other side hits (not mid-swing, nor while cheering or sulking)
+            double split = now - _splitAt;
+            if (split >= 0 && split < SplitSeconds && p.Mood == 0 && now >= _contact + _followSeconds + HoldSeconds)
+                jump += Mathf.Sin((float)(split / SplitSeconds) * Mathf.PI) * SplitHop;
+
+            Swinging = now < _contact + _followSeconds + HoldSeconds;
+            // after the follow-through and the held finish, back to the rest pose at a capped turn (the rest pose may
+            // change any moment: a cheer, a ball coming; blending toward it made the racket jump when it did)
+            float follow = 1f - Mathf.Exp(-(now < _contact + _followSeconds + HoldSeconds + ReturnSeconds ? 9f : 14f) * dt);
             if (Swinging) _twist = SwingTwist(now, side);
             else _twist = Mathf.MoveTowards(_twist, Mathf.Lerp(_twist, twist, follow), 240f * dt);
 
@@ -390,12 +406,14 @@ namespace MoveIt.Games.Tennis
             var (_, _, _, twistBack, twistFollow) = Stroke3(_stroke, side);
             if (now < _windUpEnd) return Mathf.Lerp(_swingTwistFrom, twistBack, WindUpK(now));
             if (now < _contact) return Mathf.Lerp(_quick ? _swingTwistFrom : twistBack, 0f, HitK(now));
-            return Mathf.Lerp(0f, twistFollow, FollowK(now));
+            // the follow-through, then the body turning on while the finish is held
+            float hold = Mathf.Clamp01((float)(now - _contact - _followSeconds) / HoldSeconds);
+            return twistFollow * (FollowK(now) + HoldTurn * Mathf.SmoothStep(0f, 1f, hold));
         }
 
         /// <summary>
-        /// The racket arm's pose now along the swing: the backswing, the hit, the follow-through (then
-        /// <see cref="Animate"/> eases back to the rest pose). A hit reaches into the ball (<see cref="ReachPose"/>): the
+        /// The racket arm's pose now along the swing: the backswing, the hit, the follow-through held at its finish for
+        /// <see cref="HoldSeconds"/> (then <see cref="Animate"/> eases back to the rest pose). A hit reaches into the ball (<see cref="ReachPose"/>): the
         /// racket's head is where the ball is met at the contact moment, and the backswing and the follow-through turn
         /// round the shoulder from there, so the head sweeps through the ball. A quick swing's hit starts wherever the
         /// racket was.

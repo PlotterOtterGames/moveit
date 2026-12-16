@@ -99,7 +99,10 @@ namespace MoveIt.Games
             // pose model (auto: lite only if the NPU can't keep up), because the guard holds the hands in front of the face
             // and chest, where lite's wrists jump most (Zana!'s measurements, docs/hardware.md "Zana!'s wand jumps"). Not
             // measured on the box yet
-            "Boxing" => new Settings(0.75f, false, 30, model: "auto", screenScale: true),
+            // the full pose model (2026-12-12): the guard holds the hands in front of the body, where lite's wrists jump
+            // about twice as often (docs/hardware.md "Pikturo!'s hands over the body"); on the box under the app's heat
+            // policy it costs ~1.2 ms of the main thread, 30 fps kept
+            "Boxing" => new Settings(0.75f, false, 30, model: "full", screenScale: true),
             // Boks! (2026-12-14, bare bones: primitives and a debug HUD): Superboks!'s settings, the full pose model (the
             // guard holds the hands in front of the body, where lite's wrists jump most). 60 frames while it's only primitives
             // (2026-12-15 night): the gloves follow the hands ~30 ms closer than at 30, and the TV shows each frame sooner; it holds them itself (RingGame.KeepPace)

@@ -12,6 +12,41 @@ namespace MoveIt.Games.Boxing
     {
         const int Size = 256, Layer = 31;
         readonly RenderTexture[] _rt = new RenderTexture[2];
+        RenderTexture _atlas;
+        Material _round;
+
+        /// <summary>
+        /// Both faces cut round into one texture (the polish of 2026-12-07, after Shpata!'s: the hero's the left half, the
+        /// opponent's the right, <see cref="Uv"/>), which the HUD's batch draws as its second texture: the faces in their
+        /// true colours on the box (drawn by IMGUI they came out pale there) and in the batch's one draw. Made at once,
+        /// empty until drawn.
+        /// </summary>
+        public RenderTexture Atlas
+        {
+            get
+            {
+                if (_atlas == null)
+                {
+                    _atlas = new RenderTexture(Size * 2, Size, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB)
+                    {
+                        name = "Portraits", antiAliasing = 1, useMipMap = true, autoGenerateMips = false, filterMode = FilterMode.Trilinear,
+                        wrapMode = TextureWrapMode.Clamp,
+                    };
+                    _atlas.Create();
+                    var prev = RenderTexture.active;
+                    RenderTexture.active = _atlas;
+                    GL.Clear(false, true, new Color(0f, 0f, 0f, 0f));
+                    RenderTexture.active = prev;
+                }
+                return _atlas;
+            }
+        }
+
+        /// <summary>Boxer <paramref name="index"/>'s place in the atlas (uv: x right, y up).</summary>
+        public static Rect Uv(int index) => new Rect(index * 0.5f + 0.5f / (Size * 2f), 0.5f / Size, 0.5f - 1f / (Size * 2f), 1f - 1f / Size);
+
+        /// <summary>Whether boxer <paramref name="index"/>'s face is in the atlas yet.</summary>
+        public bool Has(int index) => _done[index] && _round != null;
         readonly bool[] _done = new bool[2];
         Camera _cam;
 
@@ -85,6 +120,36 @@ namespace MoveIt.Games.Boxing
             for (int i = 0; i < renderers.Length; i++) renderers[i].gameObject.layer = layers[i];
             _cam.targetTexture = null;
             _done[index] = true;
+            Compose(index);
+        }
+
+        /// <summary>Face <paramref name="index"/> cut round into its half of the atlas (Shpata!'s shader,
+        /// Resources/TunduPortraitAtlas).</summary>
+        void Compose(int index)
+        {
+            if (_round == null)
+            {
+                var shader = Resources.Load<Shader>("TunduPortraitAtlas");
+                if (shader == null) return;
+                _round = new Material(shader) { name = "Portrait atlas", hideFlags = HideFlags.HideAndDontSave };
+            }
+            var atlas = Atlas;
+            var prev = RenderTexture.active;
+            RenderTexture.active = atlas;
+            GL.PushMatrix();
+            GL.LoadOrtho();
+            GL.Viewport(new Rect(index * Size, 0f, Size, Size));
+            _round.SetTexture("_MainTex", _rt[index]);
+            _round.SetPass(0);
+            GL.Begin(GL.QUADS);
+            GL.TexCoord2(0f, 0f); GL.Vertex3(0f, 0f, 0f);
+            GL.TexCoord2(0f, 1f); GL.Vertex3(0f, 1f, 0f);
+            GL.TexCoord2(1f, 1f); GL.Vertex3(1f, 1f, 0f);
+            GL.TexCoord2(1f, 0f); GL.Vertex3(1f, 0f, 0f);
+            GL.End();
+            GL.PopMatrix();
+            RenderTexture.active = prev;
+            atlas.GenerateMips();
         }
 
         public void Dispose()
@@ -95,6 +160,12 @@ namespace MoveIt.Games.Boxing
                     _rt[i].Release();
                     Object.Destroy(_rt[i]);
                 }
+            if (_atlas != null)
+            {
+                _atlas.Release();
+                Object.Destroy(_atlas);
+            }
+            if (_round != null) Object.Destroy(_round);
             if (_cam != null) Object.Destroy(_cam.gameObject);
         }
     }

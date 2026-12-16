@@ -1,0 +1,54 @@
+{
+ "Slice_Watermelon": {
+  "tris": 972,
+  "verts": 490
+ },
+ "Slice_Melon": {
+  "tris": 972,
+  "verts": 490
+ },
+ "Slice_Orange": {
+  "tris": 1020,
+  "verts": 518
+ },
+ "Slice_Apple": {
+  "tris": 1020,
+  "verts": 518
+ },
+ "Slice_Pumpkin": {
+  "tris": 1384,
+  "verts": 696
+ },
+ "Slice_Pineapple": {
+  "tris": 1384,
+  "verts": 730
+ },
+ "Slice_Cake": {
+  "tris": 996,
+  "verts": 522
+ },
+ "Slice_Bread": {
+  "tris": 952,
+  "verts": 478
+ },
+ "Slice_Cheese": {
+  "tris": 284,
+  "verts": 150
+ },
+ "Slice_Log": {
+  "tris": 792,
+  "verts": 452
+ },
+ "Slice_Candle": {
+  "tris": 384,
+  "verts": 210
+ },
+ "Slice_Egg": {
+  "tris": 952,
+  "verts": 478
+ },
+ "Slice_Stand": {
+  "tris": 464,
+  "verts": 244
+ }
+}

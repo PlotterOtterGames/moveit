@@ -65,6 +65,8 @@ namespace MoveIt.Games.Tennis.Tests
             // count here)
             double lastSwing = -1;
             int whiffs = 0, missed = 0;
+            // the Wii-style touches (2026-12-06): a bounce's mark on the player's half, sweat deep in a rally
+            double bounceAt = -1, sweatAt = -1;
             _game.Practice = true;
             _game.SwingHandled += (s, at, r) =>
             {
@@ -76,7 +78,9 @@ namespace MoveIt.Games.Tennis.Tests
             {
                 if (e.Kind == MatchEventKind.Whiff) { whiffs++; Log("a swing too early or too late"); }
                 if (e.Kind == MatchEventKind.Missed) { missed++; Log("missed: the ball went by"); }
+                if (e.Kind == MatchEventKind.Bounce && e.In && e.Position.z < 0f && bounceAt < 0) bounceAt = _game.Match.Time;
                 if (e.Kind != MatchEventKind.Hit || e.Team != 0) return;
+                if (_game.Match.RallyHits >= 12 && sweatAt < 0) sweatAt = _game.Match.Time;
                 hits.Add(e.Shot);
                 Log($"hit {e.Shot.Kind} {e.Shot.Stroke} {e.Shot.Speed:0.0} m/s, met at {e.Shot.Timing:0.00}{(e.Shot.Perfect ? " perfect" : "")}");
             };
@@ -92,13 +96,15 @@ namespace MoveIt.Games.Tennis.Tests
             _game.PracticeContact = Next;
             _game.PracticeToss = Next;
 
-            bool shotServe = false, shotComing = false, shotHit = false;
+            bool shotServe = false, shotComing = false, shotHit = false, shotMark = false, shotSweat = false;
             int hitsShot = 0;
             yield return RunFakePlayer(() =>
             {
                 var m = _game.Match;
                 if (_game.Current != TennisGame.Phase.Playing) return null;
                 if (!shotServe && m.Phase == MatchPhase.Toss && m.Time > m.TossTop - 0.25) { shotServe = true; return "tennis_serve.png"; }
+                if (!shotMark && bounceAt > 0 && m.Time > bounceAt + 0.3) { shotMark = true; return "tennis_mark.png"; }
+                if (!shotSweat && sweatAt > 0 && m.Time > sweatAt + 0.12) { shotSweat = true; return "tennis_sweat.png"; }
                 if (!shotComing && m.Phase == MatchPhase.Rally && m.LastHitter == 1 && m.Next.Active && m.Next.Time - m.Time < 0.5)
                 {
                     shotComing = true;

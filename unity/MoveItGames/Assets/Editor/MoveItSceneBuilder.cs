@@ -767,12 +767,17 @@ namespace MoveIt.EditorTools
             // the kit (art/boxing/build.py --kit): the gloves and the belt, coloured by region with Tundu/Athlete
             const string kitFbx = "Assets/Games/Boxing/Art/Boxing.fbx";
             var kit = AssetDatabase.LoadAllAssetsAtPath(kitFbx).OfType<Mesh>().ToArray();
-            foreach (var (field, name) in new[] { ("glove", "Glove"), ("belt", "Belt") })
+            foreach (var (field, name) in new[] { ("glove", "Glove"), ("belt", "Belt"), ("bag", "Bag"), ("mitt", "Mitt") })
             {
                 var mesh = kit.FirstOrDefault(m => m.name == name);
                 if (mesh == null) Debug.LogError($"[MoveIt] No {name} in {kitFbx}: run art/boxing/build.py -- --kit --ao --export");
                 Set(game, "art." + field, mesh);
             }
+            // the trainings' balls, in BallKind's order
+            var balls = new[] { "PingPong", "Tennis", "Baseball", "Golf", "Bowling" }
+                .Select(n => kit.FirstOrDefault(m => m.name == "Ball_" + n)).ToArray();
+            if (balls.Any(b => b == null)) Debug.LogError($"[MoveIt] A ball is missing in {kitFbx}: run art/boxing/build.py -- --kit --ao --export");
+            SetArray(game, "art.balls", balls);
             // the arenas (art/boxing/build.py --arena): every stage's pieces and rings, the crowd's seats
             const string arenaFbx = "Assets/Games/Boxing/Art/Arena.fbx";
             var arena = AssetDatabase.LoadAllAssetsAtPath(arenaFbx).OfType<Mesh>().OrderBy(m => m.name).ToArray();

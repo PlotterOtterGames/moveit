@@ -197,6 +197,20 @@ namespace MoveIt.Games.Tennis
         Camera _cam2;
         readonly float[] _cameraX = new float[2], _cameraZ = new float[2];
         float _shake;
+        /// <summary>When the crowd last went "ooh" (Time.time): at most one every few seconds.</summary>
+        float _oohAt = -10f;
+        /// <summary>The crowd goes "ooh" from this long a rally, and every <see cref="OohEvery"/> hits after it; a ball
+        /// that lands this close (m) inside a line too (Wii Sports' crowd: oohs, applause, a groan).</summary>
+        const int OohRally = 8, OohEvery = 6;
+        const float OohLine = 0.35f;
+        /// <summary>
+        /// Music during play (false: Wii Sports' way, 2026-12-06: its disc holds music for the menus, the results, the
+        /// replays and the training, none for a match; a match sounds of the ball, the crowd's murmur while a serve is
+        /// awaited and its reactions). The menu, the intro and the results keep "Center Court".
+        /// </summary>
+        public static bool MatchMusic = false;
+        AudioSource _crowd;
+        float _crowdLevel;
 
         string _call, _callSub;
         float _callUntil, _callFrom;
@@ -365,6 +379,12 @@ namespace MoveIt.Games.Tennis
 
         void SetPhase(Phase phase)
         {
+            if (!MatchMusic)
+            {
+                if (phase == Phase.Playing) GameAudio.StopMusic(1.5f);
+                else if (phase is Phase.Waiting or Phase.Bracket or Phase.Results && Current is Phase.Playing or Phase.MatchEnd)
+                    GameAudio.PlayMusic("tennis", 1.5f);
+            }
             Current = phase;
             _phaseTime = 0f;
             // hands raised in joy at the end aren't a start
@@ -437,6 +457,7 @@ namespace MoveIt.Games.Tennis
                     break;
             }
 
+            UpdateCrowd(dt);
             UpdateFocus();
             if (_mirror != null) _mirror.Visible = _mirrorWasVisible && (Current is Phase.Waiting or Phase.Results or Phase.Bracket || _paused);
             UpdateViews(dt);
@@ -821,7 +842,10 @@ namespace MoveIt.Games.Tennis
                     float speed = _match.Ball.Velocity.magnitude;
                     GameAudio.Sfx("tennis_bounce", Mathf.Clamp(0.3f + speed * 0.04f, 0.3f, 0.9f));
                     _fx.Bounce(e.Position, e.In, speed);
+                    _fx.Mark(e.Position, _match.Ball.Velocity, e.In);
                     if (!e.In) AddPopup(e.Position + Vector3.up * 0.6f, TennisStrings.Out, Coral);
+                    else if (_match.RallyHits > 1 && Mathf.Min(_match.HalfWidth - Mathf.Abs(e.Position.x), Court.HalfLength - Mathf.Abs(e.Position.z)) < OohLine)
+                        Ooh(0.6f);   // just in
                     break;
                 case MatchEventKind.Net:
                     GameAudio.Sfx("tennis_net");
@@ -858,6 +882,12 @@ namespace MoveIt.Games.Tennis
             // the ball glows warmer and bigger after a perfect or a power shot, then settles
             _glowColour = power ? new Color(1f, 0.55f, 0.2f) : s.Perfect ? Sun : new Color(1f, 1f, 0.85f);
             _glowStrength = power ? 1f : s.Perfect ? 0.8f : 0.45f;
+            if (power) _shake = Mathf.Max(_shake, 0.35f);   // a punch in the camera (Wii slows time for its rocket serve)
+            // the other side split-steps as the ball leaves; a long rally makes the hitter sweat and the crowd go "ooh"
+            for (int i = 0; i < _views.Length; i++)
+                if (_views[i] != null && _match.Players[i].Active && _match.Players[i].Team != e.Team) _views[i].SplitStep(_match.Time);
+            if (_match.RallyHits >= 10 && view != null) _fx.Sweat(view.HeadWorld, Mathf.Min(2f, _match.RallyHits / 10f));
+            if (_match.RallyHits >= OohRally && (_match.RallyHits - OohRally) % OohEvery == 0) Ooh(0.75f);
             if (!_match.IsHuman(e.Team)) return;
             _humanHitsThisRun++;
             if (view != null) view.Flash(s.Perfect ? Sun : Color.white, s.Perfect ? 0.35f : 0.2f);   // a glint, not a coat of paint
@@ -894,6 +924,8 @@ namespace MoveIt.Games.Tennis
                 GameAudio.Sfx("tennis_cheer", 0.8f);
             }
             else GameAudio.Sfx("tennis_aww", 0.7f);
+            // a long rally: the crowd applauds it, whoever won
+            if (_match.RallyHits >= OohRally) GameAudio.Sfx("tennis_clap", 0.6f);
             if (Practice) return;
             var score = _match.Score;
             string call = e.Call switch
@@ -916,6 +948,39 @@ namespace MoveIt.Games.Tennis
             GameAudio.Sfx("tennis_call", 0.6f, vary: 0f);
             Debug.Log($"[Tennis] Point to {TeamName(e.Team)} ({e.Reason}): {score.Games(0)}-{score.Games(1)}, " +
                       $"{score.PointsText(0)}-{score.PointsText(1)} ({e.Call})");
+        }
+
+        /// <summary>The crowd's murmur under a match without music (<see cref="MatchMusic"/>): fuller while a serve is
+        /// awaited, hushed while the ball is in play, gone outside a match.</summary>
+        void UpdateCrowd(float dt)
+        {
+            float want = 0f;
+            if (!MatchMusic && !_paused && Current is Phase.Playing or Phase.MatchEnd && _match != null)
+                want = _match.BallLive ? 0.14f : 0.32f;
+            _crowdLevel = Mathf.MoveTowards(_crowdLevel, want, dt * 0.4f);
+            if (_crowd == null)
+            {
+                if (_crowdLevel <= 0f) return;
+                var clip = Resources.Load<AudioClip>("Sfx/tennis_crowd");
+                if (clip == null) return;
+                _crowd = gameObject.AddComponent<AudioSource>();
+                _crowd.clip = clip;
+                _crowd.loop = true;
+                _crowd.playOnAwake = false;
+                _crowd.spatialBlend = 0f;
+            }
+            _crowd.volume = _crowdLevel * GameAudio.SfxVolume;
+            if (_crowdLevel > 0f && !_crowd.isPlaying) _crowd.Play();
+            else if (_crowdLevel <= 0f && _crowd.isPlaying) _crowd.Stop();
+        }
+
+        /// <summary>The crowd goes "ooh" and half rises (not more than once every 2.5 s).</summary>
+        void Ooh(float volume)
+        {
+            if (Time.time < _oohAt + 2.5f) return;
+            _oohAt = Time.time;
+            GameAudio.Sfx("tennis_ooh", volume);
+            _stadium.Cheer(0.35f);
         }
 
         static string Spoken(int points) => points switch { 0 => TennisStrings.Love, 1 => "15", 2 => "30", _ => "40" };

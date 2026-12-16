@@ -157,6 +157,20 @@ namespace MoveIt.Games.Boxing
             Pop(at, word, (big ? 0.62f : 0.48f) * size);
         }
 
+        /// <summary>A punch landing, quietly (2026-12-12, "less is more": the hit's sound, its flinch and hit-stop carry it):
+        /// a few sparks and a drop or two of sweat, more for a harder punch (<paramref name="weight"/> 0 .. 1).</summary>
+        public void Tap(Vector3 at, float weight)
+        {
+            int n = 3 + Mathf.RoundToInt(4f * weight);
+            for (int i = 0; i < n; i++)
+                Emit(_sparks, at, Random.onUnitSphere * Random.Range(1.5f, 3.5f), Random.Range(0.03f, 0.06f), Random.Range(0.12f, 0.25f), Color.white);
+            for (int i = 0; i < 1 + Mathf.RoundToInt(2f * weight); i++)
+            {
+                var d = (Random.onUnitSphere + Vector3.up * 0.8f).normalized;
+                Emit(_sweat, at + d * 0.12f, d * Random.Range(1.2f, 2.2f), Random.Range(0.03f, 0.06f), Random.Range(0.35f, 0.5f), new Color(0.8f, 0.95f, 1f, 0.85f));
+            }
+        }
+
         /// <summary>A comic burst <paramref name="name"/> (tools/boxing's sheet) popping in at <paramref name="at"/>,
         /// <paramref name="size"/> metres high.</summary>
         public void Pop(Vector3 at, string name, float size, float life = 0.62f)

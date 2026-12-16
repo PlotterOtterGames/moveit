@@ -5,24 +5,31 @@ namespace MoveIt.Games.Boxing
 {
     /// <summary>
     /// The opponent's mind: a boxer that decides, kept small and readable (2026-11-19 overhaul, user: "don't over-AI it,
-    /// keep it well designed"; before it, "I want the enemy as an actual AI making decisions"). Every opponent runs the same
-    /// few rules; its <see cref="OpponentProfile"/> and its place in the climb set how well:
+    /// keep it well designed"; 2026-12-12 rework, user: "the ai more behaving like ai and not quick time events, but rather
+    /// boxing like in the wii game, where you move the hands to try and find openings"). Its two gloves are physical
+    /// (<see cref="HoldOf"/>), the hero's too (<see cref="HeroPose.Guards"/>). Every opponent runs the same few rules; its
+    /// <see cref="OpponentProfile"/> and its place in the climb set how well:
     /// <list type="bullet">
-    /// <item><b>It sees</b> the hero with its own reaction time (<see cref="BoxingLevel.Reaction"/>): the guard, where the
-    /// head and the hips are.</item>
-    /// <item><b>It attacks</b> on its own rhythm (<see cref="BoxingLevel.AttackGap"/>, sooner against open gloves), and
-    /// picks the punch for the opening it sees: the body or an uppercut against raised gloves, a hook from the side the hero
-    /// leans to, an uppercut at a ducker, straight punches at an open guard. A smart one (<see cref="BoxingLevel.Smart"/>)
-    /// picks the best nearly always, a weak one nearly at random. Combos, and a champion's power punch now and then.</item>
+    /// <item><b>It sees</b> the hero with its own reaction time (<see cref="BoxingLevel.Reaction"/>): where the gloves are
+    /// (which of the face's and the body's two sides they leave open), the head and the hips.</item>
+    /// <item><b>It attacks</b> on its own rhythm (<see cref="BoxingLevel.AttackGap"/>, sooner when it sees an opening),
+    /// into the zone it sees open: a straight or a hook down a side whose face no glove guards, a body blow into a side
+    /// whose belly is open, an uppercut up the middle against gloves held high. A smart one
+    /// (<see cref="BoxingLevel.Smart"/>) finds the opening nearly always, a weak one throws nearly at random. The glove it
+    /// throws with leaves its own zone open until it's back (<see cref="GloveOut"/>): the hero's chance.</item>
     /// <item><b>It aims</b> where it sees the head (the hips for a body blow), following it through the first part of its
-    /// wind-up (<see cref="BoxingLevel.Track"/>), then the aim is fixed: a head that moves now escapes.</item>
-    /// <item><b>It defends</b> some of the hero's punches as they come (<see cref="BoxingLevel.DefendSkill"/>): its gloves
-    /// to where the punch goes, or a slip; then it may hit straight back (<see cref="BoxingLevel.CounterRate"/>).</item>
+    /// wind-up (<see cref="BoxingLevel.Track"/>), then the aim is fixed: a head that moves now escapes; a glove brought
+    /// into the zone blocks.</item>
+    /// <item><b>It guards</b> with its gloves (Wii's: a glove where the punch goes is the block): each glove holds the
+    /// face or the body on its side, or hangs down, by its stance; it sees some of the hero's punches coming
+    /// (<see cref="BoxingLevel.DefendSkill"/>) and puts the glove on that side into that zone (or slips the head), and it
+    /// moves its gloves to where it was being hit. Then it may hit straight back (<see cref="BoxingLevel.CounterRate"/>)
+    /// into the side the hero's punching glove left open.</item>
     /// <item><b>It reacts</b> to being hit: a flinch; after punches in a row it covers up (an uppercut breaks the cover);
-    /// after more, it's dizzy. Its guard drifts to where it was being hit.</item>
+    /// after more, it's dizzy.</item>
     /// </list>
     /// Two have a trick of their own: the robot's fixed rhythm (<see cref="OpponentProfile.Rhythm"/>) and the shadow, who
-    /// learns the hero's favourite punch and guards against it (<see cref="OpponentProfile.Mirror"/>).
+    /// learns the hero's favourite zone and guards it (<see cref="OpponentProfile.Mirror"/>).
     /// </summary>
     public sealed partial class Bout
     {
@@ -30,18 +37,19 @@ namespace MoveIt.Games.Boxing
         public bool Passive { get; set; }
         /// <summary>The aim is fixed (the moment in the wind-up after which a head that moves escapes).</summary>
         public bool Committed => _committed;
-        /// <summary>The hero's favourite punch as the shadow has learnt it (0 straight at the head, 1 hook, 2 uppercut, 3 at
-        /// the body), -1 none yet.</summary>
+        /// <summary>The hero's favourite zone as the shadow has learnt it (<see cref="ZoneOf"/>: 0 / 1 the face's left /
+        /// right, 2 / 3 the body's, 4 the uppercut), -1 none yet.</summary>
         public int Favourite => _favourite;
 
         double _holdUntil = double.NegativeInfinity, _guardUntil = double.NegativeInfinity, _thinkAt, _nextAttack, _guardChangeAt;
         bool _committed, _counterNext;
         float _commitAt;
         int _rhythmStep, _favourite = -1;
-        bool _lastRight;
-        // where the hero's punches have been landing lately (head, body), and which kinds the hero throws (the shadow)
-        float _hitHead, _hitBody;
-        readonly float[] _kinds = new float[4];
+        int _lastSide = 1;
+        // where the hero's punches have been landing lately (by zone), and which zones the hero punches (the shadow)
+        readonly float[] _hitZone = new float[5];
+        readonly float[] _kinds = new float[5];
+        readonly double[] _gloveUntil = { double.NegativeInfinity, double.NegativeInfinity };
 
         /// <summary>After this many punches landed in a row it covers up (four for the gentlest).</summary>
         int CoverAfter => Level.Strength < 0.3f ? 4 : 3;
@@ -55,13 +63,17 @@ namespace MoveIt.Games.Boxing
             public bool Guard, Valid;
             public Vector2 Head;
             public float BodyX;
+            public HeroPose Pose;
+            /// <summary>Whether zone z (<see cref="ZoneOf"/>) is guarded by a glove.</summary>
+            public bool Guarded(int z) => Valid && z < 4 && Pose.Guards(z >= 2, (z & 1) == 0 ? -1 : 1);
         }
 
         void InitBrain()
         {
             _thinkAt = 0.6;
             _nextAttack = 0.9 + Level.AttackGap * 0.4;
-            Guard = PreferredGuard();
+            _hold[0] = PreferredHold(-1);
+            _hold[1] = PreferredHold(1);
             _guardChangeAt = Level.GuardHold;
         }
 
@@ -86,16 +98,17 @@ namespace MoveIt.Games.Boxing
             if (_poses.Count == 0) return new Seen { Valid = false };
             double at = Math.Min(Time - Level.Reaction, _sawUntil);
             var p = PoseAt(at);
-            return new Seen { Valid = true, Guard = p.Guard, Head = p.Head, BodyX = p.BodyX };
+            return new Seen { Valid = true, Guard = p.Guard, Head = p.Head, BodyX = p.BodyX, Pose = p };
         }
 
-        /// <summary>The hero's punch, as it learns of it: it may block or slip it.</summary>
-        void SeesPunch(bool right, Blow blow, bool body)
+        /// <summary>The hero's punch down the screen's <paramref name="side"/>, as it learns of it: a glove already in
+        /// that zone blocks it (it keeps it there); else it may put the glove on that side there in time, or slip it.</summary>
+        void SeesPunch(bool right, Blow blow, bool body, int side)
         {
-            _lastRight = right;
-            int kind = body ? 3 : (int)blow;
+            _lastSide = side;
+            int zone = ZoneOf(blow, body, side);
             for (int k = 0; k < _kinds.Length; k++) _kinds[k] *= 0.85f;
-            _kinds[kind] += 1f;
+            _kinds[zone] += 1f;
             if (Opponent.Mirror)
             {
                 int best = 0;
@@ -107,31 +120,47 @@ namespace MoveIt.Games.Boxing
                          || State == Foe.Recover && StateTime > StateLength * 0.5f
                          || State == Foe.WindUp && StateTime < StateLength * GuardedWindUp * 0.6f && !Attack.Special;
             if (!ready) return;
-            if (Covers(Guard, blow, body))
+            if (GloveCovers(side, blow, body))
             {
-                // its gloves are there already: it keeps them there, and may punch back out of the block
+                // its glove is there already: it keeps it there, and may punch back out of the block
                 if (State == Foe.WindUp) CancelAttack();
                 if (State != Foe.Blocking) SetState(Foe.Blocking, BlockTime * 2f);
-                if (Rand() < Level.CounterRate * 0.6f) _counterNext = true;
+                KeepHold(side, blow, body, 0.9f);
+                // a punch into its glove leaves the puncher's side open: it may punch straight back into it
+                if (Rand() < Level.CounterRate) _counterNext = true;
                 return;
             }
             float p = Level.DefendSkill * (State == Foe.Recover ? 0.5f : 1f);
-            // the shadow reads the hero's favourite punch
-            if (Opponent.Mirror && kind == _favourite) p = Mathf.Min(0.85f, p + 0.35f);
+            // the shadow reads the hero's favourite zone
+            if (Opponent.Mirror && zone == _favourite) p = Mathf.Min(0.85f, p + 0.35f);
             if (Rand() >= p) return;
             if (State == Foe.WindUp) CancelAttack();
-            // a slip (the head aside: not against a body blow), or the gloves to where it goes (an uppercut can't be
-            // blocked with raised gloves: a slip)
-            bool slip = !body && (blow == Blow.Uppercut || Rand() < Opponent.Slip);
+            // a slip (the head aside: not against a body blow), or the glove on that side into the zone (an uppercut: a
+            // glove down to the body, in its way)
+            bool slip = !body && Rand() < (blow == Blow.Uppercut ? Opponent.Slip * 0.5f + 0.2f : Opponent.Slip);
             if (slip) SetState(Foe.Slipping, SlipTime);
             else
             {
-                ChangeGuard(body ? Guard.Low : Guard.High, 0.9f);
+                if (blow == Blow.Uppercut && !body) SetHold(side < 0 ? -1 : 1, GloveAt.Body, 0.9f);
+                else SetHold(side, body ? GloveAt.Body : GloveAt.Face, 0.9f);
                 SetState(Foe.Blocking, BlockTime * 2.5f);
             }
-            Add(new BoutEvent { Kind = BoutEventKind.Defends, Fighter = 1, Blow = blow, Body = body, Right = right,
+            Add(new BoutEvent { Kind = BoutEventKind.Defends, Fighter = 1, Blow = blow, Body = body, Right = right, Side = side,
                                 Outcome = slip ? Outcome.Missed : Outcome.Blocked });
             _counterNext = Rand() < Level.CounterRate;
+        }
+
+        /// <summary>The glove that guards that punch's zone stays there a while.</summary>
+        void KeepHold(int side, Blow blow, bool body, float seconds)
+        {
+            if (blow == Blow.Uppercut && !body)
+            {
+                for (int i = 0; i < 2; i++)
+                    if (_hold[i] == GloveAt.Body) _gloveUntil[i] = Math.Max(_gloveUntil[i], Time + seconds);
+                return;
+            }
+            int g = side < 0 ? 0 : 1;
+            _gloveUntil[g] = Math.Max(_gloveUntil[g], Time + seconds);
         }
 
         /// <summary>The hero's punch went into its gloves.</summary>
@@ -141,10 +170,9 @@ namespace MoveIt.Games.Boxing
         }
 
         /// <summary>A hero punch landed: what it does to it (a trade, a flinch, covering up, dizzy).</summary>
-        void TookPunch(bool body, bool interrupted, bool coverBroken)
+        void TookPunch(int zone, bool interrupted, bool coverBroken)
         {
-            if (body) _hitBody += 1f;
-            else _hitHead += 1f;
+            _hitZone[zone] += 1f;
             if (State is Foe.Strike or Foe.Impact or Foe.Throwing) return;   // a trade: its punch comes anyway
             if (State == Foe.WindUp && !interrupted) return;                 // it takes it and punches
             if (interrupted) CancelAttack();
@@ -160,15 +188,18 @@ namespace MoveIt.Games.Boxing
             if (Combo >= CoverAfter && !coverBroken)
             {
                 // punches in a row: it covers up (an uppercut gets through), and may punch back out of it
-                ChangeGuard(_hitBody > _hitHead ? Guard.Low : Guard.High, CoverTime + 1f);
+                ChangeGuard(_hitZone[2] + _hitZone[3] > _hitZone[0] + _hitZone[1] ? Guard.Low : Guard.High, CoverTime + 1f);
                 SetState(Foe.Covering, CoverTime);
                 if (Rand() < Level.CounterRate * 0.5f) _counterNext = true;
                 Add(new BoutEvent { Kind = BoutEventKind.Covers, Fighter = 1, Combo = Combo });
                 return;
             }
             SetState(Foe.Hurt, HurtTime);
-            // a strong one shrugs a punch off and hits straight back (mashing at it isn't free)
-            if (Rand() < Level.CounterRate * 0.3f * Level.Strength) _counterNext = true;
+            // a strong one shrugs a punch off and hits straight back (mashing at it isn't free), the more readily the less
+            // the hero guards
+            var seen = Perceive();
+            bool guarded = seen.Valid && (seen.Guarded(0) || seen.Guarded(1) || seen.Guarded(2) || seen.Guarded(3));
+            if (Rand() < Level.CounterRate * (guarded ? 0.3f : 0.6f) * Level.Strength) _counterNext = true;
         }
 
         // ------------------------------------------------------------------ every step
@@ -176,12 +207,11 @@ namespace MoveIt.Games.Boxing
         void Brain(float dt)
         {
             if (_dizzyCooldown > 0f) _dizzyCooldown -= dt;
-            _hitHead *= Mathf.Exp(-dt / 3f);
-            _hitBody *= Mathf.Exp(-dt / 3f);
+            for (int z = 0; z < _hitZone.Length; z++) _hitZone[z] *= Mathf.Exp(-dt / 3f);
             switch (State)
             {
                 case Foe.Ready:
-                    if (Time >= _guardUntil && Time >= _guardChangeAt) ChangeGuard(PreferredGuard(), 0f);
+                    if (Time >= _guardUntil && Time >= _guardChangeAt) Restance();
                     Think();
                     break;
                 case Foe.WindUp:
@@ -236,10 +266,13 @@ namespace MoveIt.Games.Boxing
             }
             if (Opponent.Rhythm)
             {
-                // a machine: its punches in order, each starting on its beat (the beat is its weakness: it can be read)
+                // a machine: its punches in order, each starting on its beat, its hands taking turns (the beat is its
+                // weakness: it can be read)
                 if (Time < _nextAttack) return;
                 var m = Opponent.Moves[_rhythmStep % Opponent.Moves.Length].attack;
-                var a = new PlannedAttack { Attack = m, Side = _rhythmStep / Opponent.Moves.Length % 2 == 0 ? -1 : 1 };
+                int hand = _rhythmStep / Opponent.Moves.Length % 2 == 0 ? -1 : 1;
+                if (!Campaign.FromSide(m)) hand = _rhythmStep % 2 == 0 ? hand : -hand;
+                var a = new PlannedAttack { Attack = m, Side = hand, Hand = hand };
                 _rhythmStep++;
                 double beat = Math.Max(_nextAttack, Time - 0.1);
                 Begin(a);
@@ -249,8 +282,10 @@ namespace MoveIt.Games.Boxing
             if (Time < _thinkAt) return;
             _thinkAt = Time + Level.ThinkInterval * (0.7f + 0.6f * Rand());
             var seen = Perceive();
-            // open gloves are a reason to go now
-            double due = _nextAttack - (seen.Valid && !seen.Guard ? Level.AttackGap * 0.25 * Level.Smart : 0.0);
+            // an opening it sees is a reason to go now; no guard at all, sooner still
+            int open = 0;
+            for (int z = 0; z < 4; z++) if (seen.Valid && !seen.Guarded(z)) open++;
+            double due = _nextAttack - (open == 4 ? Level.AttackGap * 0.5 * Level.Smart : open > 0 ? Level.AttackGap * 0.25 * Level.Smart : 0.0);
             if (Time < due)
             {
                 // nothing to do yet: once in a while a champion shows off when it's winning
@@ -264,26 +299,51 @@ namespace MoveIt.Games.Boxing
             Decide(seen);
         }
 
-        /// <summary>The punch to throw, by what it sees: each of its punches weighted by how open the hero is to it.</summary>
+        /// <summary>The punch to throw and the side to throw it down, by what it sees: each of its punches down each side
+        /// weighted by whether a glove guards the zone it goes to.</summary>
         void Decide(Seen seen)
         {
             var o = Opponent;
-            bool guard = seen.Valid && seen.Guard;
+            bool highGuard = seen.Guarded(0) && seen.Guarded(1);
             bool ducking = seen.Valid && seen.Head.y < -0.08f;
             float lean = seen.Valid ? seen.Head.x : 0f;
-            // a power punch now and then (champions): more against raised gloves (they go through)
-            if (o.Specials.Length > 0 && Rand() < Level.SpecialShare * (guard ? 1.4f : 1f))
+            // a power punch now and then (champions): more against a guarded face (they go through gloves)
+            if (o.Specials.Length > 0 && Rand() < Level.SpecialShare * (highGuard ? 1.4f : 1f))
             {
                 var special = o.Specials[_rng.Next(o.Specials.Length)];
-                Begin(new PlannedAttack { Attack = special, Side = SideFor(special, lean) });
+                int side = SideFor(special, lean);
+                Begin(new PlannedAttack { Attack = special, Side = side, Hand = side == 0 ? (Rand() < 0.5f ? -1 : 1) : side });
                 return;
             }
-            Span<float> worth = stackalloc float[8];
-            int n = Math.Min(8, o.Moves.Length);
-            for (int i = 0; i < n; i++) worth[i] = o.Moves[i].weight * Opening(o.Moves[i].attack, guard, ducking, lean);
-            var m = o.Moves[Choose(worth.Slice(0, n))].attack;
+            Span<float> worth = stackalloc float[16];
+            Span<int> move = stackalloc int[16], hand = stackalloc int[16];
+            int n = 0;
+            for (int i = 0; i < o.Moves.Length && n < 15; i++)
+            {
+                var m = o.Moves[i];
+                if (m.attack == Boxing.Attack.Uppercut)
+                {
+                    // up the middle: no glove stops it, the answer to a high guard (and to a ducking head)
+                    worth[n] = m.weight * (highGuard ? 1.6f : 0.7f) * (ducking ? 2f : 1f);
+                    move[n] = i;
+                    hand[n++] = lean > 0.04f ? 1 : lean < -0.04f ? -1 : Rand() < 0.5f ? -1 : 1;
+                    continue;
+                }
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    int zone = (m.attack == Boxing.Attack.Body ? 2 : 0) + (side < 0 ? 0 : 1);
+                    float w = m.weight * 0.5f * Opening(seen.Guarded(zone));
+                    // a hook catches a head that leans its way
+                    if (m.attack == Boxing.Attack.Hook && lean * side > 0.05f) w *= 3f;
+                    worth[n] = w;
+                    move[n] = i;
+                    hand[n++] = side;
+                }
+            }
+            int k = Choose(worth.Slice(0, n));
+            var att = o.Moves[move[k]].attack;
             int follow = Rand() < Level.ComboChance ? (Rand() < 0.3f ? 2 : 1) : 0;
-            Begin(new PlannedAttack { Attack = m, Side = SideFor(m, lean), Follow = follow });
+            Begin(new PlannedAttack { Attack = att, Side = Campaign.FromSide(att) ? hand[k] : 0, Hand = hand[k], Follow = follow });
         }
 
         /// <summary>Picks an option by what it's worth: a smart boxer the best one (nearly always), a weak one nearly at
@@ -308,16 +368,8 @@ namespace MoveIt.Games.Boxing
             return w.Length - 1;
         }
 
-        /// <summary>How open the hero is to <paramref name="m"/> as it sees them.</summary>
-        public static float Opening(Attack m, bool guard, bool ducking, float lean) => m switch
-        {
-            Boxing.Attack.Jab => guard ? 0.5f : 1.2f,
-            Boxing.Attack.Cross => guard ? 0.4f : 1.5f,
-            Boxing.Attack.Hook => (guard ? 0.5f : 1.3f) * (Mathf.Abs(lean) > 0.05f ? 1.7f : 1f),
-            Boxing.Attack.Uppercut => (guard ? 1.6f : 0.8f) * (ducking ? 2f : 1f),
-            Boxing.Attack.Body => guard ? 1.6f : 0.8f,
-            _ => 1f,
-        };
+        /// <summary>How much an open zone is worth against a guarded one.</summary>
+        public static float Opening(bool guarded) => guarded ? 0.3f : 1.6f;
 
         /// <summary>The side a hook (a haymaker, lightning) comes from: the side the hero leans to (a hook catches a lean),
         /// else either.</summary>
@@ -335,7 +387,9 @@ namespace MoveIt.Games.Boxing
         void Begin(PlannedAttack a, Vector2? aim = null)
         {
             if (!Campaign.FromSide(a.Attack)) a.Side = 0;
-            else if (a.Side == 0) a.Side = Rand() < 0.5f ? -1 : 1;
+            else if (a.Side == 0) a.Side = a.Hand != 0 ? a.Hand : Rand() < 0.5f ? -1 : 1;
+            if (Campaign.FromSide(a.Attack)) a.Hand = a.Side;
+            else if (a.Hand == 0) a.Hand = Rand() < 0.5f ? -1 : 1;
             float tell = Level.TellFor(a.Attack) * (a.Quick ? 0.55f : 1f);
             if (Opponent.TellJitter > 0f && !a.Special) tell *= 1f + (Rand() * 2f - 1f) * Opponent.TellJitter;
             a.Committed = double.NaN;
@@ -389,8 +443,7 @@ namespace MoveIt.Games.Boxing
             return false;
         }
 
-        /// <summary>Straight out of a defence: a quick punch at what the hero left open by punching (the side of the
-        /// punching hand).</summary>
+        /// <summary>Straight out of a defence: a quick punch into the side the hero's punching glove left open.</summary>
         void StartCounter()
         {
             _counterNext = false;
@@ -398,7 +451,7 @@ namespace MoveIt.Games.Boxing
             var o = Opponent;
             Attack m = Has(o.Moves, Boxing.Attack.Cross) ? Boxing.Attack.Cross : Boxing.Attack.Jab;
             if (Has(o.Moves, Boxing.Attack.Hook) && Rand() < 0.35f) m = Boxing.Attack.Hook;
-            Begin(new PlannedAttack { Attack = m, Side = _lastRight ? 1 : -1, Quick = true });
+            Begin(new PlannedAttack { Attack = m, Side = _lastSide, Hand = _lastSide, Quick = true });
         }
 
         void CancelAttack()
@@ -419,8 +472,9 @@ namespace MoveIt.Games.Boxing
             if (!Opponent.Rhythm) _nextAttack = Time + Level.AttackGap * (0.6f + 0.8f * Rand());
             if (a.Follow > 0 && outcome != Outcome.Dodged)
             {
-                var next = new PlannedAttack { Attack = ComboNext(a.Attack, outcome), Quick = true, Follow = a.Follow - 1 };
-                next.Side = Campaign.FromSide(next.Attack) ? (next.Attack == a.Attack ? -a.Side : (a.Side == 0 ? 1 : a.Side)) : 0;
+                // the other hand next (a one-two), round the glove if the first was blocked
+                var next = new PlannedAttack { Attack = ComboNext(a.Attack, outcome), Quick = true, Follow = a.Follow - 1, Hand = -a.Hand };
+                next.Side = Campaign.FromSide(next.Attack) ? next.Hand : 0;
                 Begin(next);
                 return;
             }
@@ -439,7 +493,7 @@ namespace MoveIt.Games.Boxing
         }
 
         /// <summary>A combo's next punch: the natural pairs (a jab then the cross, a cross then the hook, a hook then an
-        /// uppercut...), round the gloves if the first was blocked.</summary>
+        /// uppercut...), under the gloves if the first was blocked.</summary>
         Attack ComboNext(Attack first, Outcome outcome)
         {
             var o = Opponent;
@@ -458,28 +512,62 @@ namespace MoveIt.Games.Boxing
             return Campaign.IsSpecial(first) ? o.Moves[0].attack : first;
         }
 
-        // ------------------------------------------------------------------ its guard
+        // ------------------------------------------------------------------ its gloves
 
-        Guard PreferredGuard()
+        /// <summary>Where the glove on the screen's <paramref name="side"/> goes while it waits: the zone it keeps being
+        /// hit in on that side (a smart one), the shadow's guess, else its stance (<see cref="OpponentProfile.HighGuard"/>,
+        /// <see cref="OpponentProfile.LowGuard"/>, down now and then: <see cref="BoxingLevel.OpenShare"/>).</summary>
+        GloveAt PreferredHold(int side)
         {
-            // the shadow guards against the hero's favourite punch
-            if (Opponent.Mirror && _favourite >= 0 && Rand() < 0.8f) return _favourite == 3 ? Guard.Low : Guard.High;
-            // it covers where it was being hit
-            if (_hitHead + _hitBody > 1.5f && Rand() < Level.Smart) return _hitBody > _hitHead ? Guard.Low : Guard.High;
-            if (Rand() < Level.OpenShare) return Guard.Open;
+            int g = side < 0 ? 0 : 1;
+            // the shadow guards the hero's favourite zone
+            if (Opponent.Mirror && _favourite >= 0 && Rand() < 0.8f)
+            {
+                if (_favourite == 4) return GloveAt.Body;   // an uppercut: a glove low, in its way
+                if (((_favourite & 1) == 0 ? -1 : 1) == side) return _favourite >= 2 ? GloveAt.Body : GloveAt.Face;
+            }
+            // it covers where it was being hit on this side (an uppercut: low, in its way)
+            float face = _hitZone[g], body = _hitZone[2 + g] + _hitZone[4] * 0.5f;
+            if (face + body > 1f && Rand() < Level.Smart) return body > face ? GloveAt.Body : GloveAt.Face;
+            if (Rand() < Level.OpenShare) return GloveAt.Down;
             float high = Opponent.HighGuard, low = Opponent.LowGuard * Mathf.Lerp(0.3f, 1f, Level.Strength);
-            if (high + low <= 0f) return Guard.Open;
-            return Rand() * (high + low) < high ? Guard.High : Guard.Low;
+            if (high + low <= 0f) return GloveAt.Down;
+            return Rand() * (high + low) < high ? GloveAt.Face : GloveAt.Body;
         }
 
-        /// <summary>Its gloves to <paramref name="guard"/>, kept there at least <paramref name="seconds"/>.</summary>
+        /// <summary>While it waits: one glove at a time reconsiders its place (a guard that changes is easy to follow).</summary>
+        void Restance()
+        {
+            _guardChangeAt = Time + Level.GuardHold * (0.7f + 0.6f * Rand());
+            int g = _restanceGlove ^= 1;
+            if (Time < _gloveUntil[g]) g ^= 1;
+            if (Time < _gloveUntil[g]) return;
+            SetHoldIndex(g, PreferredHold(g == 0 ? -1 : 1), 0f);
+        }
+
+        int _restanceGlove;
+
+        /// <summary>The glove on the screen's <paramref name="side"/> to <paramref name="hold"/>, kept there at least
+        /// <paramref name="seconds"/>.</summary>
+        void SetHold(int side, GloveAt hold, float seconds) => SetHoldIndex(side < 0 ? 0 : 1, hold, seconds);
+
+        void SetHoldIndex(int g, GloveAt hold, float seconds)
+        {
+            if (seconds > 0f) _gloveUntil[g] = Math.Max(_gloveUntil[g], Time + seconds);
+            if (_hold[g] == hold) return;
+            _hold[g] = hold;
+            Add(new BoutEvent { Kind = BoutEventKind.GuardChange, Fighter = 1, Side = g == 0 ? -1 : 1 });
+        }
+
+        /// <summary>Both gloves to <paramref name="guard"/> (high: the face, low: the body, open: down), kept there at least
+        /// <paramref name="seconds"/>.</summary>
         void ChangeGuard(Guard guard, float seconds)
         {
             _guardChangeAt = Time + Level.GuardHold * (0.7f + 0.6f * Rand());
             if (seconds > 0f) _guardUntil = Math.Max(_guardUntil, Time + seconds);
-            if (guard == Guard) return;
-            Guard = guard;
-            Add(new BoutEvent { Kind = BoutEventKind.GuardChange, Fighter = 1 });
+            var h = guard == Guard.High ? GloveAt.Face : guard == Guard.Low ? GloveAt.Body : GloveAt.Down;
+            SetHoldIndex(0, h, seconds);
+            SetHoldIndex(1, h, seconds);
         }
     }
 }

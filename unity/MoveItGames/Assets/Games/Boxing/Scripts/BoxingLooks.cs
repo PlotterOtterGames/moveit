@@ -69,10 +69,12 @@ namespace MoveIt.Games.Boxing
 
         // ------------------------------------------------------------------ gloves
 
-        /// <summary>The gloves: the hero's own red ones, then each stage champion's (their colours), the last the villain's.</summary>
+        /// <summary>The gloves: the hero's own, in its corner's blue (2026-12-14: they were red like most opponents', and
+        /// from behind the player couldn't tell their own gloves from its), then each stage champion's (their colours), the
+        /// last the villain's.</summary>
         public static readonly (string glove, string cuff, string trim)[] Gloves =
         {
-            ("#E8403A", "#F4F2F8", "#FFC93C"),
+            ("#2E6FE8", "#F4F2F8", "#FFC93C"),
             ("#FFC93C", "#1E1A2C", "#E8403A"),
             ("#B9BDCC", "#56607A", "#FFC93C"),
             ("#E8F2FF", "#31C6F4", "#7DF2FF"),

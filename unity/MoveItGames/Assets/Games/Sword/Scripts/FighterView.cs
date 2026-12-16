@@ -200,6 +200,18 @@ namespace MoveIt.Games.Sword
             Flash(new Color(0.75f, 0.9f, 1f), 0.35f);
         }
 
+        /// <summary>Its cut went into a shield (Wii's recoil): the sword thrown up and back over the shoulder, the body
+        /// jolted back, then the stance again (~0.6 s).</summary>
+        public void Recoil()
+        {
+            _recoil = 1f;
+            _flinch = 1.3f;
+            if (_arm.Kind == ArmKind.Stroke) _arm.Kind = ArmKind.None;
+            Flash(new Color(0.75f, 0.9f, 1f), 0.25f);
+        }
+
+        float _recoil, _blendUntil;
+
         /// <summary>A big happy moment: the sword up beside the head for a while.</summary>
         public void Cheer(float seconds = 2f) => _cheer = Mathf.Max(_cheer, seconds);
 
@@ -234,19 +246,28 @@ namespace MoveIt.Games.Sword
         /// fall, the end).</summary>
         public void FollowHuman(Duel d, int index, Live live, float dt)
         {
-            _time += dt;
             var f = d.Fighters[index];
-            float u = Mathf.Clamp01(f.ActTime / Mathf.Max(0.01f, f.ActLength));
+            bool broken = d.Phase == DuelPhase.Fighting && d.Time < f.ShieldBrokenUntil;
+            bool teeter = d.Phase == DuelPhase.Fighting && d.RoomBehind(index) < Duel.TeeterZone && f.Act != Act.Falling;
+            FollowPlayer(f.Act, f.ActTime, f.ActLength, f.Power, broken, teeter, live, dt);
+        }
+
+        /// <summary>A player's fighter from its act (the duel's, Showdown's hero): the live pose, the strokes, hurt,
+        /// staggered, the super, the fall, the end; <paramref name="shieldBroken"/> its shield knocked aside.</summary>
+        public void FollowPlayer(Act act, float actTime, float actLength, float power, bool shieldBroken, bool teeter, Live live, float dt)
+        {
+            _time += dt;
+            float u = Mathf.Clamp01(actTime / Mathf.Max(0.01f, actLength));
             var lean = new Vector3(0.3f * live.Lean, -0.32f * live.Duck + 0.42f * live.Jump, 0f);
             float roll = 20f * live.Lean, pitch = 10f * live.Duck, yaw = 0f, crouch = 0.18f + 0.6f * live.Duck - 0.15f * live.Jump;
-            var guard = d.Phase == DuelPhase.Fighting && d.Time < f.ShieldBrokenUntil ? Guard.Open : live.Shield;
+            var guard = shieldBroken ? Guard.Open : live.Shield;
             _face = Chibi.Face.Smile;
             bool flail = false, cheer = false;
-            switch (f.Act)
+            switch (act)
             {
                 case Act.Staggered:
-                    lean += new Vector3(0.12f * Mathf.Sin(f.ActTime * 7f), 0f, -0.2f);
-                    roll += 14f * Mathf.Sin(f.ActTime * 5f);
+                    lean += new Vector3(0.12f * Mathf.Sin(actTime * 7f), 0f, -0.2f);
+                    roll += 14f * Mathf.Sin(actTime * 5f);
                     pitch -= 10f;
                     guard = Guard.Open;
                     _face = Chibi.Face.Sad;
@@ -260,7 +281,7 @@ namespace MoveIt.Games.Sword
                     break;
                 case Act.Super:
                 {
-                    float rise = Mathf.Clamp01(f.ActTime / Duel.SuperRise), dive = Mathf.Clamp01((f.ActTime - Duel.SuperRise) / Duel.SuperDive);
+                    float rise = Mathf.Clamp01(actTime / Duel.SuperRise), dive = Mathf.Clamp01((actTime - Duel.SuperRise) / Duel.SuperDive);
                     lean = new Vector3(0f, 0.9f * Mathf.Sin(rise * Mathf.PI * 0.5f) * (1f - dive), 0.8f * Ease(dive));
                     pitch = -10f * rise + 35f * dive;
                     if (_arm.Kind != ArmKind.Strike || _arm.Cut != Cut.Smash)
@@ -273,7 +294,7 @@ namespace MoveIt.Games.Sword
                 }
                 case Act.Falling:
                 case Act.Out:
-                    flail = f.Act == Act.Falling;
+                    flail = act == Act.Falling;
                     guard = Guard.Open;
                     _face = Chibi.Face.Sad;
                     break;
@@ -289,8 +310,8 @@ namespace MoveIt.Games.Sword
                     break;
             }
             if (cheer) _cheer = Mathf.Max(_cheer, 1f);
-            if (live.ArmsUp && f.Power >= 1f) _face = Chibi.Face.Grin;
-            _teeter = Mathf.MoveTowards(_teeter, d.Phase == DuelPhase.Fighting && d.RoomBehind(index) < Duel.TeeterZone && f.Act != Act.Falling ? 1f : 0f, dt * 4f);
+            if (live.ArmsUp && power >= 1f) _face = Chibi.Face.Grin;
+            _teeter = Mathf.MoveTowards(_teeter, teeter ? 1f : 0f, dt * 4f);
             _liveSword = Vector2.Lerp(_liveSword, live.SwordHand, 1f - Mathf.Exp(-6f * dt));
             Compose(lean, roll, pitch, yaw, crouch, guard, false, flail, dt);
         }
@@ -300,21 +321,31 @@ namespace MoveIt.Games.Sword
         /// <summary>The opponent's pose from what the rules say it's doing.</summary>
         public void FollowAi(Duel d, int index, float dt)
         {
-            _time += dt;
             var f = d.Fighters[index];
-            float t = f.ActTime, len = Mathf.Max(0.01f, f.ActLength);
+            bool teeter = d.Phase == DuelPhase.Fighting && d.RoomBehind(index) < Duel.TeeterZone && f.Act != Act.Falling;
+            FollowState(f.Act, f.ActTime, f.ActLength, f.Attack, f.Guard, d.Level.StrikeTime, d.Phase == DuelPhase.Rest, teeter, dt);
+        }
+
+        /// <summary>A computer fighter's pose from its act (the duel's opponent, Showdown's enemies): <paramref name="t"/> the
+        /// time in it of <paramref name="length"/>, its cut, its stance guard, its strike's time, <paramref name="rest"/>
+        /// between rounds, <paramref name="teeter"/> at the platform's edge.</summary>
+        public void FollowState(Act act, float t, float length, DuelAttack a, Guard stance, float strikeTime, bool rest, bool teeter, float dt)
+        {
+            _time += dt;
+            float len = Mathf.Max(0.01f, length);
             float u = Mathf.Clamp01(t / len);
-            var a = f.Attack;
             // the fencer's weave while it waits: a little side to side, never still
             var lean = new Vector3(Mathf.Sin(_time * 1.3f) * 0.04f, 0f, 0f);
             float roll = Mathf.Sin(_time * 1.3f) * 3f, pitch = 0f, yaw = 0f, crouch = 0.22f;
-            var guard = f.Guard;
+            var guard = stance;
             bool cover = false, flail = false;
             _face = Chibi.Face.Smile;
-            if (_arm.Kind is ArmKind.WindUp or ArmKind.Strike && f.Act is not (Act.WindUp or Act.Strike or Act.Impact)) _arm.Kind = ArmKind.None;
-            switch (f.Act)
+            if (_arm.Kind is ArmKind.WindUp or ArmKind.Strike && act is not (Act.WindUp or Act.Strike or Act.Impact)) _arm.Kind = ArmKind.None;
+            switch (act)
             {
                 case Act.WindUp:
+                    // a feint turning the blade mid wind-up: glide to the new cut's pose
+                    if (_arm.Kind == ArmKind.WindUp && _arm.Cut != a.Cut) _blendUntil = _time + 0.2f;
                     if (_arm.Kind != ArmKind.WindUp || _arm.Cut != a.Cut)
                         _arm = new ArmAction { Kind = ArmKind.WindUp, Cut = a.Cut, From = -a.Side, Start = _time - t, Duration = len };
                     _arm.Duration = len;
@@ -331,7 +362,7 @@ namespace MoveIt.Games.Sword
                 case Act.Strike:
                 case Act.Impact:
                     if (_arm.Kind != ArmKind.Strike)
-                        _arm = new ArmAction { Kind = ArmKind.Strike, Cut = a.Cut, From = -a.Side, Start = _time, Duration = Mathf.Max(0.06f, d.Level.StrikeTime) };
+                        _arm = new ArmAction { Kind = ArmKind.Strike, Cut = a.Cut, From = -a.Side, Start = _time, Duration = Mathf.Max(0.06f, strikeTime) };
                     lean = new Vector3(0f, 0f, a.Cut == Cut.Lunge ? 0.45f : 0.2f);
                     roll = 0f;
                     if (SwordCampaign.FromSide(a.Cut)) yaw = -22f * -a.Side;
@@ -402,7 +433,7 @@ namespace MoveIt.Games.Sword
                     break;
                 case Act.Falling:
                 case Act.Out:
-                    flail = f.Act == Act.Falling;
+                    flail = act == Act.Falling;
                     guard = Guard.Open;
                     _face = Chibi.Face.Sad;
                     break;
@@ -417,10 +448,10 @@ namespace MoveIt.Games.Sword
                     pitch = 14f;
                     break;
             }
-            if (f.Act != Act.Slipping) _slipSide = 0;
-            if (f.Act is not (Act.Strike or Act.Impact)) _spin = Mathf.MoveTowards(_spin, 0f, dt * 900f);
-            if (d.Phase == DuelPhase.Rest) { guard = Guard.Open; _face = Chibi.Face.Smile; }
-            _teeter = Mathf.MoveTowards(_teeter, d.Phase == DuelPhase.Fighting && d.RoomBehind(index) < Duel.TeeterZone && f.Act != Act.Falling ? 1f : 0f, dt * 4f);
+            if (act != Act.Slipping) _slipSide = 0;
+            if (act is not (Act.Strike or Act.Impact)) _spin = Mathf.MoveTowards(_spin, 0f, dt * 900f);
+            if (rest) { guard = Guard.Open; _face = Chibi.Face.Smile; }
+            _teeter = Mathf.MoveTowards(_teeter, teeter ? 1f : 0f, dt * 4f);
             Compose(lean, roll, pitch, yaw, crouch, guard, cover, flail, dt);
         }
 
@@ -451,6 +482,7 @@ namespace MoveIt.Games.Sword
             _yaw = Mathf.Lerp(_yaw, yaw, k);
             _hurt = Mathf.MoveTowards(_hurt, 0f, dt * 3.5f);
             _flinch = Mathf.MoveTowards(_flinch, 0f, dt * 6f);
+            _recoil = Mathf.MoveTowards(_recoil, 0f, dt * 1.6f);
             _cheer = Mathf.MoveTowards(_cheer, 0f, dt * 0.8f);
             if (_kitFlash > 0f)
             {
@@ -527,6 +559,14 @@ namespace MoveIt.Games.Sword
                 hand = Vector3.Lerp(hand, sh + new Vector3(sx * 0.24f, 0.24f + pump, 0.16f) * Size, c);
                 blade = Vector3.Slerp(blade, new Vector3(sx * 0.3f, 1f, 0.2f).normalized, c);
             }
+            if (_recoil > 0.01f)
+            {
+                // Wii's recoil: the blade bounced off the shield, thrown up and back over the sword shoulder, then brought
+                // back to the stance
+                float r = Ease(Mathf.Clamp01(_recoil * 1.6f));
+                hand = Vector3.Lerp(hand, sh + new Vector3(sx * 0.2f, 0.22f, -0.08f) * Size, r);
+                blade = Vector3.Slerp(blade, new Vector3(sx * 0.35f, 0.8f, -0.5f).normalized, r);
+            }
             if (flail || _teeter > 0.05f)
             {
                 // windmilling: the hands circle beside the body
@@ -535,7 +575,8 @@ namespace MoveIt.Games.Sword
                 hand = Vector3.Lerp(hand, sh + new Vector3(sx * 0.32f, 0.1f + 0.22f * Mathf.Sin(a), 0.22f * Mathf.Cos(a)) * Size, amount);
                 blade = Vector3.Slerp(blade, new Vector3(sx * 0.6f, Mathf.Sin(a), Mathf.Cos(a)).normalized, amount * 0.7f);
             }
-            bool driven = _arm.Kind != ArmKind.None && w > 0.5f;
+            // a feint's turn (or the recoil) glides between the two poses instead of jumping
+            bool driven = _arm.Kind != ArmKind.None && w > 0.5f && _time >= _blendUntil && _recoil <= 0.01f;
             if (!_started || driven) { _hand = hand; _blade = blade; _flat = flat; }
             else
             {

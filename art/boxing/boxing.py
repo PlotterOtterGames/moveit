@@ -7,6 +7,10 @@
     Belt     a championship belt: a strap with a big plate (a star, a gem) and two side plates (the stages' prizes)
     Bag      a punching bag on its chain (the gym)
     Lamp     a hanging lamp over the ring (a shade, a bulb)
+    Mitt     the coach's focus mitt (the trainings, 2026-12-07): a padded oval pad with a target on its face (-Y), the hand's
+             pocket behind it
+    Ball_*   the balls he throws in the dodging drill: PingPong, Tennis (its seam), Baseball (its stitches), Golf (dimples),
+             Bowling (three finger holes): toy-sized up so they read on the TV
 
 Colours are not in the model: like the chibis and Gara!'s kart, every face says which REGION it is in the second UV map
 (u = region, v = baked ambient occlusion) and the game colours the regions per stage and per glove (Tundu/Athlete's
@@ -315,7 +319,96 @@ def to_object(shape, coll):
     return obj
 
 
-PARTS = (ring, glove, belt, bag, lamp)
+# ------------------------------------------------------------------------------------------------- the trainings
+
+def mitt():
+    """A focus mitt, its face toward -Y (Unity +Z): a thick rounded oval pad (glove), a target on it (a white ring,
+    logo2, round a red middle, logo), the hand's pocket behind it (glove_cuff) with a strap (glove_trim). Its middle at
+    the origin; a chibi coach's hand goes into the pocket at +Y."""
+    s = Shape("Mitt")
+    s.rbox((0, 0, 0), (0.115, 0.042, 0.135), "glove", segs=kit.lod(28, 12), rings=kit.lod(14, 6), power=2.4)
+    front = Vector((0, -1, 0))
+    s.slab(disc(0.082, kit.lod(36, 16)), Vector((0, -0.041, 0.012)), RIGHT, UP, front, 0.006, "logo2")
+    s.slab(disc(0.05, kit.lod(32, 14)), Vector((0, -0.047, 0.012)), RIGHT, UP, front, 0.005, "logo")
+    s.slab(disc(0.022, kit.lod(20, 10)), Vector((0, -0.052, 0.012)), RIGHT, UP, front, 0.004, "logo2")
+    # the pocket: a padded block behind, a strap across it
+    s.rbox((0, 0.06, -0.01), (0.085, 0.04, 0.095), "glove_cuff", segs=kit.lod(20, 10), rings=kit.lod(10, 5), power=2.6)
+    s.rbox((0, 0.072, -0.01), (0.09, 0.034, 0.024), "glove_trim", segs=kit.lod(16, 8), rings=kit.lod(6, 4), power=3.0)
+    # a seam round the pad's edge
+    n = kit.lod(40, 16)
+    loop = [Vector((math.cos(2 * math.pi * k / n) * 0.112, 0.0, math.sin(2 * math.pi * k / n) * 0.132)) for k in range(n)]
+    s.ring(loop, 0.009, "glove_trim", segs=8, front=Vector((0, 1, 0)))
+    return s
+
+
+def seam(r, n=48):
+    """A tennis ball's (and a baseball's) seam on a sphere of radius r: two lobes round it."""
+    pts = []
+    for k in range(n):
+        t = 2 * math.pi * k / n
+        v = Vector((math.cos(t) + 0.33 * math.cos(3 * t), math.sin(t) - 0.33 * math.sin(3 * t), 0.94 * math.sin(2 * t)))
+        pts.append(v.normalized() * r)
+    return pts
+
+
+def ball(name, r, region_main="bag"):
+    s = Shape("Ball_" + name)
+    s.ellipsoid(Vector((0, 0, 0)), (r, r, r), region=region_main, segs=kit.lod(24, 12), rings=kit.lod(16, 8))
+    return s
+
+
+def ball_pingpong():
+    return ball("PingPong", 0.055)
+
+
+def ball_tennis():
+    s = ball("Tennis", 0.075)
+    s.ring(seam(0.0752), (0.006, 0.002), "bag_band", segs=6, front=None)
+    return s
+
+
+def ball_baseball():
+    s = ball("Baseball", 0.075)
+    pts = seam(0.0752, 64)
+    s.ring(pts, (0.0035, 0.0015), "bag_band", segs=6, front=None)
+    # the stitches: little ticks across the seam
+    for k in range(0, len(pts), 2):
+        p, q = pts[k], pts[(k + 1) % len(pts)]
+        d = (q - p).normalized()
+        side = d.cross(p.normalized()).normalized()
+        c = p.normalized() * 0.0762
+        s.tube([c - side * 0.007, c + side * 0.007], 0.0022, "bag_band", segs=5, front=p.normalized())
+    return s
+
+
+def ball_golf():
+    s = ball("Golf", 0.05)
+    # dimples: little dark-ish discs (the region dark, tinted pale grey by the game)
+    for k in range(60):
+        y = 1 - 2 * (k + 0.5) / 60
+        rr = math.sqrt(1 - y * y)
+        a = k * math.pi * (3 - math.sqrt(5))
+        nrm = Vector((math.cos(a) * rr, y, math.sin(a) * rr))
+        sx = nrm.cross(Vector((0, 0, 1)) if abs(nrm.z) < 0.9 else Vector((1, 0, 0))).normalized()
+        up = nrm.cross(sx).normalized()
+        s.slab(disc(0.0065, 8), nrm * 0.0496, sx, up, nrm, 0.0008, "bag_band")
+    return s
+
+
+def ball_bowling():
+    s = ball("Bowling", 0.16, "bag")
+    # three finger holes, a ring round each
+    for x, z in ((-0.028, 0.06), (0.028, 0.06), (0.0, -0.01)):
+        nrm = Vector((x / 0.16, -1.0, z / 0.16)).normalized()
+        sx = nrm.cross(UP).normalized()
+        up = sx.cross(nrm).normalized()
+        s.slab(disc(0.019 if z > 0 else 0.022, 16), nrm * 0.1585, sx, up, nrm, 0.002, "dark")
+        s.ring([nrm * 0.1592 + (sx * math.cos(2 * math.pi * k / 16) + up * math.sin(2 * math.pi * k / 16)) * (0.022 if z > 0 else 0.025)
+                for k in range(16)], (0.003, 0.0015), "bag_band", segs=5, front=nrm)
+    return s
+
+
+PARTS = (ring, glove, belt, bag, lamp, mitt, ball_pingpong, ball_tennis, ball_baseball, ball_golf, ball_bowling)
 
 
 def build():
@@ -423,6 +516,14 @@ def preview():
         copy(src["Glove"], coll, Matrix.Translation((-0.9 + 0.6 * k, 0, 0.4)) @ Matrix.Rotation(math.radians(-30), 4, "Z"), f"pv_glove{k}", look)
     copy(src["Belt"], coll, Matrix.Translation((0.0, 0.6, 0.9)), "pv_belt")
     copy(src["Bag"], coll, Matrix.Translation((1.6, 0.6, 0.0)), "pv_bag")
+    # the trainings: the mitt (open, and turned away), the balls
+    mitt_look = {"glove": "#E8403A", "glove_cuff": "#2A2D3E", "glove_trim": "#F4F2F8", "logo": "#E8403A", "logo2": "#F4F2F8"}
+    copy(src["Mitt"], coll, Matrix.Translation((-1.0, -0.3, 1.0)), "pv_mitt", mitt_look)
+    copy(src["Mitt"], coll, Matrix.Translation((-0.65, -0.3, 1.0)) @ Matrix.Rotation(math.radians(150), 4, "Z"), "pv_mitt_back", mitt_look)
+    for k, (name, look) in enumerate((("PingPong", {"bag": "#FF8A3D"}), ("Tennis", {"bag": "#D7F24A", "bag_band": "#FFFFFF"}),
+                                      ("Baseball", {"bag": "#FBF7EE", "bag_band": "#E8403A"}), ("Golf", {"bag": "#FFFFFF", "bag_band": "#D9DCE6"}),
+                                      ("Bowling", {"bag": "#5A3FD0", "bag_band": "#FFC93C", "dark": "#1E1A2C"}))):
+        copy(src["Ball_" + name], coll, Matrix.Translation((-0.9 + 0.36 * k, -1.2, 0.35)), "pv_ball" + name, look)
     ta.preview_rig(target=(0.2, 0.3, 0.6), distance=3.6, yaw_deg=-20, pitch_deg=14, lens=45)
     lights()
     paths.append(ta.render_preview(os.path.join(out_dir, "props.png"), res=(1600, 900)))

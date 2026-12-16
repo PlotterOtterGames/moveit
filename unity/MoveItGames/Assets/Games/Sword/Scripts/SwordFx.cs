@@ -182,19 +182,22 @@ namespace MoveIt.Games.Sword
             Emit(_rings, at, Vector3.zero, 0.9f, 0.25f, new Color(0.75f, 1f, 0.8f, 0.6f));
         }
 
-        /// <summary>A fighter hits the water (or the clouds): a crown of drops (puffs), "SPLASH!".</summary>
-        public void Splash(Vector3 at, bool clouds)
+        /// <summary>A fighter hits the water (or the clouds): a crown of drops (puffs), "SPLASH!". Showdown's smaller ones
+        /// (an enemy leaping up out of it, one knocked back in): <paramref name="size"/> under 1, no word.</summary>
+        public void Splash(Vector3 at, bool clouds, float size = 1f, bool word = true)
         {
             var water = clouds ? new Color(1f, 0.92f, 0.98f, 0.85f) : new Color(0.82f, 0.95f, 1f, 0.95f);
-            for (int i = 0; i < 70; i++)
+            int count = Mathf.RoundToInt(70 * size);
+            float lift = 0.55f + 0.45f * size;
+            for (int i = 0; i < count; i++)
             {
                 var d = Random.insideUnitCircle;
-                var v = new Vector3(d.x * 2.2f, Random.Range(3.5f, 7.5f), d.y * 2.2f);
+                var v = new Vector3(d.x * 2.2f, Random.Range(3.5f, 7.5f) * lift, d.y * 2.2f);
                 Emit(clouds ? _weather : _drops, at + new Vector3(d.x * 0.4f, 0.05f, d.y * 0.4f), clouds ? v * 0.35f : v,
                      Random.Range(clouds ? 0.3f : 0.07f, clouds ? 0.7f : 0.16f), Random.Range(0.7f, 1.3f), water);
             }
-            Emit(_rings, at + Vector3.up * 0.05f, Vector3.zero, 2.2f, 0.4f, new Color(1f, 1f, 1f, 0.6f));
-            Pop(at + Vector3.up * 1.4f, "splash", 1.1f, 1.1f);
+            Emit(_rings, at + Vector3.up * 0.05f, Vector3.zero, 2.2f * Mathf.Max(0.5f, size), 0.4f, new Color(1f, 1f, 1f, 0.6f));
+            if (word) Pop(at + Vector3.up * 1.4f, "splash", 1.1f, 1.1f);
         }
 
         public void Confetti(Vector3 at, int count = 140)

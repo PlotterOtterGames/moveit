@@ -58,17 +58,18 @@ namespace MoveIt.Games.Tennis
         }
     }
 
-    /// <summary>The ball: where, how fast, its spin (+1 = heavy topspin, -1 = slice) and its pace.</summary>
+    /// <summary>The ball: where, how fast, its spin (+1 = heavy topspin, -1 = slice) and the rally's pace it was hit at.</summary>
     public struct BallState
     {
         public Vector3 Position, Velocity;
         public float Spin;
         /// <summary>
-        /// How fast time runs for this ball (0 counts as 1): its gravity is <see cref="BallPhysics.GravityFor"/> times
-        /// the pace squared. A shot aimed with <see cref="BallPhysics.Aim"/> and launched with its velocity times the pace
-        /// flies exactly the same arc, bounces as high and lands on the same spot, only slower (below 1) or quicker: the
-        /// rally's pace (<see cref="TennisMatch.PaceFor"/>) changes the ball's speed without changing where a racket can
-        /// meet it.
+        /// The rally's pace this ball was hit at (<see cref="TennisMatch.PaceFor"/>; 0 counts as 1). Below 1 (a rally's
+        /// slow start) time runs that much slower for it (<see cref="TimeScale"/>): it flies the arc it would at pace 1,
+        /// only slower, gravity and drag with it. Above 1 it was hit that much harder (TennisMatch's Launch):
+        /// it flies flatter and sooner to the same spot under the same gravity. (Until 2026-12-06 the pace sped up time
+        /// at every pace: at the top pace the ball fell at twice gravity; as a harder hit only, the slow start was a moon
+        /// ball 6.7 m high.)
         /// </summary>
         public float Pace;
 
@@ -80,8 +81,9 @@ namespace MoveIt.Games.Tennis
             Pace = pace;
         }
 
-        /// <summary><see cref="Pace"/>, a default (zero) one counting as 1.</summary>
-        public float TimeScale => Pace > 0f ? Pace : 1f;
+        /// <summary>How fast time runs for this ball: its <see cref="Pace"/> below 1, else 1 (a default, zero, pace
+        /// counting as 1).</summary>
+        public float TimeScale => Pace > 0f ? Mathf.Min(1f, Pace) : 1f;
     }
 
     /// <summary>What happened to the ball during one step.</summary>
@@ -98,45 +100,133 @@ namespace MoveIt.Games.Tennis
     }
 
     /// <summary>
-    /// The ball's flight: gravity (spin changes how fast it drops: topspin dips, slice floats), bounces that keep less
-    /// speed for a slice and kick on for topspin, the net. There's no air drag, so slow balls come down steeper than real
-    /// ones: bounces keep half the fall (a real ball keeps ~0.74), so a ball reaches the player at a height a racket can
-    /// meet (with 0.74 a slow ball came to the baseline at up to 3.7 m). Fixed steps integrated exactly for constant gravity, so a path
-    /// predicted ahead is the path the ball will fly (players run to where it will really be). No air drag: shots are
-    /// aimed with <see cref="Aim"/>, which knows the same physics.
+    /// The ball's flight, after Wii Sports' tennis (read from its code on 2026-12-06: docs/wii-tennis.md): gravity a little
+    /// stronger than Earth's, air drag (a ball leaves the racket quick and slows on its way), spin that dies away, a push
+    /// from topspin that dips the ball, building up only as the ball nears the net (it never pulls a shot into the net: the
+    /// dip comes after it), a slice whose lift is mostly turned into speed (it skids on, low and quick), and bounces that
+    /// keep two thirds of the fall (<see cref="Restitution"/>) and lose speed along the court to friction (at most a fifth
+    /// of the fall's speed: the ball comes on instead of dying). Fixed steps with gravity and drag integrated exactly (the spin's push held over a
+    /// step), so a path predicted ahead is the path the ball will fly (players run to where it will really be), and
+    /// <see cref="Aim"/>, which flies the same steps, lands the ball where it aims.
     /// </summary>
     public static class BallPhysics
     {
-        public const float Gravity = 9.81f;
+        /// <summary>m/s² (Wii: 0.00216 decimetres per (1/240 s)², 12.44: its arcs a little snappier than Earth's).</summary>
+        public const float Gravity = 12.44f;
+        /// <summary>Air drag, per second: the velocity times e^(-Drag t) (Wii: × 0.9986 every 1/240 s; a ball loses
+        /// 29 % of its speed in a second).</summary>
+        public const float Drag = 0.336f;
+        /// <summary>The spin dies away, per second (Wii: × 0.995 every 1/240 s: 70 % gone in a second).</summary>
+        public const float SpinDecay = 1.2f;
+        /// <summary>The spin's push at full spin, per m/s of the ball's speed (m/s²; Wii: 5.73e-3 × the spin in radians a
+        /// step × the speed a step, its heaviest topspin 0.523 rad a step, 240 steps a second): at 25 m/s heavy topspin
+        /// pulls the ball down with 18 m/s² on top of gravity.</summary>
+        public const float Lift = 0.72f;
+        /// <summary>The spin's push grows in over this far before the net ((1 - |z| / this)² while the ball heads for the
+        /// net, all of it past the net; Wii: 125 decimetres).</summary>
+        public const float LiftReach = 12.5f;
+        /// <summary>A backspin's push is turned this far from lifting the ball to pushing it on (degrees; Wii: 75).</summary>
+        const float BackspinTurn = 75f;
+        /// <summary>A bounce keeps this much of the fall's speed: a grass court's (Wii's court keeps 0.75, its walls and
+        /// net posts 0.5; its rally is flatter than ours: with 0.75 our slower, higher balls came up to 1.7-2.1 m behind
+        /// the baseline, with 0.68 they are met at the baseline at 0.5-1.5 m).</summary>
+        public const float Restitution = 0.68f;
+        /// <summary>A bounce's friction takes at most this much of the fall's speed off the ball's speed along the court
+        /// (Wii: 0.2); less with topspin (it kicks on), more with a slice (it grips).</summary>
+        public const float Friction = 0.2f;
         public const float Step = 1f / 120f;
-
-        /// <summary>Gravity with spin: topspin pulls the ball down faster, slice holds it up a little.</summary>
-        public static float GravityFor(float spin) => Gravity * (1f + (spin >= 0f ? 0.45f : 0.22f) * spin);
-
-        /// <summary>The gravity this ball flies under: its spin's, times its pace squared (<see cref="BallState.Pace"/>).</summary>
-        public static float GravityOf(in BallState b)
-        {
-            float pace = b.TimeScale;
-            return GravityFor(b.Spin) * pace * pace;
-        }
+        static readonly float StepDrag = Mathf.Exp(-Drag * Step), StepSpin = Mathf.Exp(-SpinDecay * Step);
+        static readonly float BackspinLift = Mathf.Cos(BackspinTurn * Mathf.Deg2Rad), BackspinOn = Mathf.Sin(BackspinTurn * Mathf.Deg2Rad);
 
         /// <summary>The ball is rolling (or lying) on the ground: no more bounces, gravity no longer pulls it.</summary>
         public static bool Resting(in BallState b) => b.Position.y <= Court.BallRadius + 1e-4f && Mathf.Abs(b.Velocity.y) < 1e-3f;
 
+        /// <summary>The ball's acceleration besides the drag: gravity and its spin's push (both slowed with its time:
+        /// <see cref="BallState.TimeScale"/>).</summary>
+        public static Vector3 Acceleration(in BallState b)
+        {
+            if (Resting(b)) return Vector3.zero;
+            float s = b.TimeScale;
+            var a = new Vector3(0f, -Gravity * s * s, 0f);
+            var v = b.Velocity;
+            float speed = v.magnitude, along = Mathf.Sqrt(v.x * v.x + v.z * v.z);
+            if (b.Spin == 0f || speed < 0.05f || along < 1e-3f) return a;
+            float push = Lift * s * Mathf.Abs(b.Spin) * speed;
+            if (v.z * b.Position.z < 0f)
+            {
+                // still heading for the net: only a little of it yet
+                float k = 1f - Mathf.Min(1f, Mathf.Abs(b.Position.z) / LiftReach);
+                push *= k * k;
+            }
+            // across the flight and downward: the velocity turned a quarter turn down in its vertical plane
+            var down = new Vector3(v.y * v.x / along, -along, v.y * v.z / along) / speed;
+            if (b.Spin > 0f) return a + down * push;
+            return a - down * (push * BackspinLift) + v * (push * BackspinOn / speed);
+        }
+
+        /// <summary>A ball at <paramref name="p"/> with <paramref name="v"/>, <paramref name="t"/> s later under the drag
+        /// <paramref name="k"/> (<paramref name="decay"/> = e^(-k t)) and a constant acceleration <paramref name="a"/>:
+        /// exact.</summary>
+        static void Drift(Vector3 p, Vector3 v, Vector3 a, float k, float t, float decay, out Vector3 position, out Vector3 velocity)
+        {
+            var terminal = a / k;
+            position = p + terminal * t + (v - terminal) * ((1f - decay) / k);
+            velocity = terminal + (v - terminal) * decay;
+        }
+
+        /// <summary>The drag on this ball (per second of the game's time).</summary>
+        static float DragOf(in BallState b) => Drag * b.TimeScale;
+
+        /// <summary>Where the ball will be <paramref name="t"/> s on (a fraction of a step: no bounce or net; never below
+        /// the ground). For drawing it between steps.</summary>
+        public static Vector3 PositionAfter(in BallState b, float t)
+        {
+            float k = DragOf(b);
+            Drift(b.Position, b.Velocity, Acceleration(b), k, t, Mathf.Exp(-k * t), out var p, out _);
+            p.y = Mathf.Max(Court.BallRadius, p.y);
+            return p;
+        }
+
+        /// <summary>One step of flight (no net, no ground): <see cref="Advance"/> and <see cref="Aim"/> fly the same.</summary>
+        static void Fly(ref BallState b, float dt, out Vector3 before, out Vector3 velocityBefore, out Vector3 a, out float k)
+        {
+            before = b.Position;
+            velocityBefore = b.Velocity;
+            a = Acceleration(b);
+            float s = b.TimeScale;
+            k = Drag * s;
+            bool step = dt == Step && s == 1f;
+            Drift(before, velocityBefore, a, k, dt, step ? StepDrag : Mathf.Exp(-k * dt), out b.Position, out b.Velocity);
+            b.Spin *= step ? StepSpin : Mathf.Exp(-SpinDecay * s * dt);
+        }
+
+        /// <summary>Back to the moment within the step the ball touched the ground (else a fast ball bounces up to a step,
+        /// 20 cm, past where it landed: a ball on the line could be called out): its time into the step.</summary>
+        static float Touch(Vector3 before, Vector3 velocityBefore, Vector3 a, float k, float dt, out Vector3 position, out Vector3 velocity)
+        {
+            float lo = 0f, hi = dt;
+            for (int i = 0; i < 16; i++)
+            {
+                float m = 0.5f * (lo + hi);
+                Drift(before, velocityBefore, a, k, m, Mathf.Exp(-k * m), out var q, out _);
+                if (q.y > Court.BallRadius) lo = m;
+                else hi = m;
+            }
+            Drift(before, velocityBefore, a, k, hi, Mathf.Exp(-k * hi), out position, out velocity);
+            position.y = Court.BallRadius;
+            return hi;
+        }
+
         /// <summary>Advances the ball by <paramref name="dt"/> (at most one <see cref="Step"/> for exact bounces).</summary>
         public static BallEvent Advance(ref BallState b, float dt)
         {
-            var before = b.Position;
-            var velocityBefore = b.Velocity;
-            float g = Resting(b) ? 0f : GravityOf(b);
-            b.Position += b.Velocity * dt + Vector3.down * (0.5f * g * dt * dt);
-            b.Velocity.y -= g * dt;
+            Fly(ref b, dt, out var before, out var velocityBefore, out var a, out float k);
 
             // the net: crossing z = 0 below the tape (inside the posts)
             if ((before.z < 0f) != (b.Position.z < 0f) && Mathf.Abs(b.Velocity.z) > 1e-4f)
             {
-                float k = -before.z / (b.Position.z - before.z);
-                var at = Vector3.Lerp(before, b.Position, k);
+                float share = -before.z / (b.Position.z - before.z);
+                var at = Vector3.Lerp(before, b.Position, share);
                 if (Mathf.Abs(at.x) <= Court.PostX && at.y - Court.BallRadius < Court.NetHeight(at.x))
                 {
                     float back = before.z < 0f ? -1f : 1f;
@@ -149,20 +239,13 @@ namespace MoveIt.Games.Tennis
 
             if (b.Position.y < Court.BallRadius && b.Velocity.y < 0f)
             {
-                // back to the moment it touched (else a fast ball bounces up to a step, 20 cm, past where it landed:
-                // a ball on the line could be called out)
-                float a = 0.5f * g, c = Mathf.Max(0f, before.y - Court.BallRadius), vy = velocityBefore.y;
-                float s = a > 1e-6f ? (vy + Mathf.Sqrt(Mathf.Max(0f, vy * vy + 4f * a * c))) / (2f * a) : dt;
-                s = Mathf.Clamp(s, 0f, dt);
-                b.Position = before + velocityBefore * s + Vector3.down * (a * s * s);
-                b.Velocity = velocityBefore + Vector3.down * (g * s);
-                b.Position.y = Court.BallRadius;
-                float spin = b.Spin;
-                float bounce = spin < 0f ? 0.44f + 0.08f * spin : 0.5f + 0.04f * spin;   // slice stays low
-                float keep = spin < 0f ? 0.76f + 0.06f * spin : 0.8f + 0.08f * spin;      // topspin kicks on
-                b.Velocity = new Vector3(b.Velocity.x * keep, -b.Velocity.y * bounce, b.Velocity.z * keep);
-                b.Spin *= 0.4f;
-                if (b.Velocity.y < 0.6f * b.TimeScale)   // (a slow ball's bounces are as high as a quick one's)
+                Touch(before, velocityBefore, a, k, dt, out b.Position, out var v);
+                float fall = -v.y, along = Mathf.Sqrt(v.x * v.x + v.z * v.z), spin = b.Spin;
+                float loss = Mathf.Min(along, Friction * fall * (1f - 0.6f * Mathf.Clamp(spin, -1f, 1f)));
+                float keep = along > 1e-5f ? (along - loss) / along : 0f;
+                b.Velocity = new Vector3(v.x * keep, fall * Restitution, v.z * keep);
+                b.Spin = spin * 0.4f;
+                if (b.Velocity.y < 0.6f * b.TimeScale)   // (a slow-motion ball's bounces are as high as a quick one's)
                 {
                     b.Velocity.y = 0f;     // rolling
                     b.Velocity *= 0.9f;
@@ -210,45 +293,115 @@ namespace MoveIt.Games.Tennis
         }
 
         /// <summary>
-        /// The launch velocity that lands a ball from <paramref name="from"/> on <paramref name="to"/> (on the ground) at
-        /// about <paramref name="speed"/> m/s across the court, clearing the net by <paramref name="clearance"/> (the arc
-        /// is raised, by flying slower, until it does). <paramref name="flightTime"/> is the time to the bounce.
+        /// The launch velocity that lands a ball from <paramref name="from"/> on <paramref name="to"/> (on the ground),
+        /// leaving the racket at <paramref name="speed"/> m/s along the court (it slows on its way: the drag), clearing the
+        /// net by <paramref name="clearance"/> (the arc is raised, by hitting it slower, until it does).
+        /// <paramref name="flightTime"/> is the time to the bounce. Flown by the same steps as the ball itself.
         /// </summary>
         public static Vector3 Aim(Vector3 from, Vector3 to, float speed, float spin, float clearance, out float flightTime)
         {
-            float g = GravityFor(spin);
             float dx = to.x - from.x, dz = to.z - from.z;
             float dist = Mathf.Max(0.5f, Mathf.Sqrt(dx * dx + dz * dz));
+            float ux = dx / dist, uz = dz / dist;
             bool crosses = (from.z < 0f) != (to.z < 0f);
             speed = Mathf.Max(2f, speed);
             Vector3 v = default;
-            flightTime = dist / speed;
+            flightTime = 0f;
             for (int i = 0; i < 60; i++)
             {
-                float t = dist / speed;
-                float vy = (Court.BallRadius - from.y + 0.5f * g * t * t) / t;
-                v = new Vector3(dx / t, vy, dz / t);
-                flightTime = t;
-                if (!crosses || clearance <= -10f) break;
-                float tn = -from.z / v.z;
-                float yn = from.y + vy * tn - 0.5f * g * tn * tn;
-                float xn = from.x + v.x * tn;
-                if (yn - Court.BallRadius >= Court.NetHeight(xn) + clearance) break;
+                v = LandAt(from, ux, uz, speed, spin, dist, out flightTime, out float netY, out float netX);
+                if (!crosses || clearance <= -10f || float.IsNaN(netY) || netY - Court.BallRadius >= Court.NetHeight(netX) + clearance) break;
                 speed *= 0.96f;
             }
             return v;
+        }
+
+        /// <summary>The launch at <paramref name="speed"/> along (<paramref name="ux"/>, <paramref name="uz"/>) whose
+        /// flight lands <paramref name="dist"/> away: its upward speed found by regula falsi on the distance it lands at
+        /// (which grows with it).</summary>
+        static Vector3 LandAt(Vector3 from, float ux, float uz, float speed, float spin, float dist, out float time, out float netY, out float netX)
+        {
+            float Off(float vy, out float t, out float ny, out float nx)
+            {
+                var p = Land(from, new Vector3(ux * speed, vy, uz * speed), spin, out t, out ny, out nx);
+                return (p.x - from.x) * ux + (p.z - from.z) * uz - dist;
+            }
+            // a bracket around the drag-free arc's upward speed
+            float t0 = dist / speed;
+            float guess = (Court.BallRadius - from.y + 0.5f * Gravity * t0 * t0) / t0;
+            float lo = guess - 2f, hi = guess + 2f;
+            float fLo = Off(lo, out time, out netY, out netX), fHi = Off(hi, out time, out netY, out netX);
+            for (int i = 0; i < 12 && fLo > 0f; i++) { lo -= 4f; fLo = Off(lo, out time, out netY, out netX); }
+            for (int i = 0; i < 12 && fHi < 0f; i++) { hi += 4f; fHi = Off(hi, out time, out netY, out netX); }
+            // Illinois: regula falsi that halves the stale end's value
+            float vy = hi, f = fHi;
+            int side = 0;
+            for (int i = 0; i < 40 && Mathf.Abs(f) > 0.005f; i++)
+            {
+                vy = fHi - fLo != 0f ? (lo * fHi - hi * fLo) / (fHi - fLo) : 0.5f * (lo + hi);
+                f = Off(vy, out time, out netY, out netX);
+                if (f > 0f)
+                {
+                    hi = vy;
+                    fHi = f;
+                    if (side == 1) fLo *= 0.5f;
+                    side = 1;
+                }
+                else
+                {
+                    lo = vy;
+                    fLo = f;
+                    if (side == -1) fHi *= 0.5f;
+                    side = -1;
+                }
+            }
+            Off(vy, out time, out netY, out netX);
+            return new Vector3(ux * speed, vy, uz * speed);
+        }
+
+        /// <summary>A flight to where it first touches the ground (the net let through), flown by the same steps as
+        /// <see cref="Advance"/>: where, when (<paramref name="time"/>), and how high it crosses the net
+        /// (<paramref name="netY"/>, at <paramref name="netX"/>; NaN if it doesn't).</summary>
+        static Vector3 Land(Vector3 from, Vector3 v, float spin, out float time, out float netY, out float netX)
+        {
+            var b = new BallState(from, v, spin);
+            netY = float.NaN;
+            netX = 0f;
+            for (int i = 0; i < 2400; i++)
+            {
+                Fly(ref b, Step, out var before, out var velocityBefore, out var a, out float k);
+                if ((before.z < 0f) != (b.Position.z < 0f) && float.IsNaN(netY))
+                {
+                    float share = -before.z / (b.Position.z - before.z);
+                    netY = Mathf.Lerp(before.y, b.Position.y, share);
+                    netX = Mathf.Lerp(before.x, b.Position.x, share);
+                }
+                if (b.Position.y < Court.BallRadius && b.Velocity.y < 0f)
+                {
+                    time = i * Step + Touch(before, velocityBefore, a, k, Step, out var p, out _);
+                    return p;
+                }
+            }
+            time = 2400 * Step;
+            return b.Position;
         }
 
         /// <summary>A launch that drops into the net (a mistake): aimed at <paramref name="to"/> but too low to clear it.</summary>
         public static Vector3 IntoTheNet(Vector3 from, Vector3 to, float speed)
         {
             float dz = to.z - from.z, dx = to.x - from.x;
-            float tn = Mathf.Abs(from.z) / Mathf.Max(2f, speed);
-            float dist = Mathf.Sqrt(dx * dx + dz * dz);
-            float vz = dz / dist * speed, vx = dx / dist * speed;
-            // reach the net at about half its height
-            float vy = (Court.NetCenter * 0.5f - from.y + 0.5f * Gravity * tn * tn) / tn;
-            return new Vector3(vx, vy, vz);
+            float dist = Mathf.Max(0.5f, Mathf.Sqrt(dx * dx + dz * dz));
+            float vx = dx / dist * Mathf.Max(2f, speed), vz = dz / dist * Mathf.Max(2f, speed);
+            // reach the net at about half its height (short of it is too low)
+            float lo = -10f, hi = 20f;
+            for (int i = 0; i < 30; i++)
+            {
+                float vy = 0.5f * (lo + hi);
+                Land(from, new Vector3(vx, vy, vz), 0f, out _, out float netY, out _);
+                if (float.IsNaN(netY) || netY < Court.NetCenter * 0.5f) lo = vy;
+                else hi = vy;
+            }
+            return new Vector3(vx, 0.5f * (lo + hi), vz);
         }
     }
 }

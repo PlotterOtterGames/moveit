@@ -37,6 +37,10 @@ namespace MoveIt.Games.Boxing
 
     public enum Ending { None, KO, TKO, Decision }
 
+    /// <summary>How hard a punch landed, Wii Sports Boxing's four hit classes (small, medium, big, counter): each its own
+    /// burst, sound, shake and hit-stop (docs/wii-boxing.md).</summary>
+    public enum HitClass { Small, Medium, Big, Counter }
+
     /// <summary>What the opponent is doing (the view poses it from this and the time in it).</summary>
     public enum Foe
     {
@@ -82,8 +86,62 @@ namespace MoveIt.Games.Boxing
     /// <summary>What the player's body shows in one camera sample (or the keys held).</summary>
     public struct HeroPose
     {
-        /// <summary>Both gloves up in front of the face.</summary>
+        /// <summary>Both gloves up in front of the face (a summary of <see cref="LeftGlove"/> and <see cref="RightGlove"/>;
+        /// the keys' guard when <see cref="GlovesSeen"/> is false).</summary>
         public bool Guard;
+        /// <summary>
+        /// Where each glove is: the player's own hand, each on its own (Wii Sports Boxing's two controllers; the
+        /// 2026-12-12 rework, user: "make the box hands move independently like in the wii game"), in metres against the
+        /// middle of the shoulders (x = the screen's right, y up; a torso length is <see cref="BoutMoves.MetresPerTorso"/>).
+        /// The left glove is the player's left hand, on the screen's left: the hero is seen from behind, nothing is
+        /// mirrored. A glove guards the zone it is in (<see cref="Guards"/>): punches into a guarded zone are blocked.
+        /// </summary>
+        public Vector2 LeftGlove, RightGlove;
+        /// <summary>The gloves' places are known (a camera's sample, the keys' stand-in, a simulated player).</summary>
+        public bool GlovesSeen;
+        /// <summary>A glove out punching (from the punch the camera saw until it's back, <see cref="BoutMoves.OutSeconds"/>):
+        /// it guards nothing, wherever the picture shows it (a jab at the TV stays at the face's height in the picture).
+        /// Punching opens a side, as in Wii Sports Boxing: the opponent's chance.</summary>
+        public bool LeftOut, RightOut;
+
+        /// <summary>The guarded zones (m against the shoulders' middle): a glove from <see cref="FaceLow"/> (just under the
+        /// chin line) to <see cref="FaceHigh"/> (above the head) guards the face; from <see cref="BodyLow"/> (the belt) up
+        /// to <see cref="FaceLow"/> the body; a glove further than <see cref="Reach"/> to a side, or lower, guards
+        /// nothing. A glove guards the side it is on and, within <see cref="Middle"/> of the middle, both sides.</summary>
+        public const float FaceLow = -0.11f, FaceHigh = 0.45f, BodyLow = -0.46f, Reach = 0.34f, Middle = 0.04f;
+
+        public Vector2 Glove(int side) => side < 0 ? LeftGlove : RightGlove;
+
+        /// <summary>Whether a glove guards the body (or the face) on <paramref name="side"/> (-1 the screen's left, 1 its
+        /// right). Without known gloves (the old keys' pose): the guard covers the face, a duck the body.</summary>
+        public bool Guards(bool body, int side)
+        {
+            if (!GlovesSeen) return body ? Duck : Guard;
+            if (side == 0) return Guards(body, -1) && Guards(body, 1);
+            return !LeftOut && Covers(LeftGlove, body, side) || !RightOut && Covers(RightGlove, body, side);
+        }
+
+        /// <summary>Whether a glove at <paramref name="g"/> guards that zone.</summary>
+        public static bool Covers(Vector2 g, bool body, int side)
+        {
+            bool band = body ? g.y < FaceLow && g.y >= BodyLow : g.y >= FaceLow && g.y <= FaceHigh;
+            return band && Mathf.Abs(g.x) <= Reach && g.x * side >= -Middle;
+        }
+
+        /// <summary>A glove's place in the keys' stand-in and the game playing itself: up in front of the face, low in front
+        /// of the belly, or loose at the chest's bottom (the body guarded, the face open).</summary>
+        public static Vector2 FacePlace(int side) => new Vector2(0.08f * side, 0.16f);
+        public static Vector2 BodyPlace(int side) => new Vector2(0.11f * side, -0.24f);
+        public static Vector2 LoosePlace(int side) => new Vector2(0.15f * side, -0.34f);
+        /// <summary>Gloves for a guard: <paramref name="left"/> and <paramref name="right"/> each 0 loose, 1 the face,
+        /// 2 the body.</summary>
+        public void SetGloves(int left, int right)
+        {
+            LeftGlove = left == 1 ? FacePlace(-1) : left == 2 ? BodyPlace(-1) : LoosePlace(-1);
+            RightGlove = right == 1 ? FacePlace(1) : right == 2 ? BodyPlace(1) : LoosePlace(1);
+            GlovesSeen = true;
+            Guard = left == 1 && right == 1;
+        }
         /// <summary>Leaning or stepped to a side, as a call: -1 = the screen's left (the player's own left, mirrored), 1 =
         /// right (the moves reader's threshold; <see cref="HeadX"/> is where the head really is).</summary>
         public int Lean;
@@ -100,12 +158,19 @@ namespace MoveIt.Games.Boxing
 
         public static HeroPose None => default;
 
-        /// <summary>The keys' pose: a lean (or a step) or a duck moves the head as far as a real one does.</summary>
-        public static HeroPose Keys(bool guard, int lean, bool duck) => new HeroPose
+        /// <summary>The keys' pose: a lean (or a step) or a duck moves the head as far as a real one does; the guard key
+        /// raises both gloves to the face, a duck brings them to the belly, else they hang loose at the chest's bottom.</summary>
+        public static HeroPose Keys(bool guard, int lean, bool duck)
         {
-            Guard = guard, Lean = lean, Duck = duck,
-            HeadX = lean * KeyMove, HeadDrop = duck ? KeyMove : 0f, BodyX = lean * KeyMove * 0.8f,
-        };
+            var p = new HeroPose
+            {
+                Lean = lean, Duck = duck,
+                HeadX = lean * KeyMove, HeadDrop = duck ? KeyMove : 0f, BodyX = lean * KeyMove * 0.8f,
+            };
+            int g = guard ? 1 : duck ? 2 : 0;
+            p.SetGloves(g, g);
+            return p;
+        }
 
         /// <summary>How far a key's lean or duck moves the head (m).</summary>
         public const float KeyMove = 0.26f;
@@ -118,6 +183,10 @@ namespace MoveIt.Games.Boxing
         /// <summary>The side it comes from (hooks, haymakers, lightning): -1 = the screen's left (the hero's left: the
         /// opponent's right hand), 1 = right; 0 = straight.</summary>
         public int Side;
+        /// <summary>The glove that throws it, by the screen's side (-1 left: the opponent's right hand; 1 right), and so the
+        /// side of the hero it goes to (a straight down that side of the face, a body blow into that side, a hook round
+        /// it): the hero's glove on that side, in the zone, blocks it.</summary>
+        public int Hand;
         /// <summary>A counter or a combo's next punch: a short tell.</summary>
         public bool Quick;
         /// <summary>More punches after this one (a combo).</summary>
@@ -173,6 +242,11 @@ namespace MoveIt.Games.Boxing
         public bool Counter;
         /// <summary>An uppercut that broke the opponent's cover.</summary>
         public bool CoverBroken;
+        /// <summary>A landed punch's class (Wii's small, medium, big, counter).</summary>
+        public HitClass Class;
+        /// <summary>A knockdown: the count the opponent gets up at (Wii's 2 × (4 × stagger + knockdowns)); 10 or more =
+        /// it stays down.</summary>
+        public int GetUpAt;
         public int Combo, Count, Round;
         public Ending Ending;
         public bool HeroWon;
@@ -201,9 +275,10 @@ namespace MoveIt.Games.Boxing
     /// ducker), throws combos, blocks or slips some punches and hits back. Each opponent fights its own way
     /// (<see cref="OpponentProfile"/>).</item>
     /// <item><b>Rounds</b>: <see cref="BoxingLevel.Rounds"/> of <see cref="BoxingLevel.RoundSeconds"/> (the clock stops
-    /// while someone is down). Health at zero = a knockdown and the referee's count; the opponent gets up or not by how
-    /// many times it has been down, the hero gets up by punching quickly before ten. Three knockdowns in a round = TKO;
-    /// after the last round, a decision.</item>
+    /// while someone is down). Health at zero = a knockdown and the referee's count; the opponent gets up by Wii Sports
+    /// Boxing's rule (2026-12-07, docs/wii-boxing.md): at the count <c>2 × (4 × stagger + knockdowns)</c>, or not at all
+    /// from ten (<see cref="Stagger"/>: how rocked it is, built by punches in quick succession); the hero gets up by
+    /// punching quickly before ten. Three knockdowns in a round = TKO; after the last round, a decision.</item>
     /// <item><b>The super punch</b>: dodges, blocks and counters fill the hero's power; full, both arms up = the hero rises
     /// and dives at the opponent.</item>
     /// </list>
@@ -232,6 +307,46 @@ namespace MoveIt.Games.Boxing
         public const float ReturnEarly = 0.45f, ReturnLate = 0.2f;
         /// <summary>A punch landing in a stagger, a taunt, a dizzy head, a wind-up it stopped, through the cover.</summary>
         public const float StaggerHit = 1.8f, TauntHit = 1.5f, DizzyHit = 1.5f, InterruptHit = 1.25f, CoverBreakHit = 1.3f;
+        /// <summary>The opponent's punch landing while the hero's glove is out punching (Wii's counter: the other fighter's
+        /// punch added to it; a trade costs the one who wasn't guarding).</summary>
+        public const float TradeHit = 1.3f;
+
+        // ------------------------------------------------------------------ Wii Sports Boxing's gauge (docs/wii-boxing.md)
+
+        /// <summary>
+        /// What a landed punch of <paramref name="damage"/> (in plain punches: a straight ≈ 1) adds to <see cref="Stagger"/>.
+        /// Wii adds <c>min(0.3, 3 × the health it took)</c>, and a solid punch takes a fifth of its health, so most add the
+        /// cap: four in a row fill it. Superboks!'s opponents take 44-80 plain punches, so a punch here adds
+        /// <see cref="StaggerPerPunch"/> of its damage, up to Wii's cap: a straight 0.15, a hook or an uppercut 0.22, a
+        /// counter into a stagger the cap; six or seven quick punches fill it.
+        /// </summary>
+        public static float StaggerOf(float damage) => Mathf.Min(StaggerCap, StaggerPerPunch * damage);
+        public const float StaggerPerPunch = 0.13f, StaggerCap = 0.3f;
+        /// <summary>Wii's drain once left alone: a recovery speed climbing as <c>1 - 0.992^frames</c> since the last hit
+        /// (<c>1 - e^(-0.482 t)</c>: half after 1.4 s), times 0.012 a frame (0.72 a second at full speed).</summary>
+        public const float StaggerDrain = 0.72f, StaggerRamp = 0.482f;
+        /// <summary>The stagger it keeps when its own punch lands on the hero (Superboks!'s addition: a flurry thrown
+        /// without defending doesn't keep it rocked).</summary>
+        public const float StaggerKept = 0.35f;
+
+        /// <summary>The count a knocked-down opponent gets up at, Wii's <c>2 × (4 × stagger + knockdowns)</c>, the
+        /// knockdowns it shrugs off (<paramref name="extra"/>: <see cref="BoxingLevel.ExtraGetUps"/>, a strong one, a
+        /// champion) taken off; 10 or more = it stays down (a knockout).</summary>
+        public static int GetUpCount(float stagger, int knockdowns, int extra = 0)
+        {
+            float v = 2f * (4f * Mathf.Clamp01(stagger) + knockdowns - extra);
+            return Mathf.Max(1, Mathf.FloorToInt(v + 1e-4f));
+        }
+
+        /// <summary>Wii's health on getting up: <c>1 - 0.1 × knockdowns</c> (90 %, 80 %, 70 %, then 60 %).</summary>
+        public static float GetUpHealth(int knockdowns) => 1f - 0.1f * Mathf.Clamp(knockdowns, 1, 4);
+
+        /// <summary>A landed punch's class by its damage in plain punches (Wii: small up to 0.3 of a full straight, big from
+        /// 0.7; here a slow straight is small, a straight medium, a hook, an uppercut or any punch that counts extra big),
+        /// a counter its own.</summary>
+        public static HitClass ClassOf(float damage, bool counter) =>
+            counter ? HitClass.Counter : damage >= BigHit ? HitClass.Big : damage >= MediumHit ? HitClass.Medium : HitClass.Small;
+        public const float MediumHit = 0.95f, BigHit = 1.4f;
 
         // ------------------------------------------------------------------ the geometry of punches (metres)
 
@@ -336,11 +451,23 @@ namespace MoveIt.Games.Boxing
 
         public float Health { get; private set; }
         public float MaxHealth => Level.MaxHealth;
+        /// <summary>
+        /// How rocked the opponent is (0 .. 1), Wii Sports Boxing's gauge: every punch landed adds to it
+        /// (<see cref="StaggerOf"/>), and it drains only once the opponent is left alone, slowly at first (Wii's ramp: half
+        /// speed after 1.4 s, <see cref="StaggerDrain"/> a second at full). A knockdown gets up at the count
+        /// <c>2 × (4 × stagger + knockdowns)</c>: a flurry that ends in a knockdown is a knockout.
+        /// </summary>
+        public float Stagger { get; private set; }
+        /// <summary>The count the opponent would get up at if it went down now (10 or more: it stays down).</summary>
+        public int GetUpCountNow => GetUpCount(Stagger, Knockdowns + 1, Level.ExtraGetUps);
         public Foe State { get; private set; } = Foe.Ready;
         /// <summary>How long it has been in <see cref="State"/> and how long that state lasts (s).</summary>
         public float StateTime { get; private set; }
         public float StateLength { get; private set; }
-        public Guard Guard { get; private set; } = Guard.High;
+        /// <summary>Its guard as a whole (both gloves at the face = high, both at the body = low, both down = open, else
+        /// mixed): the gloves themselves are <see cref="HoldOf"/>.</summary>
+        public Guard Guard => _hold[0] != _hold[1] ? Guard.Mixed
+                            : _hold[0] == GloveAt.Face ? Guard.High : _hold[0] == GloveAt.Body ? Guard.Low : Guard.Open;
         /// <summary>The attack under way (or the last).</summary>
         public PlannedAttack Attack { get; private set; }
         public int Knockdowns { get; private set; }
@@ -382,13 +509,13 @@ namespace MoveIt.Games.Boxing
         readonly List<(double time, HeroPose pose)> _poses = new List<(double, HeroPose)>();
         double _sawUntil = double.NegativeInfinity;
         // the hero's punches on their way (land at "lands"), and every punch's camera time for fireballs
-        readonly List<(double lands, double seen, bool right, Blow blow, bool body, float speed)> _punches =
-            new List<(double, double, bool, Blow, bool, float)>();
+        readonly List<(double lands, double seen, bool right, Blow blow, bool body, float speed, int side)> _punches =
+            new List<(double, double, bool, Blow, bool, float, int)>();
         readonly List<double> _recentPunches = new List<double>();
 
-        float _dizzyCooldown;
+        float _dizzyCooldown, _sinceStaggered;
         double _lastLanded = double.NegativeInfinity, _impactAt;
-        int _roundKnockdownsHero, _roundKnockdownsFoe, _finishingCombo;
+        int _roundKnockdownsHero, _roundKnockdownsFoe;
         bool _staysDown;
         int _getUpAt;
         float _countTimer;
@@ -413,7 +540,11 @@ namespace MoveIt.Games.Boxing
 
         /// <summary>The hero threw a punch the camera saw at match time <paramref name="time"/>: on the hero's
         /// <paramref name="right"/> or left hand, its kind, at the body or the head, how fast (torso lengths a second).</summary>
-        public void Punch(double time, bool right, Blow blow, bool body, float speed)
+        public void Punch(double time, bool right, Blow blow, bool body, float speed) => Punch(time, right, blow, body, speed, 0);
+
+        /// <summary>...thrown down the screen's <paramref name="side"/> of the opponent (-1 left, 1 right: where the glove
+        /// went; 0 = its hand's side): its glove on that side, in that zone, blocks it.</summary>
+        public void Punch(double time, bool right, Blow blow, bool body, float speed, int side)
         {
             _recentPunches.Add(time);
             if (Phase == BoutPhase.Down && DownFighter == 0 && Hero == HeroState.Down)
@@ -424,9 +555,10 @@ namespace MoveIt.Games.Boxing
             }
             if (Phase != BoutPhase.Fighting || Hero != HeroState.Fighting) return;
             Thrown++;
-            _punches.Add((Time + PunchTravel(blow), time, right, blow, body, speed));
-            Add(new BoutEvent { Kind = BoutEventKind.Thrown, Fighter = 0, Right = right, Blow = blow, Body = body });
-            SeesPunch(right, blow, body);
+            if (side == 0) side = right ? 1 : -1;
+            _punches.Add((Time + PunchTravel(blow), time, right, blow, body, speed, side));
+            Add(new BoutEvent { Kind = BoutEventKind.Thrown, Fighter = 0, Right = right, Blow = blow, Body = body, Side = side });
+            SeesPunch(right, blow, body, side);
         }
 
         /// <summary>What the hero's body showed in a camera sample at match time <paramref name="time"/> (every sample, in
@@ -560,9 +692,13 @@ namespace MoveIt.Games.Boxing
                 if (_punches[i].lands > Time) continue;
                 var p = _punches[i];
                 _punches.RemoveAt(i--);
-                Land(p.right, p.blow, p.body, p.speed);
+                Land(p.right, p.blow, p.body, p.speed, p.side);
                 if (Phase != BoutPhase.Fighting) return;
             }
+            // the stagger drains once it's left alone (Wii's ramp)
+            _sinceStaggered += dt;
+            if (Stagger > 0f)
+                Stagger = Mathf.Max(0f, Stagger - StaggerDrain * (1f - Mathf.Exp(-StaggerRamp * _sinceStaggered)) * dt);
             Brain(dt);
             if (Phase == BoutPhase.Fighting) FireballStep();
             while (_recentPunches.Count > 0 && Time - _recentPunches[0] > 3.0) _recentPunches.RemoveAt(0);
@@ -570,9 +706,9 @@ namespace MoveIt.Games.Boxing
 
         // ------------------------------------------------------------------ the hero's punches
 
-        void Land(bool right, Blow blow, bool body, float speed)
+        void Land(bool right, Blow blow, bool body, float speed, int side)
         {
-            var e = new BoutEvent { Kind = BoutEventKind.Landed, Fighter = 1, Right = right, Blow = blow, Body = body };
+            var e = new BoutEvent { Kind = BoutEventKind.Landed, Fighter = 1, Right = right, Blow = blow, Body = body, Side = side };
             switch (State)
             {
                 case Foe.Down: case Foe.GettingUp: case Foe.Out: case Foe.Won: case Foe.Lost: case Foe.Frozen:
@@ -598,13 +734,11 @@ namespace MoveIt.Games.Boxing
                     return;
                 }
             }
-            else if (State is Foe.Ready or Foe.Blocking || State == Foe.WindUp && StateTime < StateLength * GuardedWindUp)
+            else if (GlovesUp && GloveCovers(side, blow, body))
             {
-                if (Covers(Guard, blow, body))
-                {
-                    Block(e, damage);
-                    return;
-                }
+                // its glove is where the punch goes (the punching glove isn't: it's out)
+                Block(e, damage);
+                return;
             }
             float mult = 1f;
             bool counter = false;
@@ -625,6 +759,8 @@ namespace MoveIt.Games.Boxing
             }
             damage *= mult;
             Health -= damage;
+            Stagger = Mathf.Min(1f, Stagger + StaggerOf(damage) * Level.StaggerScale);
+            _sinceStaggered = 0f;
             Landed++;
             if (counter) Counters++;
             if (breaksCover) CoversBroken++;
@@ -637,6 +773,7 @@ namespace MoveIt.Games.Boxing
             e.Counter = counter;
             e.CoverBroken = breaksCover;
             e.Combo = Combo;
+            e.Class = ClassOf(damage, counter);
             if (e.Outcome != Outcome.Interrupted) e.Outcome = Outcome.Hit;
             Add(e);
             if (Health <= 0f)
@@ -645,17 +782,60 @@ namespace MoveIt.Games.Boxing
                 KnockDown(1);
                 return;
             }
-            TookPunch(body, e.Outcome == Outcome.Interrupted, breaksCover);
+            TookPunch(ZoneOf(blow, body, side), e.Outcome == Outcome.Interrupted, breaksCover);
         }
 
-        /// <summary>Through the first part of its wind-up (this share) it keeps its guard; after it, it's committed to its
-        /// punch and open (a punch then may stop it).</summary>
+        /// <summary>Through the first part of its wind-up (this share) its punching glove keeps its place; after it, that
+        /// glove is drawn back for the punch and its side is open (a punch then may stop it).</summary>
         public const float GuardedWindUp = 0.5f;
 
         /// <summary>Whether <paramref name="guard"/> stops a punch: a high guard covers the head (an uppercut comes up
         /// between the gloves), a low one the body.</summary>
         public static bool Covers(Guard guard, Blow blow, bool body) =>
             guard == Guard.High ? !body && blow != Blow.Uppercut : guard == Guard.Low && body;
+
+        // ------------------------------------------------------------------ its gloves
+
+        /// <summary>
+        /// Where its two gloves are (by the screen's side: [0] its glove on the screen's left, its right hand; [1] on the
+        /// right): each guards one zone, the face or the body on its side, or hangs down (2026-12-12 rework, after Wii
+        /// Sports Boxing, where the gloves are physical and a punch into a glove is a block). The hero's punch down a side
+        /// is blocked by its glove on that side in that zone; an uppercut comes up the middle, stopped by a glove at the
+        /// body (a high guard lets it through); the glove it punches with is out, its side open. Its stance, where it was
+        /// hit and what it sees decide where its gloves go (Bout.Brain.cs).
+        /// </summary>
+        public GloveAt LeftHold => _hold[0];
+        public GloveAt RightHold => _hold[1];
+        public GloveAt HoldOf(int side) => _hold[side < 0 ? 0 : 1];
+        readonly GloveAt[] _hold = { GloveAt.Face, GloveAt.Face };
+
+        /// <summary>Its gloves are where they hold (not dizzy, hurt, staggered, showing off, throwing...).</summary>
+        bool GlovesUp => State is Foe.Ready or Foe.Blocking or Foe.WindUp or Foe.Strike or Foe.Impact or Foe.Recover;
+
+        /// <summary>Its glove on the screen's <paramref name="side"/> is out punching (from the wind-up's second part
+        /// through the recovery): it guards nothing.</summary>
+        public bool GloveOut(int side)
+        {
+            if (State is not (Foe.WindUp or Foe.Strike or Foe.Impact or Foe.Recover or Foe.Throwing)) return false;
+            if (State == Foe.WindUp && StateTime < StateLength * GuardedWindUp) return false;
+            if (Attack.Attack is Boxing.Attack.Sweep or Boxing.Attack.Fireball) return true;
+            return Attack.Hand == (side < 0 ? -1 : 1);
+        }
+
+        /// <summary>Whether its gloves stop the hero's <paramref name="blow"/> down the screen's <paramref name="side"/>
+        /// (at the body or the head).</summary>
+        public bool GloveCovers(int side, Blow blow, bool body)
+        {
+            if (blow == Blow.Uppercut && !body)
+                return _hold[0] == GloveAt.Body && !GloveOut(-1) || _hold[1] == GloveAt.Body && !GloveOut(1);
+            int i = side < 0 ? 0 : 1;
+            if (GloveOut(i == 0 ? -1 : 1)) return false;
+            return _hold[i] == (body ? GloveAt.Body : GloveAt.Face);
+        }
+
+        /// <summary>The zone a punch goes to: 0 the head's left, 1 the head's right, 2 the body's left, 3 the body's
+        /// right, 4 an uppercut up the middle.</summary>
+        public static int ZoneOf(Blow blow, bool body, int side) => blow == Blow.Uppercut && !body ? 4 : (body ? 2 : 0) + (side < 0 ? 0 : 1);
 
         void Block(BoutEvent e, float damage)
         {
@@ -685,6 +865,8 @@ namespace MoveIt.Games.Boxing
         {
             float damage = Level.SuperShare * MaxHealth;
             Health -= damage;
+            Stagger = Mathf.Min(1f, Stagger + StaggerCap);
+            _sinceStaggered = 0f;
             _roundHeroShare += damage / MaxHealth;
             SetHero(HeroState.Fighting);
             Add(new BoutEvent { Kind = BoutEventKind.SuperHit, Fighter = 1, Damage = damage });
@@ -725,8 +907,16 @@ namespace MoveIt.Games.Boxing
                 default:
                     HitsTaken++;
                     e.Damage = Level.DamageOf(a.Attack);
+                    // Wii's counter: it lands while the hero's own punch is out (a trade): its punch counts that much more
+                    if (PoseAt(decide).LeftOut || PoseAt(decide).RightOut)
+                    {
+                        e.Damage *= TradeHit;
+                        e.Counter = true;
+                    }
                     Hurt(e.Damage);
                     Combo = 0;
+                    // landing a punch steadies it: most of its stagger gone (a flurry only rocks it while it can't hit back)
+                    Stagger *= StaggerKept;
                     break;
             }
             Add(e);
@@ -747,7 +937,8 @@ namespace MoveIt.Games.Boxing
 
         /// <summary>What the hero's defence does against <paramref name="a"/>, judged on what the camera saw from
         /// <see cref="BoxingLevel.DefenceWindow"/> before <paramref name="decide"/> up to it: the head (or the hips) out of
-        /// the punch's way at any moment of it = dodged; else gloves up at any moment = blocked (what they stop).
+        /// the punch's way at any moment of it = dodged; else a glove in the zone it goes to (<see cref="HeroPose.Guards"/>:
+        /// the face or the body on the side of the glove that throws it) at any moment = blocked (what gloves stop).
         /// <paramref name="how"/>: 0 the guard, 1 aside, 2 under, -1 nothing; <paramref name="head"/> where the head was
         /// (its escape, if it escaped).</summary>
         Outcome Defend(PlannedAttack a, double decide, out int how, out Vector2 head)
@@ -763,7 +954,7 @@ namespace MoveIt.Games.Boxing
                 // the pose held at the window's start counts too (the sample before it)
                 if (!any) head = p.Head;
                 any = true;
-                guard |= p.Guard;
+                guard |= p.Guards(a.Body, a.Hand);
                 if (!escaped && !Meets(a, p.Head, p.BodyX, Level.HitRadius))
                 {
                     escaped = true;
@@ -810,6 +1001,8 @@ namespace MoveIt.Games.Boxing
                 AddPower(Level.PowerDodge * 1.5f);
                 float damage = 0.1f * MaxHealth;
                 Health -= damage;
+                Stagger = Mathf.Min(1f, Stagger + StaggerCap);
+                _sinceStaggered = 0f;
                 _roundHeroShare += damage / MaxHealth;
                 Add(new BoutEvent { Kind = BoutEventKind.FireballBack, Fighter = 1, Damage = damage, Counter = true });
                 if (Health <= 0f)
@@ -858,11 +1051,13 @@ namespace MoveIt.Games.Boxing
                 Knockdowns++;
                 _roundFoeDowns++;
                 _roundKnockdownsFoe++;
-                _finishingCombo = Combo;
                 SetState(Foe.Down, 0f);
-                // it stays down after enough knockdowns, a knockdown sooner after a big combo (Wii Sports)
-                _staysDown = Knockdowns >= Level.DownsToKO || Knockdowns >= Level.DownsToKO - 1 && _finishingCombo >= 6;
-                _getUpAt = Math.Min(9, 3 + 2 * Knockdowns + _rng.Next(0, 2));
+                // Wii Sports Boxing's rule: it gets up at the count 2 × (4 × stagger + knockdowns), from ten it stays down
+                // (a flurry that ends in a knockdown is a knockout; every knockdown makes the next one longer); the climb's
+                // ceiling as before: never up from more than DownsToKO
+                _getUpAt = GetUpCount(Stagger, Knockdowns, Level.ExtraGetUps);
+                if (Knockdowns >= Level.DownsToKO) _getUpAt = Math.Max(_getUpAt, 10);
+                _staysDown = _getUpAt >= 10;
             }
             else
             {
@@ -875,7 +1070,7 @@ namespace MoveIt.Games.Boxing
                 GetUpNeeded = Level.GetUpPunches + 2 * (HeroKnockdowns - 1);
             }
             Combo = 0;
-            Add(new BoutEvent { Kind = BoutEventKind.Knockdown, Fighter = fighter });
+            Add(new BoutEvent { Kind = BoutEventKind.Knockdown, Fighter = fighter, GetUpAt = fighter == 1 ? _getUpAt : 0 });
         }
 
         void Counting(float dt)
@@ -909,7 +1104,9 @@ namespace MoveIt.Games.Boxing
         {
             if (fighter == 1)
             {
-                Health = MaxHealth * Mathf.Max(0.25f, 0.75f - 0.15f * Knockdowns);
+                // Wii's health on getting up (90, 80, 70, then 60 %), the stagger gone
+                Health = MaxHealth * GetUpHealth(Knockdowns) * Level.GetUpShare;
+                Stagger = 0f;
                 SetState(Foe.GettingUp, GetUpTime);
                 ChangeGuard(Guard.High, 2.5f);
             }
@@ -939,9 +1136,10 @@ namespace MoveIt.Games.Boxing
                 Finish(DecisionForHero(), Ending.Decision);
                 return;
             }
-            // the corners: a breather
+            // the corners: a breather (the opponent Wii's +10 %, the stagger gone; the hero a third of what it lost)
             HeroHealth = Mathf.Min(HeroMax, HeroHealth + (HeroMax - HeroHealth) * 0.3f);
-            Health = Mathf.Min(MaxHealth, Health + (MaxHealth - Health) * 0.2f);
+            Health = Mathf.Min(MaxHealth, Health + MaxHealth * 0.1f);
+            Stagger = 0f;
             SetPhase(BoutPhase.Rest);
             SetState(Foe.Ready, 0f);
             Combo = 0;
@@ -1023,11 +1221,28 @@ namespace MoveIt.Games.Boxing
         /// <summary>Test hook: the opponent's health.</summary>
         public void SetHealth(float health) => Health = Mathf.Clamp(health, 0.01f, MaxHealth);
 
+        /// <summary>Test hook: the opponent's stagger.</summary>
+        public void SetStagger(float stagger)
+        {
+            Stagger = Mathf.Clamp01(stagger);
+            _sinceStaggered = 0f;
+        }
+
         /// <summary>Test hook: the opponent holds <paramref name="guard"/> for a long while and doesn't attack on its own (it
         /// still defends if it can: <see cref="Passive"/> stops that too).</summary>
         public void HoldGuard(Guard guard, float seconds = 100f)
         {
-            Guard = guard;
+            var h = guard == Guard.High ? GloveAt.Face : guard == Guard.Low ? GloveAt.Body : GloveAt.Down;
+            _hold[0] = _hold[1] = h;
+            _guardUntil = Time + seconds;
+            Hold(seconds);
+        }
+
+        /// <summary>Test hook: its gloves (as <see cref="HoldGuard"/>) one by one.</summary>
+        public void HoldGloves(GloveAt left, GloveAt right, float seconds = 100f)
+        {
+            _hold[0] = left;
+            _hold[1] = right;
             _guardUntil = Time + seconds;
             Hold(seconds);
         }
@@ -1037,7 +1252,8 @@ namespace MoveIt.Games.Boxing
         public void Throw(Attack attack, int side = 0, int follow = 0, Vector2? aim = null)
         {
             if (Phase != BoutPhase.Fighting) return;
-            var a = new PlannedAttack { Attack = attack, Side = Campaign.FromSide(attack) ? (side == 0 ? -1 : side) : 0, Follow = follow };
+            var a = new PlannedAttack { Attack = attack, Side = Campaign.FromSide(attack) ? (side == 0 ? -1 : side) : 0, Follow = follow,
+                                        Hand = side == 0 ? -1 : side };
             Begin(a, aim);
         }
 

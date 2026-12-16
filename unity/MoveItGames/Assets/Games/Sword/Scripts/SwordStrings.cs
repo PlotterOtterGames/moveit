@@ -120,6 +120,9 @@ namespace MoveIt.Games.Sword
         public static string PowerFull => T("Dy duart lart: SUPER!", "Both arms up: SUPER!");
         public static string Super => T("SUPER!", "SUPER!");
         public static string TwoHandsTip => T("Fshihet pas mburojës: godit me dy duar!", "It's hiding behind its shield: chop with both hands!");
+        /// <summary>The opponent's blade turned mid wind-up (a feint, after Wii's Swordplay).</summary>
+        public static string Feint => T("Fintë!", "Feint!");
+        public static string FeintTip => T("Fintë! Shiko shpatën deri në fund.", "A feint! Watch the sword to the very end.");
         public static string HighShieldTip => T("Mburoja e ka lart: godite anash!", "Its shield is up: swing from the side!");
         public static string FrontShieldTip => T("Mburoja e ka para: godite nga lart!", "Its shield is in front: chop from above!");
         public static string JumpTip => T("Fshirja vjen poshtë: kërce!", "The sweep comes low: jump!");

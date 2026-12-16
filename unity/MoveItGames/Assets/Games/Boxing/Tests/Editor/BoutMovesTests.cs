@@ -29,6 +29,58 @@ namespace MoveIt.Games.Boxing.Tests
         }
 
         [Test]
+        public void TheGloves_FollowEachHand_OnTheirOwn_TheModelsGlitchesDontMoveThem()
+        {
+            // the left hand up in front of the face, the right one hanging; then the right comes up to the belly
+            Body Pose(float t)
+            {
+                var b = Body.Stand();
+                b.LeftWrist = new Vector3(-0.1f, 0.2f, -0.22f);
+                if (t > 2f) b.RightWrist = Vector3.Lerp(b.RightWrist, new Vector3(-0.08f, -0.18f, -0.25f), Mathf.Clamp01((t - 2f) / 0.3f));
+                return b;
+            }
+            foreach (float glitches in new[] { 0f, 2f })
+            {
+                var r = Watch(Pose, 4f, new Random(7), glitches);
+                double Share(float from, float to, Func<HeroPose, bool> f)
+                {
+                    var span = r.Poses.Where(p => p.t >= from && p.t <= to).ToList();
+                    return span.Count(p => f(p.pose)) / (double)span.Count;
+                }
+                double leftFace = Share(0.5f, 1.9f, p => p.Guards(false, -1)), rightFace = Share(0.5f, 1.9f, p => p.Guards(false, 1));
+                double rightBody = Share(2.6f, 4f, p => p.Guards(true, 1)), leftStill = Share(2.6f, 4f, p => p.Guards(false, -1));
+                Console.WriteLine($"glitches {glitches}/s: left face {leftFace:0.00}, right face {rightFace:0.00}; then right body {rightBody:0.00}, left face {leftStill:0.00}; punches " +
+                                  string.Join(", ", r.Punches.Select(p => $"{p.Blow} {(p.Right ? "R" : "L")} {p.Time:0.00} {p.Rule} dir ({p.Direction.x:0.00},{p.Direction.y:0.00}) ext {p.Extension:0.0} v {p.Speed:0.0}")));
+                Assert.Greater(leftFace, 0.95, "the raised left glove guards the face's left");
+                Assert.Less(rightFace, 0.05, "the hanging right one guards nothing");
+                Assert.Greater(rightBody, 0.95, "the right glove at the belly");
+                Assert.Greater(leftStill, 0.95, "the left glove stays up");
+                // a quick raise may be read as a punch (forgiving: any quick move of a fist), but it never takes the glove
+                // it raised out of the guard it arrives in
+                Assert.IsFalse(r.Poses.Any(p => p.t > 2.25 && p.pose.RightOut), "the raised glove is never out");
+            }
+        }
+
+        [Test]
+        public void APunch_GoesDownTheSideItsGloveHeadsFor_AndItsGloveIsOut()
+        {
+            foreach (var (name, punch, side) in new (string, Func<float, Body>, int)[]
+                     {
+                         ("left jab", Jab(1f, right: false), -1),
+                         ("right jab", Jab(1f, right: true), 1),
+                         ("left hook", Hook(1f, right: false), -1),
+                         ("right body punch", BodyPunch(1f, right: true), 1),
+                     })
+            {
+                var r = Watch(punch, 2f, new Random(3));
+                var p = r.Punches.First(x => x.Time > 0.95);
+                Assert.AreEqual(side, p.Side, name);
+                var outRight = r.Poses.Where(x => x.t > p.Time + 0.05 && x.t < p.Time + 0.3).All(x => p.Right ? x.pose.RightOut : x.pose.LeftOut);
+                Assert.IsTrue(outRight, $"{name}: its glove out while it punches");
+            }
+        }
+
+        [Test]
         public void PunchesFromTheGuard_AreSeenOnce_EachItsKind()
         {
             int stray = 0;

@@ -27,6 +27,7 @@ Material:
     m_Floats:
     - _EdgePower: 1.6
     - _Strength: 0.6
-    m_Colors: []
+    m_Colors:
+    - _NearFade: {r: 0.5, g: 2.5, b: 0, a: 0}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

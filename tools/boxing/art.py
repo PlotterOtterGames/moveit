@@ -10,6 +10,8 @@ Writes unity/MoveItGames/Assets/Games/Boxing/Art/boxing_ui.png + boxing_ui.json 
     vs                     the intro's "VS"
     burst                  a white sunburst (tinted: a counter's flash, the count's backing)
     panel, capsule, disc   white shapes the HUD tints (panel and capsule drawn in nine pieces)
+    card                   the comic card (2026-12-07): the panel with a thick ink outline, a light top edge, a shaded bottom
+    bx_white_*, bx_gold_*  our comic lettering's glyphs (tools/boxing/lettering.py), their metrics in the json's "glyphs"
     ring                   a circle's outline (the portraits' frames)
     seg                    one segment of a health bar (white: tinted)
     star                   a five-pointed star (knockdowns, stars won)
@@ -17,6 +19,7 @@ Writes unity/MoveItGames/Assets/Games/Boxing/Art/boxing_ui.png + boxing_ui.json 
     arms_up, guard, lean, duck, punch   little figures doing the moves (the how-to, the super's call)
     bell, belt             the round's bell, a champion's belt
     stage_gym, stage_roof, stage_mountain, stage_stars   the climb's four places
+    drill_*, medal_1..4, ball, hook, upper   the trainings' (tools/boxing/training_art.py)
     sweat, streak          a drop (hits), a speed line (dodges)
 """
 import argparse
@@ -32,17 +35,30 @@ from PIL import Image
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, os.path.join(REPO, "tools", "dress"))
-from draw import INK, Piece, dilate, ellipse_pts, hexc, star_pts  # noqa: E402
+from draw import INK, Piece, dilate, ellipse_pts, erode, hexc, star_pts  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("space_art", os.path.join(REPO, "tools", "space", "art.py"))
 space_art = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(space_art)
 cell, pack, capsule_pts = space_art.cell, space_art.pack, space_art.capsule_pts
+sys.path.insert(0, HERE)
+import lettering as lt  # noqa: E402
 
 ART = os.path.join(REPO, "unity", "MoveItGames", "Assets", "Games", "Boxing", "Art")
 OUT = os.path.join(HERE, "out")
 WHITE = (1.0, 1.0, 1.0)
 SUN, ORANGE, CORAL, RED, SKY, GRAPE = "#FFE15A", "#FF8A3D", "#FF5A4E", "#E8403A", "#31C6F4", "#7B4FB5"
+INK_CARD = hexc("#140C24")
+
+
+def _shift(m, down, right):
+    """A mask moved down and right (negative: up and left), the gap left empty."""
+    out = np.zeros_like(m)
+    h, w = m.shape
+    ys, yd = (slice(0, h - down), slice(down, h)) if down >= 0 else (slice(-down, h), slice(0, h + down))
+    xs, xd = (slice(0, w - right), slice(right, w)) if right >= 0 else (slice(-right, w), slice(0, w + right))
+    out[yd, xd] = m[ys, xs]
+    return out
 
 
 def arc(cx, cy, r, a0, a1, n=24, ry=None):
@@ -172,6 +188,19 @@ def shapes():
         pts += arc(cx * 0.97, cy * 0.97, r * 0.97, a0, a0 + 90, 10)
     p.shape(pts, color=WHITE, outline=0.0)
     out.append(p)
+    # the comic card (2026-12-07, the polish): the panel's shape with a thick ink outline, a light rim along its top and
+    # left inside it and a shade along its bottom (the fill flat: it's stretched in nine pieces; the HUD tints it)
+    c = cell("card", 128)
+    whole = c.mask(pts)
+    inside = erode(whole, c.units(0.13))
+    c.paint(whole, color=INK_CARD)
+    c.paint(inside, color=(0.88, 0.88, 0.9))
+    d = int(c.units(0.09))
+    shade = np.clip(inside - _shift(inside, -d, -d // 2), 0, 1)
+    c.paint(shade, color=(0.62, 0.64, 0.75))
+    hi = np.clip(inside - _shift(inside, d, d // 2), 0, 1)
+    c.paint(hi, color=(1.0, 1.0, 1.0))
+    out.append(c)
     q = cell("capsule", 128, 64)
     q.shape(capsule_pts(1.95, 0.97), color=WHITE, outline=0.0)
     out.append(q)
@@ -342,14 +371,21 @@ def main():
         figure("arms_up", "arms_up"), figure("guard", "guard"), figure("lean", "lean"), figure("duck", "duck"),
         figure("punch", "punch"),
     ] + shapes() + stage_icons() + bits()
+    # the trainings' pictures (2026-12-07): the drills' badges, medals, a ball, hook and uppercut figures
+    import training_art  # noqa: E402
+    cells += training_art.cells(sys.modules[__name__])
     images = {c.name: c.image()[0] for c in cells}
+    # our comic lettering (tools/boxing/lettering.py): every glyph twice, white (tinted) and gold
+    glyph_pieces, glyph_metrics = lt.cells()
+    images.update({g.name: g.image()[0] for g in glyph_pieces})
     rects, height = pack(images, width=2048)
     sheet = np.zeros((height, 2048, 4), np.uint8)
     for name, (x, y, w, h) in rects.items():
         sheet[y:y + h, x:x + w] = images[name]
     Image.fromarray(sheet, "RGBA").save(os.path.join(ART, "boxing_ui.png"), optimize=True)
     with open(os.path.join(ART, "boxing_ui.json"), "w", encoding="utf-8") as f:
-        json.dump({"size": [2048, height], "sprites": [{"name": n, "rect": list(r)} for n, r in sorted(rects.items())]}, f, indent=1)
+        json.dump({"size": [2048, height], "sprites": [{"name": n, "rect": list(r)} for n, r in sorted(rects.items())],
+                   "ppe": lt.PPE, "track": lt.TRACK, "space": lt.SPACE, "glyphs": glyph_metrics}, f, indent=1, ensure_ascii=False)
     print(f"  {len(rects)} pictures -> boxing_ui.png (2048 x {height})")
     if args.preview:
         os.makedirs(OUT, exist_ok=True)

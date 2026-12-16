@@ -26,7 +26,9 @@ namespace MoveIt.Games.Boxing
     /// beaten = its belt at that difficulty (bronze, silver, gold); the champions' gloves to wear (Wii Sports' prize for
     /// beating its champion was his silver gloves); the stars of every difficulty together open the hero's outfits. Pure
     /// logic (tests); <c>BoxingGame</c> keeps it in PlayerPrefs with <see cref="Save"/> / <see cref="Load"/>. Saved as
-    /// "b2" since the climb became four stages (2026-11-19); a "b1" save (six stages) starts over.
+    /// "b2" since the climb became four stages (2026-11-19); a "b1" save (six stages) starts over. "b3" (2026-12-07, the
+    /// trainings) is "b2" with the drills after it: what the map shows (the climb or a drill) and each drill's best and how
+    /// often it was played; a "b2" save loads as it was, the drills not played yet.
     /// </summary>
     public sealed class BoxingProgress
     {
@@ -41,6 +43,23 @@ namespace MoveIt.Games.Boxing
         /// <summary>The fight chosen on the map, per difficulty.</summary>
         public readonly int[] Selected = new int[Difficulties];
         public int Fights, Wins;
+        /// <summary>What the map shows: -1 the climb, else a drill (<see cref="DrillKind"/>).</summary>
+        public int Mode = -1;
+        public const int DrillCount = 3;
+        /// <summary>Each drill's best score (<see cref="DrillKind"/>) and how often it was played.</summary>
+        public readonly int[] DrillBest = new int[DrillCount], DrillPlays = new int[DrillCount];
+
+        /// <summary>A drill played: counts it, keeps the best; true = a new best (a first try counts when it scored).</summary>
+        public bool RecordDrill(DrillKind kind, int score)
+        {
+            int k = (int)kind;
+            DrillPlays[k]++;
+            if (score <= DrillBest[k]) return false;
+            DrillBest[k] = score;
+            return true;
+        }
+
+        public int DrillMedal(DrillKind kind) => Drill.MedalOf(kind, DrillBest[(int)kind]);
 
         public int StarsOf(BoxingDifficulty d, int fight) => _stars[(int)d, fight];
         public bool Won(BoxingDifficulty d, int fight) => _stars[(int)d, fight] > 0;
@@ -121,7 +140,7 @@ namespace MoveIt.Games.Boxing
 
         // ------------------------------------------------------------------ saving
 
-        const string Version = "b2";
+        const string Version = "b3", Before = "b2";
 
         public string Save()
         {
@@ -134,13 +153,18 @@ namespace MoveIt.Games.Boxing
             sb.Append(';').Append(Outfit).Append(';').Append(Gloves).Append(';').Append(Difficulty);
             for (int d = 0; d < Difficulties; d++) sb.Append(';').Append(Selected[d]);
             sb.Append(';').Append(Fights).Append(';').Append(Wins);
+            // b3: the drills
+            sb.Append(';').Append(Mode);
+            for (int k = 0; k < DrillCount; k++) sb.Append(';').Append(DrillBest[k]).Append(';').Append(DrillPlays[k]);
             return sb.ToString();
         }
 
         public static BoxingProgress Load(string text)
         {
             var p = new BoxingProgress();
-            if (string.IsNullOrEmpty(text) || !text.StartsWith(Version + ";", StringComparison.Ordinal)) return p;
+            if (string.IsNullOrEmpty(text)) return p;
+            bool b3 = text.StartsWith(Version + ";", StringComparison.Ordinal);
+            if (!b3 && !text.StartsWith(Before + ";", StringComparison.Ordinal)) return p;
             try
             {
                 var parts = text.Split(';');
@@ -155,6 +179,15 @@ namespace MoveIt.Games.Boxing
                 for (int d = 0; d < Difficulties; d++) p.Selected[d] = Math.Max(0, Math.Min(Campaign.Fights - 1, Int(0)));
                 p.Fights = Int(0);
                 p.Wins = Int(0);
+                if (b3)
+                {
+                    p.Mode = Math.Max(-1, Math.Min(DrillCount - 1, Int(-1)));
+                    for (int d = 0; d < DrillCount; d++)
+                    {
+                        p.DrillBest[d] = Math.Max(0, Int(0));
+                        p.DrillPlays[d] = Math.Max(0, Int(0));
+                    }
+                }
                 if (p.Outfit >= p.OutfitsUnlocked) p.Outfit = 0;
                 if (!p.GlovesUnlocked(p.Gloves)) p.Gloves = 0;
                 for (int d = 0; d < Difficulties; d++)
