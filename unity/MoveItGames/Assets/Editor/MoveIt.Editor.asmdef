@@ -17,6 +17,7 @@
         "MoveIt.Games.Arcade",
         "MoveIt.Games.Space",
         "MoveIt.Games.Fairy",
+        "MoveIt.Games.Ring",
         "MoveIt.Shell",
         "Unity.RenderPipelines.Core.Runtime",
         "Unity.RenderPipelines.Universal.Runtime"

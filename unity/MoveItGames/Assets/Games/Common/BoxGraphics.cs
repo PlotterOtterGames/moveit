@@ -100,6 +100,10 @@ namespace MoveIt.Games
             // and chest, where lite's wrists jump most (Zana!'s measurements, docs/hardware.md "Zana!'s wand jumps"). Not
             // measured on the box yet
             "Boxing" => new Settings(0.75f, false, 30, model: "auto", screenScale: true),
+            // Boks! (2026-12-14, bare bones: primitives and a debug HUD): Superboks!'s settings, the full pose model (the
+            // guard holds the hands in front of the body, where lite's wrists jump most). 60 frames while it's only primitives
+            // (2026-12-15 night): the gloves follow the hands ~30 ms closer than at 30, and the TV shows each frame sooner; it holds them itself (RingGame.KeepPace)
+            "Ring" => new Settings(0.65f, false, 60, model: "full", screenScale: true),
             // Tenis!: Wii's camera looks down on the court, so nearly every pixel is shadow-receiving grass: without
             // real-time shadows (blob shadows under the players instead) 28.8-29 fps against 27.5 at 80 degrees C with
             // four chibis and the camera AI tracking (2026-11-05). Two players: the NPU's runs shared (30 a second: as

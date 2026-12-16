@@ -48,6 +48,9 @@ EditorBuildSettings:
     path: Assets/Games/Sports/Sports.unity
     guid: 5944a36b60c423046bf28ce3add29458
   - enabled: 1
+    path: Assets/Games/Ring/Ring.unity
+    guid: 26d1acdce5fe2694d9788b226f8afad3
+  - enabled: 1
     path: Assets/Scenes/MotionDebug.unity
     guid: e3b391124a167024589f6a73931f4017
   m_configObjects:

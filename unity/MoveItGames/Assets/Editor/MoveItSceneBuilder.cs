@@ -88,6 +88,7 @@ namespace MoveIt.EditorTools
             BuildSpaceScene();
             BuildFairyScene();
             BuildSportsScene();
+            RingSceneBuilder.BuildRingScene();
             EditorBuildSettings.scenes = new[]
             {
                 new EditorBuildSettingsScene(MenuScenePath, true),
@@ -104,13 +105,14 @@ namespace MoveIt.EditorTools
                 new EditorBuildSettingsScene(SpaceScenePath, true),
                 new EditorBuildSettingsScene(FairyScenePath, true),
                 new EditorBuildSettingsScene(SportsScenePath, true),
+                new EditorBuildSettingsScene(RingSceneBuilder.ScenePath, true),
                 new EditorBuildSettingsScene(MotionDebugScenePath, true),
             };
             PlayerSettings.runInBackground = true;  // keep receiving motion data when another window has focus
             BoxBuild.ApplyBranding();
             AssetDatabase.SaveAssets();
             EditorSceneManager.OpenScene(MenuScenePath);
-            Debug.Log("[MoveIt] Built Menu, Runner, Dress, Bowling, Paint, Sword, Boxing, Tennis, Volley, Kart, Arcade, Space, Fairy, Sports and MotionDebug scenes.");
+            Debug.Log("[MoveIt] Built Menu, Runner, Dress, Bowling, Paint, Sword, Boxing, Tennis, Volley, Kart, Arcade, Space, Fairy, Sports, Ring and MotionDebug scenes.");
         }
 
         [MenuItem("MoveIt/Build Menu Scene")]
