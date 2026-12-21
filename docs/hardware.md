@@ -3178,6 +3178,40 @@ must be switched on by hand). On top comes recognising a move: a punch ~0.14 s a
 person; 1-2 % on 2026-12-17). The same person's recording of 2026-12-15 replayed on the box closer to the camera and washed out lost 0-1 of
 900. A recording in that light would tell.
 
+### Drawing the hand ahead (2026-12-21, branch `look-ahead`)
+
+The user on the fixes above: "much better. but i feel we can improve even more", with github.com/toyxyz/toyxyz_RGBMocap as an example. Its
+network is too big for the box (or not free for commercial use), its body fit made Boks!'s reader worse; the idea that helps is drawing the
+hand where it will be when the picture reaches the TV. **`HandInterpolator.LookAhead`** (seconds, one for all games; a hand takes part when it
+has an `AheadUnit`, a torso length in its own units): Boks!'s gloves (their blocks too), Dueli!'s sword, Superboks!'s gloves, Lunapark!'s hands.
+Not: Pikturo!'s brush and Zana!'s wand (tuned on the user's own drawing), nor what the readers see as a punch or a cut.
+
+The speed is the last three samples', trusted as far as the last two steps agree, doubly less while the hand slows down, and fully while it
+speeds up in a straight line; at most a quarter torso ahead. The drawn hand coasts at its own eased speed and is pulled toward the guess.
+The game's own C# replayed on three of the user's recordings (six hands, 60 frames a second, the box's delays, against the heavy teacher;
+`unity/captures/ahead-20261221`: `Replay.cs`, `fast.py`, `accel.py`, all by `final.sh`):
+
+| Ahead | A fast move from rest, at its quickest | All moving | A step differs from the hand's own (median, 90th) | Past a stop (median, 90th, % of a torso) | Steps the hand didn't make, a minute |
+|---|---|---|---|---|---|
+| 0 ms (before) | 123 ms late | 131 ms | 41, 148 % | 2, 18 | 80 |
+| **40 ms** (the default) | **109** | **114** | 67, 215 % | 5, 16 | 117 |
+| 70 ms | 105 | 104 | 84, 260 % | 8, 19 | 149 |
+
+So it buys 14-27 ms and pays in evenness. Tried and dropped: adding the speed to the old filter (sooner, but a hand that jerked at every
+sample: 97, 279 %); trusting only steps alike (a punch from rest then gained nothing: 120-123 ms; it's a hand speeding up).
+
+**To compare on the TV**: the remote's **up arrow in Boks! and Dueli!** goes round 0, 40, 70 ms (`HandAhead`: said on the screen, remembered,
+taken by the other games too); PerfLab `ahead=`. Boks!'s punch list (`ring-punches.txt`) notes which one a bout was boxed with.
+
+**On the box** (that evening, 62 °C, the AI loaded like two people; `ab.sh`): it costs nothing. Boks! 50.4 / 47.9 / 52.6 fps at 0 / 40 / 70 ms
+(its own runs differ as much), Dueli! 56.3 / 57.0 at 0 / 40; a pose takes 56-59 ms to the HDMI in Boks! at all three. The switch and its text
+work in both games, no errors. The gain itself was measured on the recordings, not seen on the box: only a player's eye can judge it there.
+Tests: EditMode 193/193 (`HandCursorTests` has three new ones), PlayMode 22/23: Dueli!'s `TheScriptedSwordsman_ThroughTheCamera_GuardsAndCuts`
+read 19 cuts where 16 are allowed, then 15 and 16 on two more runs; the cuts aren't read from the drawn hand, that test sits at its limit.
+
+**The fast camera mode in the evening, first look** (lamps on, 21:40): the picture is bright enough (mean 122-125) at brightness level 9, whose
+exposure is 20 ms: 41-48 pictures a second instead of 64. Nobody was boxing: how a real player is followed in that light is still open.
+
 ## Recognition benchmarks (fill in as devices are tested)
 
 | Device | Backend | Model | Camera fps | AI fps | AI time | Capture→game latency | Notes |

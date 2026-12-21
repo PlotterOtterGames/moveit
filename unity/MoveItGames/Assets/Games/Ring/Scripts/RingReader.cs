@@ -232,7 +232,7 @@ namespace MoveIt.Games.Ring
             internal double RushSince = -1, RushAt = -1;
             internal NearMiss Rush;
             internal bool Sprung;
-            internal readonly HandInterpolator Shown = new HandInterpolator(GloveFilter.x, GloveFilter.y, GloveFilter.z);
+            internal readonly HandInterpolator Shown = new HandInterpolator(GloveFilter.x, GloveFilter.y, GloveFilter.z) { AheadUnit = 1f };
 
             internal Hand(int side) { Side = side; }
 

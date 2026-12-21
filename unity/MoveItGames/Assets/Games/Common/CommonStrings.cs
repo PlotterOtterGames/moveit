@@ -48,5 +48,9 @@ namespace MoveIt.Games
         public static string PlayAgain => T("Ngri duart lart për të luajtur përsëri", "Raise both hands to play again");
         public static string EscToMenu => T("Esc = menuja", "Esc = menu");
         public static string Go => T("NISU!", "GO!");
+        /// <summary>The setting being compared on the TV (<see cref="MoveIt.Games.HandAhead"/>).</summary>
+        public static string HandAhead(int milliseconds) => milliseconds == 0
+            ? T("Duart: si më parë (0 ms)", "Hands: as before (0 ms)")
+            : T($"Duart: {milliseconds} ms përpara", $"Hands: {milliseconds} ms ahead");
     }
 }

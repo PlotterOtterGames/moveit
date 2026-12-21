@@ -1193,6 +1193,15 @@ The user writes informal English, wants clear recommendations rather than option
   false punches). (4) The camera's brightness no longer sticks at full gain in daylight. Measure with `unity/captures/lag-20261221/ab.sh` +
   `hdmi.py`. **Not yet**: the user's play test; an evening (does the fast mode have light enough, lamps' flicker at 16 ms); a hot room; the
   TV's own delay (its game mode by hand); why 9 % of that morning's poses were missing.
+- **The hands drawn ahead (2026-12-21, branch `look-ahead`**, the user on the fixes: "much better. but i feel we can improve even more",
+  then "build it, but ... on a new branch so that we can test"; docs/hardware.md "Drawing the hand ahead"). `HandInterpolator.LookAhead`
+  (one for all games) for hands with an `AheadUnit` (a torso length in their units): Boks!'s gloves, Dueli!'s sword, Superboks!'s gloves,
+  Lunapark!'s hands; not Pikturo!'s brush, Zana!'s wand or the readers. On the user's recordings, the game's own code: a fast move from rest
+  123 -> **109** ms late, a moving hand 131 -> **114** (40 ms ahead, the default; 70: 105 / 104), paid in evenness (a step differs from the
+  hand's own by 41 -> 67 / 84 %) and a little further past a stop (2 -> 5 / 8 % of a torso). **The remote's up arrow in Boks! and Dueli! goes
+  round 0 / 40 / 70 ms** (`HandAhead`, remembered; PerfLab `ahead=`). Python and C# agree to the third decimal: after a change run
+  `unity/captures/ahead-20261221/final.sh`. No cost on the box (Boks! 48-53 fps, Dueli! 56-57 at every setting). **Not yet**: the user's choice of 0 / 40 / 70 on the TV, then the branch into main; the
+  Albanian "Duart: 40 ms përpara" / "Duart: si më parë".
 - **Vishu! (replaced Fruta on 2026-10-16, user: "replace the fruit game with a new game tailored towards girls: dress
   up that follows and sticks to your skeleton; the default view is the camera view of yourself; search the top games of
   this kind first and match them; fully develop it with proper assets and graphics").** Fruta (Slash) is deleted: scene,

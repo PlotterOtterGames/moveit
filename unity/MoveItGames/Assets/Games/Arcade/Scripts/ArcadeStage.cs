@@ -34,7 +34,7 @@ namespace MoveIt.Games.Arcade
                 for (int i = 0; i < Parts.Length; i++)
                 {
                     bool hand = i == (int)Part.LeftHand || i == (int)Part.RightHand;
-                    Parts[i] = hand ? new HandInterpolator(1f, 4f, 2f) { Margin = 0.5f, MaxExtrapolation = 0.08f }
+                    Parts[i] = hand ? new HandInterpolator(1f, 4f, 2f) { Margin = 0.5f, MaxExtrapolation = 0.08f, AheadUnit = PxPerTorso }
                                     : new HandInterpolator(1f, 2f, 1f) { Margin = 0.5f, MaxExtrapolation = 0.05f };
                 }
             }

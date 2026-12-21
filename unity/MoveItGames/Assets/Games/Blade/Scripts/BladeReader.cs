@@ -102,7 +102,7 @@ namespace MoveIt.Games.Blade
             internal bool Moving, Armed = true;
             internal double AwaySince = -1, SeenAt;
             internal float Reach = 1.15f;
-            internal readonly HandInterpolator Shown = new HandInterpolator(ShownFilter.x, ShownFilter.y, ShownFilter.z);
+            internal readonly HandInterpolator Shown = new HandInterpolator(ShownFilter.x, ShownFilter.y, ShownFilter.z) { AheadUnit = 1f };
             internal Hand(int side) { Side = side; }
             internal void Reset() { Count = 0; Moving = false; Armed = true; AwaySince = -1; Speed = 0f; Shown.Reset(); }
             internal Vector2 Back(int n) => At[(Count - 1 - n + 160) % 16];

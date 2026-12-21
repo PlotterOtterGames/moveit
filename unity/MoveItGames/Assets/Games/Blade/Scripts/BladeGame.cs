@@ -118,6 +118,8 @@ namespace MoveIt.Games.Blade
                 if (kb.pKey.wasPressedThisFrame) Autoplay = !Autoplay;
                 if (kb.hKey.wasPressedThisFrame) _details = !_details;
             }
+            // how far ahead the sword is drawn, to compare on the TV (without a camera the arrow turns the guard)
+            if ((Application.isMobilePlatform || _byCamera) && RemoteInput.Up) HandAhead.Next();
             if (Duel.Phase == DuelPhase.Over && (RemoteInput.Confirm || kb != null && kb.nKey.wasPressedThisFrame))
                 NewMatch(Duel.Winner == 0 ? (Opponent + 1) % BladeRoster.Opponents.Length : Opponent);
 

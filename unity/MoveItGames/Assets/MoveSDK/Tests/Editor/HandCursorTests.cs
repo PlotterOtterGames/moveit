@@ -129,6 +129,99 @@ namespace MoveIt.Motion.Tests
             Assert.AreEqual(last, x, 0.003, "waits at the newest sample");
         }
 
+        /// <summary>A hand's way (torso lengths) seen 30 times a second, 60 ms late, drawn 60 times a second as Boks!'s glove is,
+        /// <paramref name="ahead"/> seconds ahead: where it's drawn at each frame's moment.</summary>
+        static System.Collections.Generic.List<(double At, float X)> Drawn(System.Func<double, float> way, float ahead, double until,
+                                                                          float unit = 1f, float noise = 0f, double lastSample = 99, bool looks = true)
+        {
+            var before = HandInterpolator.LookAhead;
+            HandInterpolator.LookAhead = ahead;
+            try
+            {
+                var hand = new HandInterpolator(1.2f, 3f, 3f) { Margin = 0f, MaxExtrapolation = 0.06f, AheadUnit = looks ? unit : 0f };
+                var rng = new System.Random(11);
+                var drawn = new System.Collections.Generic.List<(double, float)>();
+                int sample = 0;
+                for (int f = 0; f / 60.0 < until; f++)
+                {
+                    double now = 0.07 + f / 60.0;
+                    for (; sample / 30.0 + 0.06 <= now && sample / 30.0 <= lastSample; sample++)
+                        hand.Sample(sample / 30.0, new Vector2((way(sample / 30.0) + Noise(rng) * noise) * unit, 0f), false, sample / 30.0 + 0.06);
+                    drawn.Add((now, hand.Evaluate(now, 1f / 60f, out _).x / unit));
+                }
+                return drawn;
+            }
+            finally { HandInterpolator.LookAhead = before; }
+        }
+
+        /// <summary>A straight punch's way: 1 torso length out in 0.3 s from <paramref name="from"/>, then held there.</summary>
+        static float Out(double t, double from) => Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((float)((t - from) / 0.3)));
+
+        [Test]
+        public void LookAhead_DrawsAMovingHandSooner_AndAFastOneStopsWhereItStopped()
+        {
+            // how long after the hand the drawn one is halfway out (s), over punches starting anywhere between two pictures
+            double Behind(float ahead)
+            {
+                double sum = 0;
+                for (int k = 0; k < 6; k++)
+                {
+                    double from = 1.0 + k / 180.0;
+                    var d = Drawn(t => Out(t, from), ahead, 2.2);
+                    int i = d.FindIndex(p => p.X >= 0.5f);
+                    sum += d[i - 1].At + (d[i].At - d[i - 1].At) * (0.5 - d[i - 1].X) / (d[i].X - d[i - 1].X) - (from + 0.15);
+                }
+                return sum / 6;
+            }
+            double a = Behind(0f), b = Behind(0.04f), c = Behind(0.07f);
+            Assert.Less(b, a - 0.008, $"40 ms ahead is there sooner ({a * 1000:0} ms behind the hand before, {b * 1000:0} now)");
+            Assert.Less(c, a - 0.015, $"70 ms ahead sooner still ({a * 1000:0} before, {c * 1000:0} now)");
+            var ahead70 = Drawn(t => Out(t, 1.0), 0.07f, 2.2);
+            System.Console.WriteLine($"behind the hand: {a * 1000:0} ms, 40 ahead {b * 1000:0}, 70 ahead {c * 1000:0}");
+            float Past(float ahead)
+            {
+                float most = 0f;
+                foreach (var p in Drawn(t => Out(t, 1.0), ahead, 2.2)) most = Mathf.Max(most, p.X);
+                return most - 1f;
+            }
+            float past0 = Past(0f), past40 = Past(0.04f), past70 = Past(0.07f);
+            System.Console.WriteLine($"past where it stopped: {past0:0.000}, 40 ahead {past40:0.000}, 70 ahead {past70:0.000}");
+            Assert.Less(past40, 0.13f, "a hand that stops dead is drawn only a little past where it stopped");
+            Assert.Less(past70, 0.18f, "70 ms ahead a little further");
+            Assert.AreEqual(1f, ahead70[ahead70.Count - 1].X, 0.01f, "and comes to rest there");
+        }
+
+        [Test]
+        public void LookAhead_LeavesAHandHeldStillAsSteady_AndWorksInAnyUnits()
+        {
+            double Steps(float ahead)
+            {
+                var d = Drawn(_ => 0f, ahead, 6.0, noise: 0.8f);   // (the camera's noise on a hand held still: 0.8 % of a torso length)
+                double sum = 0;
+                for (int i = 61; i < d.Count; i++) sum += (d[i].X - d[i - 1].X) * (d[i].X - d[i - 1].X);
+                return System.Math.Sqrt(sum / (d.Count - 61));
+            }
+            Assert.Less(Steps(0.07f), 0.003, "a hand held still moves under a third of a percent of a torso length a frame");
+            var torsos = Drawn(t => Out(t, 1.0), 0.07f, 2.0);
+            var pixels = Drawn(t => Out(t, 1.0), 0.07f, 2.0, unit: 300f);
+            for (int i = 0; i < torsos.Count; i++) Assert.AreEqual(torsos[i].X, pixels[i].X, 0.002f, "the same hand in pixels");
+        }
+
+        [Test]
+        public void LookAhead_WaitsWhenTheSamplesStop_AndOffMeansAsBefore()
+        {
+            float Way(double t) => (float)t * 2f;   // two torso lengths a second, and at 1 s the camera loses it
+            var d = Drawn(Way, 0.07f, 2.0, lastSample: 1.0);
+            float last = Way(1.0), most = 0f;
+            foreach (var p in d) most = Mathf.Max(most, p.X);
+            Assert.LessOrEqual(most, last + HandInterpolator.AheadMost + 0.06f, "it isn't chased off the screen");
+            Assert.AreEqual(d[d.Count - 20].X, d[d.Count - 1].X, 0.005f, "it waits");
+
+            var off = Drawn(Way, 0f, 1.0);
+            var never = Drawn(Way, 0.07f, 1.0, looks: false);   // (a hand that doesn't look ahead, whatever the setting)
+            for (int i = 0; i < off.Count; i++) Assert.AreEqual(never[i].X, off[i].X, "0 ms = exactly the hand of before");
+        }
+
         [Test]
         public void HandPoint_CarriesTheWristOnAlongTheArm_FromTheSteadyShoulder_TheElbowPlaysNoPart()
         {

@@ -182,6 +182,8 @@ namespace MoveIt.Games
                 // camera=1024x768 the sharp 30 fps mode, 640x480 the fast one; none: what the scene asks for
                 MoveIt.Motion.AndroidMotionService.SetCameraSize(Text("camera", BoxGraphics.Current.Camera));
                 MoveIt.Motion.AndroidMotionService.SetPoseRate(Number("poserate", 0f));   // poses a second in the fast mode
+                if (_settings.ContainsKey("ahead")) HandAhead.Use((int)Number("ahead", HandAhead.Default));   // ms the hands look ahead
+                else HandAhead.Remembered();
                 // render=2: every second frame drawn (with fps=60 the game still draws 30, but runs and shows at 60's steps);
                 // queued= / vsync=: Unity's own frame queue and swap interval (the wait for the screen)
                 UnityEngine.Rendering.OnDemandRendering.renderFrameInterval = Mathf.Max(1, (int)Number("render", 1f));

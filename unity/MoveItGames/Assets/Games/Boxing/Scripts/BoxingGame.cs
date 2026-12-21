@@ -77,8 +77,8 @@ namespace MoveIt.Games.Boxing
         /// hand evenly at the game's frame rate.</summary>
         readonly HandInterpolator[] _hands =
         {
-            new HandInterpolator(1f, 4f, 2f) { Margin = 0.5f, MaxExtrapolation = 0.08f },
-            new HandInterpolator(1f, 4f, 2f) { Margin = 0.5f, MaxExtrapolation = 0.08f },
+            new HandInterpolator(1f, 4f, 2f) { Margin = 0.5f, MaxExtrapolation = 0.08f, AheadUnit = 0.5f },
+            new HandInterpolator(1f, 4f, 2f) { Margin = 0.5f, MaxExtrapolation = 0.08f, AheadUnit = 0.5f },
         };
         double _lastSample;
         float _phaseTime, _shake, _slowMo = 1f, _slowUntil, _hitStopUntil;

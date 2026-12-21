@@ -116,7 +116,7 @@ namespace MoveIt.Games.Ring
             _cpu = new RingCpu(RingRoster.Opponents[Opponent].Clone(), 1, _seed++);
             _self = new RingPerson(RingRoster.Player("good"), 0, _seed++);
             _reader.Reset();
-            RingLog.Start($"against {RingRoster.Opponents[Opponent].Name}");
+            RingLog.Start($"against {RingRoster.Opponents[Opponent].Name}, the gloves {HandAhead.Milliseconds} ms ahead");
             RingPoses.Start(RingRoster.Opponents[Opponent].Name);
             _ways[0].Left = _ways[1].Left = 0f;
             _log.Clear();
@@ -212,6 +212,11 @@ namespace MoveIt.Games.Ring
             {
                 if (RemoteInput.Left) Choose(Opponent - 1);
                 else if (RemoteInput.Right) Choose(Opponent + 1);
+                else if (RemoteInput.Up)
+                {
+                    HandAhead.Next();
+                    RingLog.Add($"{Fight.Time,8:0.00} the gloves look {HandAhead.Milliseconds} ms ahead");
+                }
             }
 
             float dt = Mathf.Min(Time.deltaTime, 0.1f);
