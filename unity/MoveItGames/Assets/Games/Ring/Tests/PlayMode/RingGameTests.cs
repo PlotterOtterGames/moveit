@@ -24,13 +24,17 @@ namespace MoveIt.Games.Ring.Tests
 
         Process _sender;
         RingGame _game;
+        float _volume;
 
         [UnitySetUp]
         public IEnumerator SetUp()
         {
             Time.timeScale = 1f;
+            _volume = AudioListener.volume;
+            AudioListener.volume = 0f;  // tests make no noise
             RingGame.Autoplay = false;
             RingGame.StartOpponent = 0;
+            RingGame.Intro = false;
             SceneManager.LoadScene("Ring");
             yield return null;
             yield return null;
@@ -46,8 +50,11 @@ namespace MoveIt.Games.Ring.Tests
         public IEnumerator TearDown()
         {
             Time.timeScale = 1f;
+            Time.captureDeltaTime = 0f;
+            AudioListener.volume = _volume;
             RingGame.Autoplay = false;
             RingGame.StartOpponent = -1;
+            RingGame.Intro = true;
             if (_game != null) _game.HeldForTests = null;
             if (_sender != null && !_sender.HasExited) _sender.Kill();
             _sender?.Dispose();
@@ -149,6 +156,26 @@ namespace MoveIt.Games.Ring.Tests
             Assert.IsTrue(guard, "the held guard");
             Assert.IsTrue(leanLeft && leanRight, "steps to both sides");
             Assert.IsTrue(back, "the duck");
+
+            // the bout over (the next hit is a knockout), it says so and stays; the boxer goes on punching: the next one starts
+            var over = _game.Fight;
+            float end = Time.realtimeSinceStartup + 60f;
+            while (Time.realtimeSinceStartup < end && over.Phase != FightPhase.Over)
+            {
+                over.Fighters[1].Health = Mathf.Min(over.Fighters[1].Health, 0.01f);
+                over.Fighters[1].Stagger = 1f;
+                over.Fighters[1].Knockdowns = 4;
+                if (over.Phase == FightPhase.Count) Time.timeScale = 4f;
+                yield return null;
+            }
+            Time.timeScale = 1f;
+            Assert.AreEqual(FightPhase.Over, over.Phase, "knocked out");
+            yield return new WaitForSeconds(0.5f);
+            yield return Screenshot("ring_over.png");
+            end = Time.realtimeSinceStartup + 45f;
+            while (Time.realtimeSinceStartup < end && _game.Fight == over) yield return null;
+            Assert.AreNotSame(over, _game.Fight, "two punches: the next bout");
+            Assert.AreEqual(1, _game.Opponent, "against the next one, after a win");
         }
 
         /// <summary>The free right hand punching at each height against gloves before the face, photographed as it meets
@@ -200,6 +227,228 @@ namespace MoveIt.Games.Ring.Tests
             _game.HeldForTests = null;
             Log("the free hand against a high guard: " + string.Join("; ", results));
             CollectionAssert.AreEqual(wanted, results);
+        }
+
+        /// <summary>How every hit feels, picture by picture (a sixtieth of a second each, unity/captures/ring_feel/): the burst,
+        /// the head turning away, the block's pop, the lines and the solid boxer when the person is hit, the fall.</summary>
+        [UnityTest, Timeout(400000)]
+        public IEnumerator TheFeel_OfEveryHit_PictureByPicture()
+        {
+            var low = FighterInput.Guard(new Vector3(0.16f, -0.3f, 0.24f));
+            var ready = FighterInput.Guard(new Vector3(0.2f, 0f, 0.26f));
+            FighterInput Right(float x, float y) => FighterInput.Guard(new Vector3(-0.2f, 0f, 0.26f), new Vector3(x, y, 0.3f));
+            // (the person's right hand moves as a real one: drawn back first, then through: a swing from far out, an uppercut from low)
+            var wide = new Vector3(0.58f, 0.02f, 0.2f);
+            var under = new Vector3(0.2f, -0.33f, 0.2f);
+            Vector3 Back(string name) => name.StartsWith("hook_body") ? new Vector3(0.56f, -0.22f, 0.2f) : name.StartsWith("hook") || name == "down" ? wide :
+                name.StartsWith("uppercut") ? under : ready.RightHeld;
+            // name, who punches, the person's hands then, its punch, strength, the other's punch first (a counter), pictures
+            var shots = new (string name, int by, FighterInput hand, PunchKind kind, float strength, bool counter, GuardShape guard, float health, int frames)[]
+            {
+                ("light", 0, Right(0f, 0.2f), PunchKind.Straight, 0.25f, false, GuardShape.Low, 1f, 36),
+                ("straight", 0, Right(0f, 0.2f), PunchKind.Straight, 1f, false, GuardShape.Low, 1f, 36),
+                ("hook", 0, Right(-0.28f, 0.17f), PunchKind.Hook, 1f, false, GuardShape.Front, 1f, 64),
+                ("hook_body", 0, Right(-0.28f, -0.2f), PunchKind.Hook, 1f, false, GuardShape.Front, 1f, 64),
+                ("uppercut", 0, Right(-0.05f, 0.3f), PunchKind.Uppercut, 1f, false, GuardShape.Front, 1f, 64),
+                ("uppercut_body", 0, Right(0f, -0.05f), PunchKind.Uppercut, 1f, false, GuardShape.Front, 1f, 64),
+                ("body", 0, Right(0.05f, -0.25f), PunchKind.BodyJab, 1f, false, GuardShape.Front, 1f, 36),
+                ("block", 0, Right(0.05f, 0.2f), PunchKind.Straight, 1f, false, GuardShape.Front, 1f, 30),
+                ("counter", 0, Right(0f, 0.2f), PunchKind.Straight, 1f, true, GuardShape.Low, 1f, 72),
+                ("down", 0, Right(-0.1f, 0.15f), PunchKind.Hook, 1f, false, GuardShape.Front, 0.05f, 110),
+                ("hit", 1, low, PunchKind.Straight, 1f, false, GuardShape.Front, 1f, 44),
+                ("hit_hook", 1, low, PunchKind.Hook, 1f, false, GuardShape.Front, 1f, 70),
+            };
+            string dir = Path.GetFullPath(Path.Combine(Application.dataPath, "../../captures/ring_feel"));
+            Directory.CreateDirectory(dir);
+            foreach (var old in Directory.GetFiles(dir, "*.jpg")) File.Delete(old);
+            var seen = new List<string>();
+            foreach (var shot in shots)
+            {
+                _game.NewFight(shot.guard == GuardShape.Low ? 0 : 1);  // Arta holds low, Dritan before the face
+                _game.Cpu.Style.Still = true;
+                _game.HeldForTests = shot.by == 0 ? ready : shot.hand;
+                yield return new WaitForSeconds(1.5f);
+                var drawn = ready;
+                drawn.RightHeld = Back(shot.name);
+                if (shot.by == 0 && !shot.counter) _game.HeldForTests = drawn;
+                yield return new WaitForSeconds(0.3f);
+                var them = _game.Fight.Fighters[1];
+                them.Health = shot.health;
+                yield return new WaitForSeconds(0.3f);
+                Time.captureDeltaTime = 1f / 60f;
+                FightEvent? met = null;
+                void Seen(FightEvent e) { if (met == null && e.Fighter == shot.by && (e.Kind == FightEventKind.Landed || e.Kind == FightEventKind.Blocked)) met = e; }
+                _game.Fight.OnEvent += Seen;
+                if (shot.by == 0)
+                {
+                    if (shot.counter)
+                    {
+                        var aside = shot.hand;
+                        aside.Lean = 0.34f;
+                        _game.HeldForTests = aside;  // out of its way as it comes, and back at it
+                        for (int k = 0; k < 14; k++) yield return null;
+                        _game.Fight.Throw(1, 1, Jolt.Normal, 1f);
+                        for (int k = 0; k < 4; k++) yield return null;
+                    }
+                    bool body = shot.name.EndsWith("body"), round = shot.kind == PunchKind.Hook;
+                    Assert.IsTrue(_game.Fight.Punch(0, 1, new PunchShape { Kind = shot.kind, Body = body, Round = round ? 0.8f : 0.2f }, shot.strength), shot.name);
+                }
+                else Assert.IsTrue(_game.Fight.Throw(1, 1, shot.kind == PunchKind.Hook ? Jolt.Big : Jolt.Normal, shot.strength), shot.name);
+                int at = -1;
+                float turned = 0f;
+                bool lines = false, flying = false;
+                for (int k = 0; k < shot.frames + 40 && (at < 0 || k < at + shot.frames); k++)
+                {
+                    yield return new WaitForEndOfFrame();
+                    if (shot.by == 0)
+                    {
+                        var hand = shot.hand;
+                        hand.RightHeld = Vector3.Lerp(shot.counter ? hand.RightHeld : drawn.RightHeld, hand.RightHeld, (k + 1) / 12f);
+                        _game.HeldForTests = hand;
+                    }
+                    if (at < 0 && met != null) at = k;
+                    int hit = 1 - shot.by;
+                    turned = Mathf.Max(turned, _game.Boxer(hit).HeadTurned);
+                    lines |= _game.Effects.LinesShow;
+                    flying |= _game.Effects.Flying > 5;
+                    var t = ScreenCapture.CaptureScreenshotAsTexture();
+                    File.WriteAllBytes(Path.Combine(dir, $"{shot.name}_{k:000}.jpg"), t.EncodeToJPG(88));
+                    Object.Destroy(t);
+                    yield return null;
+                }
+                Time.captureDeltaTime = 0f;
+                _game.Fight.OnEvent -= Seen;
+                Assert.IsTrue(met != null, $"{shot.name}: it met something");
+                seen.Add($"{shot.name}: {met.Value} at picture {at}, head turned {turned:0} deg");
+                Assert.IsTrue(flying, $"{shot.name}: sparks fly");
+                Assert.AreEqual(shot.by == 1, lines, $"{shot.name}: lines over the screen only when the person is hit");
+                if (shot.by == 0) Assert.AreEqual(shot.name.EndsWith("body"), met.Value.Body, $"{shot.name}: where it lands");
+                if (shot.name == "block") Assert.Less(turned, 5f, "a block turns no head");
+                else if (!shot.name.EndsWith("body") && shot.name != "light") Assert.Greater(turned, 20f, $"{shot.name}: the head turns away");
+            }
+            // his punch goes by as you lean out of its way (ghosts of your head), and he stands rocked (stars round his)
+            Assert.IsTrue(_game.Sounds.Complete, "every sound is there");
+            _game.NewFight(1);
+            _game.Cpu.Style.Still = true;
+            _game.HeldForTests = low;  // (gloves down: nothing but the lean keeps it off)
+            yield return new WaitForSeconds(2f);
+            Time.captureDeltaTime = 1f / 60f;
+            _game.Fight.Throw(1, 1, Jolt.Normal, 1f);
+            var aside2 = low;
+            aside2.Lean = 0.34f;
+            _game.HeldForTests = aside2;
+            int ghosts = 0;
+            for (int k = 0; k < 26; k++)
+            {
+                if (k == 14) _game.Fight.Fighters[1].Stagger = 0.95f;
+                yield return new WaitForEndOfFrame();
+                ghosts = Mathf.Max(ghosts, _game.Effects.Flying);
+                var t = ScreenCapture.CaptureScreenshotAsTexture();
+                File.WriteAllBytes(Path.Combine(dir, $"dodge_{k:000}.jpg"), t.EncodeToJPG(88));
+                Object.Destroy(t);
+                yield return null;
+            }
+            Time.captureDeltaTime = 0f;
+            Assert.Greater(ghosts, 2, "a dodge leaves ghosts");
+            Assert.AreEqual(1f, _game.Fight.Fighters[0].Health, 1e-4f, "the punch went by");
+            _game.HeldForTests = null;
+            Log("the feel:\n" + string.Join("\n", seen));
+        }
+
+        /// <summary>Every picture of the game, photographed (ring_look_*.png): the two before the bout, each opponent from behind
+        /// your gloves, a hit, a knockdown and its count, you on the canvas, the knockout, whoever won.</summary>
+        [UnityTest, Timeout(240000)]
+        public IEnumerator TheLook_EveryPicture()
+        {
+            var guard = FighterInput.Guard(new Vector3(0.19f, 0.06f, 0.26f));
+            RingGame.Intro = true;
+            _game.NewFight(6);
+            yield return new WaitForSeconds(0.1f);
+            yield return Screenshot("ring_look_versus0.png");
+            yield return new WaitForSeconds(1.2f);
+            yield return Screenshot("ring_look_versus.png");
+            Assert.AreEqual(0f, _game.Fight.RoundClock, "nobody boxes yet");
+            RingGame.Intro = false;
+            _game.HeldForTests = guard;
+            for (int i = 0; i < RingRoster.Opponents.Length; i++)
+            {
+                _game.NewFight(i);
+                _game.Cpu.Style.Still = true;
+                if (i == 0)
+                {
+                    yield return new WaitForSeconds(0.45f);
+                    yield return Screenshot("ring_look_bell.png");
+                }
+                yield return new WaitForSeconds(1.6f);
+                yield return Screenshot($"ring_look_{RingRoster.Opponents[i].Name.ToLowerInvariant()}.png");
+            }
+            // leaning, ducking
+            var lean = guard;
+            lean.Lean = 0.3f;
+            _game.HeldForTests = lean;
+            yield return new WaitForSeconds(0.5f);
+            yield return Screenshot("ring_look_lean.png");
+            var duck = guard;
+            duck.Down = 0.4f;
+            _game.HeldForTests = duck;
+            yield return new WaitForSeconds(0.5f);
+            yield return Screenshot("ring_look_duck.png");
+            // a knockdown, the count, up again
+            foreach (int down in new[] { 1, 0 })
+            {
+                string who = down == 1 ? "them" : "you";
+                _game.NewFight(down == 1 ? 3 : 2);
+                _game.Cpu.Style.Still = true;
+                _game.HeldForTests = down == 1 ? guard : FighterInput.Guard(RingRules.LowHold);
+                yield return new WaitForSeconds(1.6f);
+                var f = _game.Fight;
+                f.Fighters[down].Health = 0.02f;
+                f.Fighters[down].Stagger = 0.6f;
+                if (down == 1) Assert.IsTrue(f.Punch(0, 1, new PunchShape { Kind = PunchKind.Uppercut }, 1f));  // (nothing guards against it)
+                else Assert.IsTrue(f.Throw(1, 1, Jolt.Big, 1f));
+                float until = Time.realtimeSinceStartup + 4f;
+                while (f.Phase != FightPhase.Count && Time.realtimeSinceStartup < until) yield return null;
+                Assert.AreEqual(FightPhase.Count, f.Phase, $"{who}: down");
+                yield return new WaitForSeconds(0.12f);
+                yield return Screenshot($"ring_look_{who}_falls.png");
+                while (f.Count < 1) yield return null;
+                yield return new WaitForSeconds(0.25f);
+                yield return Screenshot($"ring_look_{who}_count1.png");
+                while (f.Phase == FightPhase.Count && f.Count < 3) yield return null;
+                yield return new WaitForSeconds(0.25f);
+                yield return Screenshot($"ring_look_{who}_count3.png");
+                until = Time.realtimeSinceStartup + 8f;
+                while (f.Phase == FightPhase.Count && Time.realtimeSinceStartup < until) yield return null;
+                yield return new WaitForSeconds(0.35f);
+                yield return Screenshot($"ring_look_{who}_up.png");
+            }
+            // the knockout, won and lost
+            foreach (int loser in new[] { 1, 0 })
+            {
+                _game.NewFight(loser == 1 ? 5 : 6);
+                _game.Cpu.Style.Still = true;
+                _game.HeldForTests = loser == 1 ? guard : FighterInput.Guard(RingRules.LowHold);
+                yield return new WaitForSeconds(0.4f);
+                var f = _game.Fight;
+                f.Fighters[loser].Health = 0.02f;
+                f.Fighters[loser].Stagger = 1f;
+                f.Fighters[loser].Knockdowns = 4;
+                if (loser == 1) f.Punch(0, 1, new PunchShape { Kind = PunchKind.Uppercut }, 1f);
+                else f.Throw(1, 1, Jolt.Big, 1f);
+                yield return new WaitForSeconds(1f);
+                Time.timeScale = 6f;
+                float until = Time.realtimeSinceStartup + 10f;
+                while (f.Phase != FightPhase.Over && Time.realtimeSinceStartup < until) yield return null;
+                Time.timeScale = 1f;
+                Assert.AreEqual(FightPhase.Over, f.Phase);
+                yield return new WaitForSeconds(0.5f);
+                yield return Screenshot($"ring_look_ko{loser}.png");
+                yield return new WaitForSeconds(2.5f);
+                yield return Screenshot($"ring_look_over{loser}_a.png");
+                yield return new WaitForSeconds(2.2f);
+                yield return Screenshot($"ring_look_over{loser}_b.png");
+            }
+            _game.HeldForTests = null;
         }
 
         void StartFakePlayer(string script)

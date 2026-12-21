@@ -580,6 +580,19 @@ BOX = [  # Superboks!: a boxer's moves in a loop (the map's start: both hands up
         ("BOTH ARMS UP (super)", 1.4, dict(IDLE, hands=1)),
         ("guard", 1.0, GUARD))],
 ]
+BLADE = [  # Dueli! (2026-12-16): the guard is both hands up and apart, held still (the line between them the blade); a cut
+           # is the right hand drawn back at a person's pace, then swung fast across (BladeReader)
+    ("idle (calibration)", 2.5, IDLE),
+    *[seg for _ in range(6) for seg in (
+        ("GUARD UPRIGHT at the right (stops slashes)", 2.3, dict(IDLE, arm="blade_guard_upright")),
+        ("SLASH to the left", 2.1, dict(IDLE, arm="blade_slash_left")),
+        ("GUARD LEVEL overhead (stops chops)", 2.3, dict(IDLE, arm="blade_guard_level")),
+        ("CHOP", 2.1, dict(IDLE, arm="blade_chop")),
+        ("GUARD DIAGONAL rising to the right", 2.3, dict(IDLE, arm="blade_guard_diagonal")),
+        ("DIAGONAL CUT down to the left", 2.1, dict(IDLE, arm="blade_diagonal")),
+        ("SLASH to the right", 2.1, dict(IDLE, arm="blade_slash_right")),
+        ("rest", 0.8, IDLE))],
+]
 SCRIPTS = {"basic": BASIC, "bowl": BOWL, "slash": SLASH, "idle": IDLE_FIDGET, "dropout": DROPOUT, "jumps": JUMPS,
            "runner": RUNNER, "paint": PAINT, "paint2": PAINT2, "paint_page": PAINT_PAGE, "sword": SWORD, "sword_duo": SWORD_DUO, "sword_slice": SWORD_SLICE, "fly": FLY, "turns": TURNS, "brawl": BRAWL, "dress": DRESS,
            "runway": RUNWAY, "turn": TURN, "tennis": TENNIS, "tennis_move": TENNIS_MOVE, "place": PLACE,
@@ -588,7 +601,7 @@ SCRIPTS = {"basic": BASIC, "bowl": BOWL, "slash": SLASH, "idle": IDLE_FIDGET, "d
            "kart_duo": KART_DUO, "arcade_whack": ARCADE_WHACK, "arcade_slice": ARCADE_SLICE, "arcade_wall": ARCADE_WALL,
            "arcade_catch": ARCADE_CATCH, "arcade_flap": ARCADE_FLAP, "arcade_hoops": ARCADE_HOOPS, "arcade_duo": ARCADE_DUO,
            "space": SPACE, "space_duo": SPACE_DUO, "space_fly": SPACE_FLY, "space_fly_duo": SPACE_FLY_DUO,
-           "fairy": FAIRY, "fairy_duo": FAIRY_DUO, "box": BOX}
+           "fairy": FAIRY, "fairy_duo": FAIRY_DUO, "box": BOX, "blade": BLADE}
 TRANSITION_S = 0.25
 JUMP_HEIGHT_M = 0.35
 JUMP_TIME_S = 0.55
@@ -1503,6 +1516,38 @@ def fairy_draw(shape, half=0.2, centre=(-0.31, 1.48), raise_=0.45, hold=0.25, sp
 
 
 ARM_MOTIONS.update({f"fairy_{name}": fairy_draw(name) for name in ("swipe", "vee", "peak", "circle", "bolt", "heart")})
+
+
+# Dueli! (BladeReader): places in torso lengths round the shoulders' middle, x to the player's RIGHT, y up, as the reader
+# reads them; here in metres (x > 0 = the player's left, z < 0 = toward the camera).
+def blade_at(x, y, z=-0.30):
+    return (-x * TORSO_M, STAND["left_shoulder"][1] + y * TORSO_M, z)
+
+
+def blade_guard(left, right, hold=1.2, rise=0.5):
+    """Both hands to a guard (a sword held at both ends) at a person's pace, held still, then down."""
+    lw, rw = blade_at(*left), blade_at(*right)
+    return both(arm_keys("left", [(0, None, None), (rise, lw, None), (rise + hold, lw, None), (rise + hold + 0.4, None, None)]),
+                arm_keys("right", [(0, None, None), (rise, rw, None), (rise + hold, rw, None), (rise + hold + 0.4, None, None)]))
+
+
+def blade_cut(start, end, draw=0.75, swing=0.25):
+    """The right hand drawn back to `start` at a person's pace, a moment there, swung to `end` fast, then down."""
+    a, b = blade_at(*start), blade_at(*end, z=-0.40)
+    return both(arm_keys("right", [(0, None, None), (draw, a, None), (draw + 0.15, a, None), (draw + 0.15 + swing, b, None),
+                                   (draw + 0.5 + swing, b, None), (draw + 1.1 + swing, None, None)]),
+                arm_keys("left", [(0, None, None)]))
+
+
+ARM_MOTIONS.update({
+    "blade_guard_upright": blade_guard((0.35, -0.6), (0.35, 0.4)),
+    "blade_guard_level": blade_guard((-0.5, 0.6), (0.5, 0.6)),
+    "blade_guard_diagonal": blade_guard((-0.4, -0.5), (0.4, 0.3)),
+    "blade_slash_left": blade_cut((1.0, 0.05), (-0.6, -0.2)),
+    "blade_slash_right": blade_cut((-0.4, 0.1), (1.1, -0.2)),
+    "blade_chop": blade_cut((0.3, 0.8), (0.1, -0.8)),
+    "blade_diagonal": blade_cut((0.9, 0.7), (-0.5, -0.7)),
+})
 
 
 # Zana!'s wand (Wand.cs): a raised hand's wrist round the shoulders' middle in torso lengths (x to the player's right,

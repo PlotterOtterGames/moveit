@@ -55,6 +55,28 @@ namespace MoveIt.Games.Ring
         /// <summary>How often it throws although it never got in front of you.</summary>
         public float Wild = 0.5f;
 
+        // ---- one that reads you (ours, 2026-12-17, asked for as "a very difficult" one to test against; 0 for Wii's ladder)
+        /// <summary>How often it takes what it sees of you for what's coming: a hand drawn out wide is a swing, and its gloves go to that
+        /// side of its head (or its ribs), or it ducks under it. It sees only what you show, <see cref="SeesAfter"/> frames late.</summary>
+        public float Reads;
+        public int SeesAfter = 10;
+        /// <summary>How often it punches where your gloves aren't, as it sees them.</summary>
+        public float Seeks;
+        /// <summary>How often its next guard is the one against what you've been throwing.</summary>
+        public float Learns;
+        /// <summary>Up to this many more punches in a turn than its skill gives it.</summary>
+        public int Combo;
+        /// <summary>Its pauses, a share of the others': after its turn, open after a punch that came to nothing.</summary>
+        public float Rests = 1f;
+        /// <summary>It may attack at any time, not only in Wii's spells of a second and two thirds.</summary>
+        public bool Restless;
+        /// <summary>How quickly it moves its head (Wii's = 1: so slowly that its sway is a few centimetres), and how quickly it weaves
+        /// from side to side: with both it slips what is thrown at where it was.</summary>
+        public float Quick = 1f, Weave = 1f;
+        /// <summary>See <see cref="Fighter.KeepsGuard"/> and <see cref="Fighter.Shaken"/>.</summary>
+        public bool KeepsGuard;
+        public float Shaken = 1f;
+
         /// <summary>Never throws, or never moves at all (tests, the pictures).</summary>
         public bool Passive, Still;
 
@@ -100,6 +122,9 @@ namespace MoveIt.Games.Ring
     /// glove drawn back (0.75 s for the weakest boxer, a third of a second for the champion). If it lands, the other hand
     /// may follow at once, with no tell; if not, the stronger boxers mostly move about a while before the next: they punch
     /// harder and quicker, not oftener. Hit, it sometimes strikes back or moves off your line.
+    /// <para>The last one (<see cref="CpuStyle.Reads"/>) also looks at you, as a person would and as late: at a hand drawn back for
+    /// a swing, at what you throw most, at where your gloves aren't. It can be fooled the same ways: draw back wide and go straight,
+    /// change what you throw, and make it miss.</para>
     /// </summary>
     public sealed class RingCpu
     {
@@ -121,6 +146,18 @@ namespace MoveIt.Games.Ring
         FighterInput _input;
         float _shapeLeft, _calm = RoundCalm;
 
+        // what it has seen of the other, a frame each, and what it makes of it
+        struct Look { public Vector3 Left, Right; }
+        readonly Look[] _looks = new Look[32];
+        int _looked, _tallied;
+        readonly bool[] _wide = new bool[2];
+        GuardShape _expects;
+        float _expectLeft, _duckLeft;
+        readonly float[] _thrown = new float[4];
+        /// <summary>It's ducking under a swing it saw coming; it has its gloves where it expects one (tests, the screen).</summary>
+        public bool Ducking => _duckLeft > 0f;
+        public bool Expecting => _expectLeft > 0f;
+
         /// <summary>The guard it's in, and whether it just covered up.</summary>
         public GuardShape Shape { get; private set; }
         public bool Covering { get; private set; }
@@ -141,7 +178,7 @@ namespace MoveIt.Games.Ring
         float About => 0.9f + 0.2f * Rand;
 
         /// <summary>One of its spells in which it may attack.</summary>
-        public bool InTheMood => Mathf.Sin(2f * Mathf.PI * _clock) > 0f;
+        public bool InTheMood => Style.Restless || Mathf.Sin(2f * Mathf.PI * _clock) > 0f;
 
         /// <summary>The computer for <paramref name="dt"/> seconds: writes its input, throws when it will.</summary>
         public void Think(RingFight fight, float dt)
@@ -160,6 +197,8 @@ namespace MoveIt.Games.Ring
             var o = fight.Other(f);
             f.Tough = o.Free ? Style.Tough : 1f;
             f.Hurts = o.Free ? Style.Hurts : 1f;
+            f.KeepsGuard = Style.KeepsGuard;
+            f.Shaken = Style.Shaken;
             f.Tell = 0;
             f.Shell = f.Committed = false;
             if (Style.Still || fight.Phase != FightPhase.Boxing || !f.Boxing)
@@ -169,6 +208,7 @@ namespace MoveIt.Games.Ring
                 _blocks = f.Blocks;
                 _row = 0;
                 _calm = RoundCalm;
+                _expectLeft = _duckLeft = 0f;
                 if (Covering) Home();
                 _input = Guarded();
                 Start(Doing.Sway);
@@ -190,6 +230,7 @@ namespace MoveIt.Games.Ring
             // hit hard as it drew back, or through its closed gloves: that turn is over
             if (hit && f.StunLeft > 0f && (_doing == Doing.Tell || _doing == Doing.Shell)) Start(Doing.Sway);
             Guard(f);
+            Watch(o, waits);
 
             // a punch into its gloves: the other hand comes straight back, hardly drawn
             if (f.Blocks != _blocks)
@@ -218,6 +259,14 @@ namespace MoveIt.Games.Ring
                 bool go = _calm <= 0f && InTheMood && Rand < (align > 0f ? Style.Starts * align : Style.StartsAside);
                 go |= _calm <= 0f && inFront && Rand * Style.Pressure >= Covered(o) && Rand < Style.Starts;
                 if (go || missed) Start(Doing.Approach);
+                if (missed && Rand < Style.Reads)
+                {
+                    // right behind your miss
+                    Start(Doing.Tell);
+                    _answer = true;
+                    _length = AnswerFrames + 12f * Style.WindUp;
+                    _more = 1;
+                }
             }
 
             _input = Guarded();
@@ -260,13 +309,13 @@ namespace MoveIt.Games.Ring
                     break;
                 case Doing.Approach:
                     Mode = "approach";
-                    Go(f, line, Style.Chase + Style.Pressure);
+                    Go(f, line + Weaving(1f), Style.Chase + Style.Pressure);
                     if (inFront || _timer >= _length && Rand < Style.Wild) Start(Doing.Tell);
                     else if (_timer >= _length) Start(Doing.Sway);
                     break;
                 case Doing.Tell:
                     Mode = "tell";
-                    Go(f, line, Style.Chase + Style.Pressure);
+                    Go(f, line + Weaving(1f - Mathf.Clamp01(_timer / Mathf.Max(1f, _length))), Style.Chase + Style.Pressure);
                     f.Tell = _side;
                     f.Committed = true;
                     f.TellAt = Mathf.Clamp01(_timer / Mathf.Max(1f, _length));
@@ -285,7 +334,59 @@ namespace MoveIt.Games.Ring
                     AfterThePunch(fight, f);
                     break;
             }
+            if (_duckLeft > 0f && _doing != Doing.Tell && _doing != Doing.Punching) _input.Down = DuckDown;
             f.Input = _input;
+        }
+
+        const float WideFrom = 0.36f, ExpectFrames = 34f, DuckFrames = 24f, DuckDown = 0.34f;
+
+        Look Seen => _looks[(_looked - 1 - Mathf.Min(Style.SeesAfter, Mathf.Min(_looked - 1, _looks.Length - 1)) + 2 * _looks.Length) % _looks.Length];
+
+        /// <summary>Looks at the other: what it draws back for, and what it throws.</summary>
+        void Watch(Fighter o, bool waits)
+        {
+            if (Style.Reads <= 0f && Style.Seeks <= 0f && Style.Learns <= 0f) return;
+            if (_looked >= 2 * _looks.Length) _looked -= _looks.Length;
+            _looks[_looked++ % _looks.Length] = new Look { Left = o.Input.LeftHeld, Right = o.Input.RightHeld };
+            _expectLeft--;
+            _duckLeft--;
+            var seen = Seen;
+            for (int i = 0; i < 2; i++)
+            {
+                var hand = i == 0 ? seen.Left : seen.Right;
+                bool wide = (i == 0 ? -hand.x : hand.x) > WideFrom;
+                if (wide && !_wide[i] && waits && Rand < Style.Reads)
+                {
+                    bool low = hand.y < -0.16f;
+                    if (!low && Rand < 0.4f) _duckLeft = DuckFrames;
+                    else
+                    {
+                        _expects = low ? GuardShape.Ribs : GuardShape.Cheeks;
+                        _expectLeft = ExpectFrames;
+                    }
+                }
+                _wide[i] = wide;
+            }
+            // what each of your punches was, once it's over
+            var last = o.Last;
+            if (last.State == PunchState.Out || o.LastSerial == _tallied) return;
+            _tallied = o.LastSerial;
+            for (int i = 0; i < _thrown.Length; i++) _thrown[i] *= 0.82f;
+            _thrown[(int)RingRules.ShapeAgainst(last.Kind, last.AtBody || last.Kind == PunchKind.BodyJab)] += 1f;
+        }
+
+        /// <summary>The guard against what you've thrown most lately.</summary>
+        GuardShape Against()
+        {
+            float all = 0f;
+            foreach (float t in _thrown) all += t;
+            float pick = Rand * all;
+            // (mostly the one thrown most, now and then another you use: not always the same answer)
+            int most = 0;
+            for (int i = 1; i < _thrown.Length; i++) if (_thrown[i] > _thrown[most]) most = i;
+            if (Rand < 0.6f) return (GuardShape)most;
+            for (int i = 0; i < _thrown.Length; i++) if ((pick -= _thrown[i]) <= 0f) return (GuardShape)i;
+            return (GuardShape)most;
         }
 
         /// <summary>Its guard: closes up after a few hits in a row, else goes from one of its own to another now and
@@ -296,6 +397,12 @@ namespace MoveIt.Games.Ring
             {
                 _hitsTaken = f.HitsTaken;
                 _after = RingRules.ShapeAgainst(f.LastHit, f.LastHitBody);
+                // the same again won't do: its gloves go where it was just hit
+                if (Rand < Style.Learns)
+                {
+                    _expects = _after;
+                    _expectLeft = ExpectFrames;
+                }
                 bool itsTurn = _doing == Doing.Tell || _doing == Doing.Punching || _doing == Doing.Shell;
                 if (itsTurn) _row = 0;
                 else if (++_row >= Style.CoversAfter)
@@ -314,6 +421,7 @@ namespace MoveIt.Games.Ring
             var was = Shape;
             Shape = Style.Homes[_random.Next(Style.Homes.Length)];
             if (Shape == was && Style.Homes.Length > 1) Shape = Style.Homes[(System.Array.IndexOf(Style.Homes, was) + 1) % Style.Homes.Length];
+            if (Rand < Style.Learns && _thrown[0] + _thrown[1] + _thrown[2] + _thrown[3] > 1.5f) Shape = Against();
             _shapeLeft = Style.Stays * RingRules.FrameRate * About;
         }
 
@@ -380,7 +488,7 @@ namespace MoveIt.Games.Ring
         {
             bool itsTurnWas = _doing == Doing.Tell || _doing == Doing.Punching || _doing == Doing.Open;
             if (itsTurnWas && what != Doing.Tell && what != Doing.Punching && what != Doing.Open)
-                _calm = Mathf.Lerp(CalmFrames, CalmFrames * 0.5f, Style.Skill) * About;
+                _calm = Mathf.Lerp(CalmFrames, CalmFrames * 0.5f, Style.Skill) * About * Style.Rests;
             _doing = what;
             _timer = 0f;
             float spell = Mathf.Lerp(120f, 60f, Style.Hurry) * About;
@@ -389,7 +497,7 @@ namespace MoveIt.Games.Ring
                 case Doing.Sway:
                     _length = spell;
                     _amplitude = Mathf.Lerp(0.1f, 0.8f, Style.Sway) * (0.6f + 0.4f * Rand);
-                    _turn = Mathf.Lerp(0.02f, 0.08f, Style.Exact) * About * (Rand < 0.5f ? -1f : 1f);
+                    _turn = Mathf.Lerp(0.02f, 0.08f, Style.Exact) * Style.Weave * About * (Rand < 0.5f ? -1f : 1f);
                     _offLine = 0f;
                     break;
                 case Doing.LineUp:
@@ -401,13 +509,13 @@ namespace MoveIt.Games.Ring
                     break;
                 case Doing.Approach:
                     _length = Mathf.Lerp(90f, 30f, Style.Pressure) * About;
-                    _more = (Rand < Style.Follows ? 1 : 0) + (Rand < Style.Skill * 0.6f ? 1 : 0);
+                    _more = (Rand < Style.Follows ? 1 : 0) + (Rand < Style.Skill * 0.6f ? 1 : 0) + (Style.Combo > 0 ? _random.Next(Style.Combo + 1) : 0);
                     break;
                 case Doing.Shell:
                     _length = ShellFrames * About;
                     break;
                 case Doing.Open:
-                    _length = Mathf.Lerp(OpenFrames, OpenFrames * 0.65f, Style.Skill) * About;
+                    _length = Mathf.Lerp(OpenFrames, OpenFrames * 0.65f, Style.Skill) * About * Mathf.Lerp(0.5f, 1f, Style.Rests);
                     break;
                 case Doing.Tell:
                     _side = Rand < Style.OwnHand ? 1 : -1;
@@ -421,9 +529,29 @@ namespace MoveIt.Games.Ring
 
         /// <summary>The height it punches from this time, which is where it aims: the face from a high guard, the body from a low
         /// one, or now and then from a high one too.</summary>
-        float Aim() => Shape == GuardShape.Low || Rand < Style.Low
-            ? -0.17f + (Rand * 2f - 1f) * 0.02f
-            : 0.14f + (Rand * 2f - 1f) * 0.05f;
+        float Aim()
+        {
+            bool low = Shape == GuardShape.Low || Shape == GuardShape.Ribs || Rand < Style.Low;
+            if (Style.Seeks > 0f && _looked > 0 && Rand < Style.Seeks)
+            {
+                // the face or the body, whichever your gloves leave open
+                var seen = Seen;
+                float face = Over(seen.Left, 0.15f) + Over(seen.Right, 0.15f), body = Over(seen.Left, -0.17f) + Over(seen.Right, -0.17f);
+                low = face > body || face == body && Rand < 0.4f;
+            }
+            return low ? -0.17f + (Rand * 2f - 1f) * 0.02f : 0.14f + (Rand * 2f - 1f) * 0.05f;
+        }
+
+        /// <summary>A quick one weaves in from side to side as it comes, and is on your line only as it punches.</summary>
+        float Weaving(float much)
+        {
+            if (Style.Quick <= 1f) return 0f;
+            _phase += Mathf.Abs(_turn);
+            return Mathf.Cos(Mathf.PI * _phase) * 0.6f * RingRules.MaxLean * Mathf.Sqrt(much);
+        }
+
+        /// <summary>A glove before this height, near the middle.</summary>
+        static float Over(Vector3 glove, float y) => Mathf.Abs(glove.x) < 0.22f && Mathf.Abs(glove.y - y) < 0.14f ? 1f : 0f;
 
         float Tolerance(float line) =>
             Mathf.Lerp(0.1f, 0.2f, Mathf.Abs(line) / RingRules.MaxLean) * (2f - Style.Exact) * RingRules.MaxLean;
@@ -437,12 +565,13 @@ namespace MoveIt.Games.Ring
         void Go(Fighter f, float x, float keen)
         {
             float v = Mathf.Clamp01(Mathf.Lerp(0.25f, 1.2f, keen));
-            _input.Lean = Mathf.Clamp(f.Lean + (x - f.Lean) * v * 0.04f, -RingRules.MaxLean, RingRules.MaxLean);
+            _input.Lean = Mathf.Clamp(f.Lean + (x - f.Lean) * Mathf.Min(0.3f, v * 0.04f * Style.Quick), -RingRules.MaxLean, RingRules.MaxLean);
         }
 
         FighterInput Guarded()
         {
-            var i = FighterInput.Guard(_doing == Doing.Shell ? RingRules.ShellHold : _doing == Doing.Open ? RingRules.OpenHold : RingRules.HandOf(Shape));
+            var i = FighterInput.Guard(_doing == Doing.Shell ? RingRules.ShellHold : _doing == Doing.Open ? RingRules.OpenHold :
+                RingRules.HandOf(_expectLeft > 0f ? _expects : Shape));
             if (_doing == Doing.Tell || _doing == Doing.Punching)
             {
                 // the punching hand goes to the height it punches from

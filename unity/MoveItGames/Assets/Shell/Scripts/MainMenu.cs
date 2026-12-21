@@ -77,6 +77,13 @@ namespace MoveIt.Shell
             },
             new Entry
             {
+                Scene = "Blade", Color = new Color(0.28f, 0.5f, 0.86f),
+                Title = () => T("Dueli!", "Duel!"),
+                Description = () => T("Mbaje shpatën tërthor goditjes, pastaj godit: shtyje kundërshtarin nga platforma",
+                                      "Hold your sword across the cut, then strike: push your rival off the platform"),
+            },
+            new Entry
+            {
                 Scene = "Tennis", Color = new Color(0.93f, 0.6f, 0.1f),
                 Title = () => T("Tenis!", "Tennis!"),
                 Description = () => T("Tund dorën si raketë dhe mund çiftin tjetër në tenis", "Swing your arm like a racket and beat the other pair at tennis"),

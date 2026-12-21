@@ -3129,6 +3129,55 @@ pushed its file the moment the box was back (its start command never got through
 leftover scripts on both sides. A fresh boot's first half hour ran one window a core heavier (Gara!'s round-3 window: 3.4
 cores busy, 5 % of frames late, native memory 372 MB against 294; the same game under the policy straight after: normal).
 
+### The delay from a hand to the TV (2026-12-21)
+
+The user, after playing that morning: "it doesnt feel responsive at all. are the games not parsing inputs correctly, or the
+model not good enough". Mostly neither: **delay**. Boks!'s reader still read 74-77 of 79 labelled punches with that morning's
+missing poses cut into the recording (77 without). Tools and data: `unity/captures/lag-20261221` (gitignored): `ab.sh
+"<name>|<PerfLab settings>|<fake_sender script>" ...` traces each setting on the box (`atrace gfx sched` +
+`dumpsys SurfaceFlinger --latency`), `hdmi.py` follows each pose from its arrival in the game to the HDMI output.
+
+**Before and after**, both builds the same afternoon with the same script (64 °C, the NPU loaded like one player, medians, ms):
+
+| | The picture is this old when the AI gets it | AI | Pose in the game -> HDMI | **Hand -> HDMI** | Frames a second |
+|---|---|---|---|---|---|
+| Boks! before / after | 47 / 18.5 | 35 / 39 | 86 / 56 | **168 / 113** | 47 / 48 |
+| Tenis! before / after | 44 / 17 | 25 / 23 | 94 / 70 | **163 / 110** | 29.9 / 29.7 |
+| Vrapo! before / after (ordinary camera mode) | 43.5 / 43 | 25.5 / 24 | 85 / 63 | **154 / 130** | 29.4 / 29.9 |
+
+Not in these numbers: the exposure before the first byte arrives, and the TV's own delay (the box has no ALLM: its game mode
+must be switched on by hand). On top comes recognising a move: a punch ~0.14 s after it set off, Tenis!'s swing ~0.18 s (camera time).
+
+1. **The camera's fast mode** (`CameraModes`, `CameraSource`, `CameraTuner`). At 1024 x 768 the camera delivers 30 pictures a second and
+   each one trickles over USB for ~38 of its 45 ms. Its 640 x 480 comes at up to 120, but Android's external camera HAL drops rates
+   above the bound in `/vendor/etc/external_camera_config.xml`. The app lays a copy with a higher bound over that file (a bind mount
+   through the box's `su`) and restarts the HAL: nothing is written to the box's partitions, a restart of the box undoes it, the app
+   does it again when it starts. Without root everything stays as it was.
+   - **The camera's automatic exposure must be off there**: with it the camera stopped sending pictures within seconds (7 of 10 runs of
+     12 s with plain `v4l2-ctl`), and the HAL then waits for ever (Android's camera service hangs; only restarting the HAL helps). With
+     a fixed exposure it runs without a gap, and the exposure sets the rate: 99 a second up to 6 ms, 77 at 10, 64 at 16, 48 at 20, 31 at
+     25; around 8 ms it stopped again. `CameraTuner` is the automatic exposure now (16 ms, then gain and gamma), a watchdog
+     (`MotionService.watchCamera`) wakes a stopped camera with a short exposure, else restarts the HAL and stays in the ordinary mode.
+   - **Every picture costs Android's camera service work**: at 96 a second the pose AI fell from 30 to 23 poses a second and Boks! from 49 to
+     39 fps (no gain at all); at 64 both stay, for about a quarter of a core. The AI takes the freshest picture when the NPU is about to
+     be free, at most 36 a second (`MotionService.due`; ~32 in practice).
+   - It sees 1.13x less around the player than the ordinary mode (a player needs to stand ~13 % further back), and it needs light: 16 ms
+     instead of up to 33. In a room too dark for it (its brightest still under a mean of 70 for 5 s) the ordinary mode comes back by itself.
+     **Not tried in the evening yet.**
+   - Ordinary mode on purpose: the home screen, Vrapo! and Gara! (heat), Vishu! (its picture is the game). PerfLab `camera=1024x768` /
+     `640x480`, `poserate=`.
+2. **Unity's frame pacing off** (`BoxBuild`; `TUNDU_PACING=1` builds with it): a frame handed over took 50 ms to the HDMI in every 30 fps game,
+   without it 23-27. The price: with it every frame of Tenis! stayed for exactly two refreshes, without it ~5-10 % for one or three (while
+   tracing), Vrapo! ~3 %. `vsync=2` or drawing every second frame of 60 (PerfLab `vsync=`, `render=`) didn't shorten the wait with pacing on.
+3. **Boks!'s punches fly shorter** (`RingRules.FreeOut*`: 0.095-0.08 s, swings 1.4 times that; before 0.12-0.1 and 1.5): 20 ms sooner on
+   the other for a straight, ~40 for a swing. Lower thresholds in the reader were tried and left alone: 4-10 ms sooner for 13 -> 25 false punches.
+4. **The brightness was stuck in daylight** (`CameraTuner`): climbed to full gain and gamma 190 on a dark morning, it only came down above a
+   mean of 170, so it stayed there all day at 130-150. It now tries a level less above 118 and remembers one that was too dark.
+
+**Found and not explained**: in the user's bout that morning 9 % of the poses were missing (holes up to 0.23 s, the pose model unsure of the
+person; 1-2 % on 2026-12-17). The same person's recording of 2026-12-15 replayed on the box closer to the camera and washed out lost 0-1 of
+900. A recording in that light would tell.
+
 ## Recognition benchmarks (fill in as devices are tested)
 
 | Device | Backend | Model | Camera fps | AI fps | AI time | Capture→game latency | Notes |

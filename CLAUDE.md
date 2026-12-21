@@ -983,63 +983,216 @@ The user writes informal English, wants clear recommendations rather than option
   user's and a child's play test (above all: do the gloves feel like theirs now, is a guard held as it should be, the
   close camera and the hero's faint outline on the TV, the opponent's moves), a loss's results shot against a big opponent (the camera behind its back: as before), the measuring bot never punching
   Jeti (it defends his sweeps all round).
-- **Boks! (game 14, 2026-12-14, bare bones: the core system only).** The user: "i need a box game that matches the mechanics of
+- **Boks! (game 14, 2026-12-14: the core system; 2026-12-16 the punch's feel; 2026-12-17 night Wii's look as a baseline).** The user: "i need a box game that matches the mechanics of
   the wii sports boxing game ... start by ignoring all the work in superboks ... the very basic bare bones game and work only
   on physics and mechanics. no other graphics". Superboks! is untouched and nothing of it is used. Built from assumptions
   (12-14: "this doesnt behave at all like the wii game"), then on Wii Sports run in Dolphin (12-15, reviewed the same day),
   then with the person's gloves as free hands (12-15 evening, after "it isnt working at all ... the hands are too linked to
   the arms, they should be freeform"), then for the fun of it (12-15 night, after "this feels much better. but there is still a
   ton of work ahead ... match the movements ... more fun and more responsive"). **docs/wii-boxing.md is the reference**:
-  "Review and re-study" (Wii's rules, each confirmed / wrong / unknown), "The free gloves", and **"What makes it fun: hits,
-  turns, openings"** (the last section: what Wii does on a hit, what the recording shows, what Boks! lacked, what it has now).
-  Backups: `D:\Backups\boks-before-{review,free-hands,core-feel}-2026-12-15`.
+  "Review and re-study" (Wii's rules, each confirmed / wrong / unknown), "The free gloves", "What makes it fun: hits,
+  turns, openings", **"The punch's feel"** (Wii's effects and sounds, measured, and ours) **"Six punches, read as they're
+  thrown"**, "Swings by their two ends, one punch once, and the King" and **"A punch as hard as it's thrown, and none lost"**
+  (2026-12-17, the last three sections). Backups: `D:\Backups\boks-before-{review,free-hands,core-feel}-2026-12-15`,
+  `boks-before-moves-2026-12-17`; in git since 934daf0.
   Code `Assets/Games/Ring` (namespace and assemblies `MoveIt.Games.Ring`, scene `Games/Ring/Ring.unity` by
-  `Editor/RingSceneBuilder.cs`; home tile "Boks!"; `BoxGraphics` "Ring": 60 fps while it's only primitives, the full pose
-  model).
+  `Editor/RingSceneBuilder.cs`; home tile "Boks!"; `BoxGraphics` "Ring": 60 fps, the full pose model).
   **The person** (`RingReader`, engine-free; tuned on a recording of the user boxing while the TV prompted each move,
   `motion-service-py/sessions/clips/boks-20261215`): each glove is its hand all the time (110 ms behind it); a punch is the
-  hand rushing at the other boxer; its kind as they really throw them: a hook's hand was just > 0.7 torso lengths out at its
-  side, an uppercut sets off under -0.7 or shoots up (`KindNow`, a moment later), a body punch goes straight in from low, else
-  a straight; a hand coming back from the far side, the idle hand swinging
-  low and hands swinging along with a quick dodge are none. The body is theirs too: the lean,
+  hand rushing at the other boxer, seen by samples the pose model is sure of (the idle hand hidden behind the turned body
+  jumped in unsure ones: most of the false punches); **six punches** (2026-12-17, after "the swings are not registering,
+  everything looks like punch to the face"): straight, swing, uppercut, each at the head or the body, told as it's first seen and
+  again with every picture for the first 0.65 of its way (`PunchShape`, `RingReader.Now`, `RingFight.Press`; the glove bends to
+  it): how far round by how far out the hand just was (0.42 .. 0.74 torso lengths, a swing from 0.64; straights bend a little
+  too), an uppercut from under the belly or shooting up near the middle, as high as the hand goes. A big step it's sure of is a
+  fast swing, not a mistake (it crosses a torso length between two pictures), and a swing or an uppercut is also told by its two
+  ends, surely out and then surely across, whatever a blurred picture between shows (`CameThrough`). **How hard** (2026-12-17 evening,
+  after "some movements not being translated that well into punches"): the hand's own speed on a scale for each kind (`Force`;
+  before, its quickest ever: after one hard punch all were full ones). **A doubtful one is a light punch** (`Strike`: at most 0.22 until
+  the hand has gone 0.5 torso lengths): up from a hand held across the middle, while the body moves, slow ones, jabs in the depth only;
+  nothing: a hand sliding home, both hands brought up, the idle hand swinging low, a depth that flips there and back. An uppercut
+  from the hips that goes ahead more than up becomes a straight on its way (`GoesAhead`: hands hanging between punches). **A read
+  punch always answers**: held through the 0.13 s of being hit (`Glove.Held`), a glove in the air while nobody boxes (`Glove.Air`).
+  `ring-punches.txt` beside the game's saves on the box lists, with the bout's seconds, every punch read, where the hand went next, what
+  came of it, and the rushes that were none with the reason (`RingLog`, text only), and since the user's yes of 2026-12-17 (numbers only,
+  no picture) **`ring-poses/`** keeps the joints of the newest 12 bouts (`RingPoses`: only where a file `ring-poses.on` lies beside the saves:
+  never on a family's box). **When the user says something wasn't read: `unity/captures/ring-20261217/moves/pull.sh`** fetches both and
+  plays each bout through the reader (`RING_SET=Field=value,...` tries numbers on that very bout). The body is theirs too: the lean,
   a real **duck** (`FighterInput.Down`: punches at the face go over it), the shoulders' turn (drawn). The camera losing them:
   the gloves stay for 0.8 s, then the bout waits (also before anyone steps in).
   **The bout** (`RingRules` every number, `RingFighter`, `RingFight`; 60 Hz, gloves in 8 sub-steps): Wii's damage by kind, the lone
   straight's half and the other hand's full one right after a landed punch, the weaker hand, stagger, knockdowns, the count,
-  rounds, judges. A person's punches fly the way their kind goes (`FreeAt`: a hook out beside the head and in, an uppercut up
-  under the chin) over 60 % of the 1.2 m between the boxers. **A hit throws the body** (`Knock`: Wii's, measured: head, body,
+  rounds, judges. A person's punches fly the way they're thrown (`FreeAt`: a swing out beside the head or the ribs and in, an
+  uppercut from below under the chin or into the belly) over 60 % of the 1.2 m between the boxers, and go on past what they hit
+  (`Glove.Follow`: across, up). **A hit throws the body** (`Knock`: Wii's, measured: head, body,
   gloves, along the punch; knocked gloves stop nothing) and **time slows as Wii's does**: a big hit to half speed for half a
   second, a counter to 5 %, a knockdown to 10 % (`RingFight.TimeScale`, at most one in 3 s); the person's own gloves and body
   never slow. A hit on the person kicks the view.
+  **The feel** (2026-12-16, the user: "create the basic effects that make the game feel fun: the gloves, impact, effects ...
+  whatever you can find what the wii game used to increase the punch feel. no hard focus on graphics yet"): Wii's effect file read,
+  every kind of punch photographed frame by frame in Dolphin, its sounds measured, then ours at the same counts and times
+  (`RingFeel` the numbers, `RingFx` all effects as two meshes made anew each frame, `RingBoxer` the boxers as drawn, `RingShapes`
+  the glove, `RingSounds`): real gloves pointing along the forearm, drawn out as they fly and flattened on what they hit, a wisp
+  behind each; a hit = a star burst in the hit boxer's colour (a counter's gold), streaks, sparks, sweat, gone in ~8 frames but
+  hanging in the air while time is slowed; the head turns away and the face winces, **his gloves are knocked apart**
+  (`Fighter.GlovesApart`: also an opening); a block = a green ring; being hit = orange lines in from the screen's edges, your
+  boxer solid for a moment, the view rolling over; stars round a rocked head, ghosts of a dodge, dust and a thud on the mat, what
+  a hit took white on the gauge. Sounds `ring_*` from `tools/music/ring_sfx.py` (a swish with every punch, slap / thump / boom by
+  size, a dry block, everything lower in a slow moment, a crowd that reacts), no music.
   **The computer** (`RingCpu`, `RingRoster`): Wii's moods, sway, tells and five rows by skill (`CpuStyle.At`), and ours on top:
   **guards with a hole each** (`GuardShape`: before the face = hook or body; at the cheeks = straight or body; low = the face;
   an uppercut through all), Arta low, Dritan front, Mira cheeks, Genti, Lori and Kampioni changing; **turns**: yours while it
   sways; hit 2-4 times in a row it closes up (only an uppercut gets in), then, or when its mood takes it, it's its turn (1-3
   told punches; light hits don't stop it, a big one or a counter does); blocked or dodged, it stands wide open for 0.7-1.1 s.
+  **The seventh, "Mbreti"** (`RingRoster.King`, 2026-12-17, the user: "make a very difficult npc"): he looks at you, 0.17 s late
+  (`CpuStyle.Reads`, `Seeks`, `Learns`, ...; 0 for the others): a hand drawn out wide finds his gloves there or his head ducked, his
+  guard follows what you throw most and where you just hit, he punches where your gloves aren't, with the other glove up. Fooled by
+  a wide draw and a straight. Simulated wins of 24: perfect 24, good 0, the others 0. **The remote's ← → choose the opponent**
+  (remembered: `ring.opponent`).
   Keys: ← → lean, ↓ duck, C gloves at the chest, G the belly, B the waist, F J the left's / right's punch, R U their hook (from
-  the waist a body punch and an uppercut), Shift light, OK a right straight, 1-6 the opponent, P plays itself, H the debug text
-  (PerfLab `autoplay=1`, `opponent=0-5`, `hud=full`). The log says each punch read (`[Ring] R Hook 0.52 from .. at ..`).
-  **On the recording** 69 of 72 punches read (lite 58), each kind as thrown, 33 others (61 before). **Balance**
-  (`RingCpuTests.ThePeoplesFights_AgainstTheLadder`, simulated people, wins of 6 against the six): perfect 6 everywhere (0.8-2.6
-  min), good 6 6 6 6 5 6 (2-3.9 min), careful child 6 6 6 4 2 2, child 6 6 0 0 0 0, masher 6 6 6 5 1 0, turtle and still 0.
-  **Tests**: quick runner 74 (`R=unity/MoveItGames/Assets/Games/Ring; M=unity/MoveItGames/Assets/MoveSDK/Runtime;
+  the waist a body punch and an uppercut), Shift light, OK a right straight, 1-7 the opponent, P plays itself, H the debug text
+  (PerfLab `autoplay=1`, `opponent=0-6`, `hud=full`). The log says each punch read (`[Ring] R Hook 0.52 from .. at ..`).
+  **On the recording** (its 79 punches labelled by kind and height) 77 read, 74 as their kind, 71 at their height, 13 extra ones, mostly
+  light (strengths p10 / p50 / p90 of all: 0.22 / 0.51 / 0.9); lite 58 and 32: keep the full model. It was prompted one move at a time:
+  `moves/Free.cs` simulates fighting freely. **Balance** (`RingCpuTests.ThePeoplesFights_AgainstTheLadder`, simulated people, wins of 6
+  against the six and Mbreti; a person's punches 0.55 of Wii's health, `Tough` 0.8 .. 2.7, Mbreti 2.8): perfect 6 everywhere (0.7-2.7 min), good
+  6 6 6 6 6 6 1 (1.6-3.7 min), careful child 6 6 6 5 0 0 0, child 6 6 1 0 0 0 0, masher 6 6 6 6 4 0 0, turtle and still 0. Since 2026-12-21 (shorter
+  flights, 24 fights each, which the test runs now): perfect 24 24 24 24 24 24 24, good 24 24 24 24 23 21 0, careful child 24 24 24 20 4 0 0, child 24 24 1 0 0 0 0, masher 24 24 24 24 9 3 0, turtle and still 0.
+  **Tests**: quick runner 102 (`R=unity/MoveItGames/Assets/Games/Ring; M=unity/MoveItGames/Assets/MoveSDK/Runtime;
   tools/logic-tests/quick/run.sh -- $R/Scripts/Ring{Rules,Fighter,Fight,Cpu,Roster,Reader}.cs
-  $M/{HandInterpolator,OneEuroFilter,Body,Joint,JointTimeline}.cs $R/Tests/Editor/*.cs`), Unity EditMode Ring + motion
-  113/113, PlayMode `RingGameTests` 3/3 (port 5041; `ring_*.png`). Work tools in `unity/captures/ring-20261215` (gitignored):
+  $M/{HandInterpolator,OneEuroFilter,Body,Joint,JointTimeline}.cs $R/Tests/Editor/Ring{Fight,FreeHands,Cpu,Reader}Tests.cs`;
+  `RingFeelTests` needs Unity), Unity EditMode Ring + motion 146/146, PlayMode `RingGameTests` 4/4 (port 5041; `ring_*.png`;
+  muted; `TheFeel_OfEveryHit_PictureByPicture` writes twelve kinds of hit and a dodge, a sixtieth of a second a picture, into
+  `unity/captures/ring_feel`: `feel.sh` runs it alone, `strip.py <name>` makes a sheet). Work tools in `unity/captures/ring-20261215` (gitignored):
   `bench.sh` replays the recording through the reader and whole bouts (`RING_SET=Field=value,...`, `RING_FPS=60`), `why.sh` where
   a bout's time and punches go, `kinds.sh` + `kinds2.py` the kinds read, `lag.py` the glove's delay, `pair.py` the game beside
-  the camera's frames. **Dolphin**: `D:\Tools\dolphin\Dolphin-x64` (keep its sound off), study scripts
+  the camera's frames; in `ring-20261217`: `read.sh` scores the reader against the labels (`truth2.txt`; `RING_SET=Field=value,...`),
+  `stress.sh` the recording made faster, wider and blurred, `king.sh` the King against simulated people (`RING_SET=` his numbers),
+  `kingrec.sh` opponents against the recorded punches, `fake.sh` the punches read while the hand hardly moved (three recordings), `frames.py` the camera's frames, `kinds_sheet.py` the
+  six punches side by side, `moves/` (`run.sh <Test> <file.cs>`: `FreeIt` the simulated fight, `SpeedIt` the strengths, `RefIt` every refusal beside
+  the heavy model's hand, `UpIt` uppercuts against straights, `BoutIt` a pose log; `runold.sh` the reader before; `build4.sh` tests and APK), `rec2/` the TV prompts for a second recording with all six. **Dolphin**: `D:\Tools\dolphin\Dolphin-x64` (keep its sound off), study scripts
   `D:\WiiStudy\scripts4` (`rig.py` scripts both boxers with no keys, saved state 1 = round 1; `react.py` a hit's body, `slow.py`
-  the slow moments).
-  **On the box** (2026-12-16 ~09:10, `builds/android/Tundu.apk`; the one before is
-  `builds/android/Tundu-2026-12-15-before-boks-feel.apk`; `box.sh` sends the recording over Wi-Fi, `boxab.sh` compares PerfLab
-  settings): 55-60 fps with the NPU loaded like two people (main 11 ms, render 7.5, GPU 12), no errors, 99 punches read. URP's
-  full Lit took ~9 ms for the floor alone: simple materials now; the game holds its 60 itself (`RingGame.KeepPace`: BoxGraphics
-  went down to 30 for 20 s after a rough two seconds), 30 with nobody there. Twice the frames is over the heat budget once it
-  has art: measure again then.
-  **Not yet**: the user's play test of it (above all: the slow moments' length, the tells and the open moment with the camera's
-  lag, whether their hooks read, the turns' pace; a child), the Albanian (the tile "Boks!" / "Dorezat janë duart e tua: mbaju
-  lart, gjej hapësirën dhe godit", the screen's few words); everything that isn't the core (art, sounds, music, menus, a climb).
+  the slow moments, `breff.py` the effect file, `fxshots.py` every frame of a punch, `sounds.py` + `soundlook.py` its sounds).
+  **On the box** (2026-12-17 17:35 box time, `builds/android/Tundu.apk`: strengths, held and doubtful punches, the pose log switched on
+  there; the recording sent over Wi-Fi, loaded like two people: 51-56 fps, 88 punches read, the AI 30 a second, no errors; by itself against Mbreti 54-58 fps, 60-66 °C; before it
+  `Tundu-2026-12-17-before-boks-moves.apk` (the King's build), before that `Tundu-2026-12-17-before-boks-king.apk`; the numbers here are the six punches' build's, before that `builds/android/Tundu-2026-12-17-before-boks-kinds.apk`, before the effects `Tundu-2026-12-16-before-boks-effects.apk`; `box.sh`
+  sends the recording over Wi-Fi, `boxfx.sh` films it boxing by itself): 55-58 fps with the recording and the NPU loaded like two
+  people (main 12 ms, render 8.4, GPU 12.4; 52-53 while a screenshot is taken), the AI 30 poses a second, 88 punches read (60
+  straights, 11 swings, 9 uppercuts, 8 at the belly: most of the recording is prompted straights), no errors, 63 °C. URP's full Lit took ~9 ms for the floor alone: simple materials; the game holds
+  its 60 itself (`RingGame.KeepPace`: BoxGraphics went down to 30 for 20 s after a rough two seconds), 30 with nobody there. Twice
+  the frames is over the heat budget once it has art: measure again then.
+  **The look (2026-12-17 night**, the user: "lets on the graphics on the box game. i dont want to take anything at all from superboks.
+  i want to first build from the wii games box. mimic their graphics, then on another session we will adapt to my style ... heavily
+  stylized, not heavy on the box, not ai like, less is more design, no useless texts. study the wii game very closely"): **docs/wii-boxing.md
+  "How it looks"** has the study (its models, textures and light files parsed: `D:\WiiStudy\scripts7` `brres.py`, `geo.py`; every
+  moment photographed in Dolphin with the camera read from memory: `cams.py`, `where.py`, `down.py`, `win.py`, pictures in
+  `D:\WiiStudy\dolphin\look`). Wii's secret: no lights, one small picture of a ball read by the surface's way to the eye (the arena's
+  lamps mirrored in it), the hall's light painted, a long lens low behind the see-through you, almost nothing on the screen. Ours,
+  all as code, nothing of Nintendo's: `art/ring` (Blender headless, `art/ring/run.sh --boxers --arena --portraits --preview --export`,
+  ~10 s; previews worked out with the game's own sums in `art/ring/previews`): eight boxers of our own (you, Arta, Dritan, Mira,
+  Genti, Lori, Kampioni, Mbreti with a crown), Mii-like build (a big head, a cone body, flared shorts, big shoes, no arms, gloves
+  nearly the head's size), the ring with our name on the canvas and pads, four ropes, a dark hall, its people (cones with painted
+  faces, half as big again, few, darker each row, hopping as the crowd gets worked up), lamps and screens; `tools/ring`: `light.py`
+  (the light ball, `ring_light.png`), `faces.py` (four faces each: looking, blinking, hurt, glad; the crowd's), `hud.py` (the sheet
+  `ring_ui.png` and `Scripts/RingSheet.cs`: names, scoreboard with lamp digits, health pies, fire words `Boks!` `Rrëzim!` 1-10
+  `K.O.`, `FITOVE!` `HUMBE` `BARAZIM`, VS, in Inter (OFL, from Blender's folder)). In Unity: `RingStage` (the rules box 1.2 m apart
+  with fist-sized heads; drawn at Wii's 1.98 m and sizes, the way between them 1.65 longer, nothing of the rules changed),
+  `RingBoxer` (pieces placed from the rules, legs that step, faces, the see-through you via a depth pass, posed for the pictures
+  round the bout), `RingLooks`, `RingArena`, `RingHud` (one `HudBatch` draw), shaders `Tundu/RingShine`, `Tundu/RingHall`,
+  `Tundu/RingDepth` (`Tundu/RingToy`, `RingShapes` and the primitives' materials are gone). Shots: before each bout the two side by
+  side in VS (2.7 s; OK skips; `RingGame.Intro`, tests turn it off), the bout through Wii's camera (2.35 m behind, 1.3 m up, 30
+  degrees), rising over whoever's down as the count goes, the winner from low under the lamps with the result on a band, then the
+  next opponent with ‹ › and two gloves knocking (two punches). The health shows only as a pie beside a boxer just hit. The skeleton
+  mirror only with H. Effects re-scaled to the drawn sizes; the burst now many thin rays with a clear middle, the trails streaky.
+  Tests: `RingGameTests.TheLook_EveryPicture` (every opponent, VS, falls and counts both ways, K.O., won, lost: `ring_look_*.png`;
+  `unity/captures/ring-look`: `scene.sh`, `look.sh [test]`, `prof.sh [install]`, `heat.sh`, `box.sh`), Ring + motion EditMode 146/146,
+  PlayMode 6/6. **On the box** (2026-12-17 ~23:45 box time, `builds/android/Tundu.apk`; the one before is
+  `Tundu-2026-12-17-before-boks-graphics.apk`): playing itself with the NPU loaded like two people 52-57 fps (main ~11.3 ms, render
+  ~8.5, the GPU ~30 % busy at 600 MHz: the art costs the GPU what the grey prototype did), 10 minutes under the app's heat policy
+  settling at 70.6 °C with the clocks never trimmed, no errors; at the screen's full resolution 52 fps (0.8 is worse: 48), so 0.65
+  stays. **Not yet**: the user's look on the TV and their own style (the next session's), a child's.
+  **Not yet**: the user's play test of the strengths, of what is read now and of the gloves that always answer (2026-12-17 evening), then
+  `moves/pull.sh` and the bout's own pose log: what "unsure" refuses (the commonest refusal in their later bouts), whether the straights
+  from the hips now go where they meant, whether hands sliding home flat were punches; a second recording with all six prompted (its own yes needed; nobody
+  has recorded swings or uppercuts at the belly, nor straights from a chin guard: simulated only); still the effects' amount and
+  loudness, the slow moments' length, the tells with the camera's lag; a child), the Albanian (the tile "Boks!" / "Dorezat
+  janë duart e tua: mbaju lart, gjej hapësirën dhe godit", the sheet's words in tools/ring/hud.py); music, menus, a climb.
+- **Dueli! (game 15, 2026-12-16, bare bones: the core system).** The user: "ignore all the work done for the sword game, i hate
+  it. i want to build a fresh one, and at the moment set up the mechanics and physics and fun of the wii game ... dont work on
+  graphics or anything else, we just need first to study the game and build on mechanics and physics and fun. ignore the
+  current sword game on tundu completely". Shpata! is untouched and nothing of it is used. **docs/wii-sword.md is the
+  reference**: its first sections (the 2026-12-08 disc reading: the computer's database), then **"Running the duel in Dolphin
+  (2026-12-16)"** (Resort's Swordplay run in Dolphin, the player's sword scripted frame by frame: the arena, the sword, the
+  lunge, hits and pushes, the guard rule, the recoil and counter, rounds) and **"Dueli!: a fresh game"** (what maps to what).
+  Code `Assets/Games/Blade` (namespace and assemblies `MoveIt.Games.Blade`, scene `Games/Blade/Blade.unity` by
+  `Editor/BladeSceneBuilder.cs`; home tile "Dueli!" after Boks!; `BoxGraphics` "Blade": Boks!'s settings, 60 fps, the full pose
+  model). **Wii's, measured or read**: a round platform of radius 5 m over water, the duellists start 4.56 m apart and hover
+  ~1.95 m apart (out of reach); a cut carries its duellist in (up to 1.4 m in 0.13 s) and meets the other at the end of its
+  lunge; its class by its speed in Wii's measure (the blade's turn, degrees a 60 Hz frame: under 8 light, under 13 medium);
+  it pushes the other along the cut by its speed (0.055 m a unit: a medium hit ~0.7 m); **a guard stops a cut whose way
+  crosses its blade by more than 40 degrees** (Wii's: within 50 of the cut's turning axis), so a cut gets past a guard only
+  along it; a blocked cutter recoils (1 s, open) and a cut into it lands; 45-second rounds, a draw at time-out, first to two, a
+  final when tied; the computer from Wii's records (ranks 99, 82, 64, 47, 33, 22: attack rate, the tell, guards, defending,
+  counters, feints, combos). **Ours, marked so in the code**: the camera's inputs (below), the tells + 0.18 s for the camera, a
+  hit on an open duellist pushes 1.5x, the minimum push 0.3 m, the lunging attacker walks back to the hover gap and a pushed
+  duellist walks back in half of its push (Wii's measured 0.4 of 0.76 m), the computer attacks only while the other is free
+  (Wii's "while the player is within reach and free"), takes a 0.5 s breather, may drop its wind-up to guard, doesn't circle
+  toward the water. **The person** (`BladeReader`, engine-free): **the guard = both hands up and apart, held still, as a sword
+  held at both ends: the line between the wrists is the blade** (Wii's B button and its angle); **a cut = a hand (or both
+  together) moving fast (3 torso lengths a second, upward 7: raising the sword is no cut) and far (0.5)**, its way the way it
+  went, its speed x 2.2 = Wii's measure; both hands moving alike, the arm coming back within 1 s (unless very hard) and the
+  pose model's jumps are nothing; a cut passing beside or over the other misses. **Keys** (no camera): G held = guard (↑ level,
+  → / ← diagonals, else upright), A D S Q E W = cuts (← → ↓ ↙ ↘ ↑), Shift light, OK a chop, P plays itself, H details, 1-6 the
+  opponent, N / OK the next match; PerfLab `autoplay=1`, `opponent=0-5`, `hud=full`. **Balance** (`BladeCpuTests`, simulated
+  people with a camera's lag reading tells, guarding across them and cutting along the other's guard; wins of 6 against Ari,
+  Bora, Kreshnik, Dafina, Gjergj, Teuta): perfect and good 6 everywhere (0.3-0.9 min), careful child 6 6 6 6 2 2, child 5 6 3 4
+  2 0, masher (nonstop, never guards) 6 6 6 6 5 3, turtle and still 0. Diagnostics (Explicit): `BladeWhy` (every event counted
+  per match), `BladeTrace` (one match second by second). **Tests**: quick runner 27 (`B=unity/MoveItGames/Assets/Games/Blade;
+  M=unity/MoveItGames/Assets/MoveSDK/Runtime; tools/logic-tests/quick/run.sh -- $B/Scripts/Blade{Rules,Duel,Roster,Cpu,Person,Reader}.cs
+  $M/{Body,Joint,JointTimeline,HandInterpolator,OneEuroFilter}.cs $B/Tests/Editor/*.cs`), Unity EditMode
+  `MoveIt.Games.Blade.Tests` 27/27, PlayMode `BladeGameTests` 2/2 (port 5045: a whole match played by itself, screenshots
+  `blade_*.png`; `fake_sender --script blade` through the camera: every guard's line read, the cuts going their ways).
+  Dolphin tools: `D:\WiiStudy\scripts5` (`rig_swf.py`, `swf.py`, `rec.py`; Dolphin's saved state 2 = a duel under way; its
+  Remote now has the Nunchuk off for Resort: the boxing config is `User/Config/WiimoteNew.boxing.ini`).
+  **The hands reworked (2026-12-17, after the user's play test: "the sword more responsive to the movement of the hand; a way
+  to tell blocking from attacking by the hands; read the Wii game again for what made it fun"; docs/wii-sword.md "What Wii's
+  computer does with the player's sword")**: Wii read and run again first: **its computer watches the player's sword** (a
+  guard that follows turns square to the line the player's blade is held in within 6-9 frames; a stance that follows leans
+  with it; the strong ones guard again out of a stagger), and a sword held without B stops nothing. Now: **the person's sword
+  is their hand every frame** (`BladeReader.PoseAt`: the hilt at the sword hand, the blade along the arm from its shoulder in
+  3D, an arm that looks short pointing at the other; Boks!'s gloves' timing; `BladeView.Draw(d, dt, held)`, both fists drawn,
+  knocked back 0.35 s when blocked); **two hands up and apart = the guard** (no holding still: it turns with the hands),
+  **one hand, or both together on the hilt, swung fast = a cut** (2.6 torso lengths a second, 0.32 far: sooner than 3 / 0.5),
+  one hand breaking out of a guard while the other stays = a cut; the computer (`BladeCpu`: `Watch`, `Follow`) reads the
+  person's `DuelInput.SwordAngle` / `SwordShown` its reaction late and turns a following guard at `BladeRules.GuardTurnRate`
+  480 degrees a second (Wii's `defenseFollowShare` per record: `CpuStyle.GuardFollow`, `StanceFollow`, `StaggerDefense`,
+  `TurnShare`); a recoiling duellist may guard again from `StaggerGuardAfter` 0.85 s and still walks back to its spot. Simulated
+  people wind up before each cut (`PersonStyle.Aim`: the arm to where the cut starts, which a following guard reads). Balance
+  (wins of 12 against the six): perfect 12 everywhere, good 12 12 12 12 10 3, careful child 12 11 5 9 0 0, child 12 7 7 6 1 0,
+  masher 12 12 12 12 8 1, turtle and still 0 (harder at the top than before). Tests: quick runner 32 (new: the guard turning
+  with the hands, a breakout cut, the sword is the arm; the computer's guard following the sword; the recoil's guard; a held
+  sword stops nothing), Unity EditMode 34/34, PlayMode 2/2. On the box (2026-12-17 ~12:15; before:
+  `builds/android/Tundu-2026-12-17-before-dueli-hands.apk`): playing itself settling at 60 fps, the scripted player over
+  Wi-Fi 46-57 fps with the details overlay on, no errors.
+  **Not yet**: the user's play test of the rework (above all: does the sword feel like their hand, is "two hands apart = guard,
+  one hand = cut" clear, can they beat a following guard by changing their sword's line), a prompted recording of the user
+  duelling to tune the reader on (some wind-ups read as light cuts), the Albanian (`BladeGame`'s few words, the help line "Dy
+  duart lart e larg: mbrohu · tunde një dorë (ose të dyja bashkë) shpejt: godit", the tile "Dueli!" / "Mbaje shpatën tërthor
+  goditjes, pastaj godit: shtyje kundërshtarin nga platforma"), art, sounds, menus, two players.
+- **The delay from a hand to the TV (2026-12-21**, the user: "it doesnt feel responsive at all. are the games not parsing inputs
+  correctly, or the model not good enough", then "Build the fixes"; docs/hardware.md under that name). Mostly delay, not misreading. Hand
+  to HDMI on the box, both builds measured alike: Boks! 168 -> **113 ms**, Tenis! 163 -> **110**, Vrapo! 154 -> **130**. (1) **The camera's
+  fast mode** (640 x 480, ~64 pictures a second, 18 ms old when the AI gets them instead of 45): `CameraModes` lays a changed copy of the
+  camera HAL's settings file over the box's own (a bind mount through `su`, gone after a restart, done again when the app starts);
+  `CameraTuner` is the automatic exposure there (**with the camera's own it stops sending pictures within seconds**; never ~8 ms),
+  `MotionService.watchCamera` wakes it if it stops, `due` picks the freshest picture, at most 36 a second. Too dark, no root or no exposure
+  control = the ordinary 1024 x 768 at 30. Ordinary on purpose (`Settings.Camera`): the home screen, Vrapo!, Gara! (heat), Vishu! (its picture). A
+  player stands ~13 % further back in the fast mode. PerfLab `camera=1024x768|640x480`, `poserate=`. (2) **Unity's frame pacing off**
+  (`BoxBuild`; `TUNDU_PACING=1` = on): a finished frame reaches the HDMI in ~25 ms instead of 50; ~1 frame in 10-20 of Tenis! then stays one
+  refresh longer or shorter. (3) Boks!'s punches fly 20-25 % shorter (`RingRules.FreeOut*`; the reader's thresholds were left: earlier meant
+  false punches). (4) The camera's brightness no longer sticks at full gain in daylight. Measure with `unity/captures/lag-20261221/ab.sh` +
+  `hdmi.py`. **Not yet**: the user's play test; an evening (does the fast mode have light enough, lamps' flicker at 16 ms); a hot room; the
+  TV's own delay (its game mode by hand); why 9 % of that morning's poses were missing.
 - **Vishu! (replaced Fruta on 2026-10-16, user: "replace the fruit game with a new game tailored towards girls: dress
   up that follows and sticks to your skeleton; the default view is the camera view of yourself; search the top games of
   this kind first and match them; fully develop it with proper assets and graphics").** Fruta (Slash) is deleted: scene,
@@ -3365,7 +3518,9 @@ for screens without a sheet of their own: Tenis!'s and Volejboll!'s waiting menu
 | `tools/motion/frame_timing_sim.py`, `model_jitter.py`, `shake_report.py`, `jump_gate.py`, `screen_judder.py`, `wrist_jumps.py` | How evenly a joint or the camera picture moves on the TV with the box's timing (newest pose vs the camera-clock timeline; camera, NPU, KEEP_ONLY_LATEST, game frames), how much MediaPipe's lite and full models shake on still frames with camera noise (needs MediaPipe + a photo), how much a real recording's skeleton shakes while the player holds still (per joint, % of the torso; the box's recordings are in `/sdcard/Android/data/al.tundu.games/files/sessions`), a one-frame jump gate replayed on recordings (not adopted), and how evenly the skeleton moves on the TV (an `adb shell screenrecord` video: frame spacing, joints stalling or lurching), and where the wrists jump in a recording (in front of the torso or beside it, how short the forearm looks; `--gate` replays an elbow-collapse gate, not adopted) |
 | `tools/motion/cursor_sim.py` | Hand-cursor and Pikturo-pen simulator (mirrors OneEuroFilter, BodyTracker, BodyHands, HandInterpolator, the game loop; MediaPipe's own landmark filter, the laptop's recorded frame timing, noise measured from a real session by speed and visibility, each game's screen mapping): stutter, shake, lag, overshoot, swipe speed, when the brush goes down. `--recording <file> [--palm] [--tune]` scores the cursors on a real session against the path its samples make when smoothed both ways in time; the score under-weighs lag, and **the user's feel outranks both** (2026-10-20: the best-scoring brush felt worse and was reverted). Run it before changing cursor or pen numbers |
 | `Assets/Games/Boxing` | Superboks! (2026-11-18, replaced Fluturo!; overhauled 2026-11-19 evening): rules without the engine (`Campaign`: the four stages and 12 opponents, `Attack`, `Guard`, `OpponentProfile`; `BoxingLevel`: every number of a fight from the difficulty and the fight's place in the climb; `Bout`: one fight (rounds, physical punches (`Meets`, `Escape`), the defence judged at the impact with the camera's lag, the cover, the dodge's stagger and counter, dizzy, knockdowns and the count, TKO, the decision, the super, fireballs, stars; test hooks) and `Bout.Brain.cs` (the opponent: openings seen through its reaction time, choices sharpened by `Smart`, the aim's commit, defending and countering, the robot's beat, the shadow's learning); `BoutMoves`: the camera's moves (punches and their kinds, the guard, leans, ducks, both arms up); `BoxingProgress`: stars, belts, gloves, outfits, saved as text "b2"), drawing (`BoxingGame` + `BoxingGameHud`: flow (map, intro, fight, results), the camera's `Shot`s, input (camera, keys, remote; PerfLab `autoplay=1`, `stage=0-3`: the hero fights by itself, nothing saved), the HUD in one `HudBatch` draw; `BoxerView`: a chibi boxer posed by code, gloves, the hero's cape, see-through (`SeeThrough`), `Posed`; `RefereeView`; `Portraits`: each boxer's face in a texture; `BoxingWorld`: a stage's pieces of `Arena.fbx`, its light (`BoxingLooks.Theme`), the crowd on its seats (`BoxingArt`); `BoxingFx`: particles, glows, the comic bursts; `BoxingLooks`: the hero's outfits, gloves, the opponents' looks, the referee, the stages' light; `BoxingStrings`). `Art/`: `Arena.fbx` + `arena_seats_*.txt` from art/boxing/arena.py, `Boxing.fbx` (gloves, belt), `boxing_ui.png` + `.json` from tools/boxing/art.py (import rules `Assets/Editor/BoxingArtImport.cs`), shaders `Shaders/TunduArena`, `TunduArenaGlow`, `TunduAthleteGhost` (the see-through hero), `TunduPortrait`. Tests: `Tests/Editor` (`BoutSim`: simulated players with the camera's lag who read the tells; `BoutTests`, `BoutMovesTests` on simulated bodies with glitches, `BoxingProgressTests`), `Tests/PlayMode` (`BoxingGameTests`, port 5031). The first-person version is in `builds/android/Tundu-2026-11-19-before-boxing-overhaul.apk` (its code not in git: the work since 095e6fa isn't committed); Fluturo! is in git history up to 095e6fa and in `D:\Backups\fluturo-city-2026-11-18` |
-| `Assets/Games/Ring` | Boks! (2026-12-14, the core only: primitives): rules without the engine (`RingRules`: every number, Wii's punch table, the guards' places, the slow moments; `RingFighter`: `FighterInput`, `Glove`, `Fighter` (a person's is `Free`; where hits throw its head, body and gloves); `RingFight`: the bout: `Throw` = Wii's gloves (the computer), `Punch` / `Press` = a person's free hands, blocks, hits, counters, `TimeScale`, stagger, knockdowns, the count, rounds, judges; `RingCpu`: the computer (Wii's moods, guards, turns); `RingRoster`: six opponents and the simulated people; `RingReader`: the camera's body as gloves, lean, duck and punches), drawing (`RingGame`: primitives, the camera behind the see-through boxer, keys, the gauges). Scene built by `Editor/RingSceneBuilder.cs`. Tests: `Tests/Editor` (`RingFightTests` (Wii's rules), `RingFreeHandsTests`, `RingCpuTests` with `RingSim`, `RingReaderTests`), `Tests/PlayMode` (`RingGameTests`, port 5041) |
+| `Assets/Games/Ring` | Boks! (2026-12-14, the core; the punch's feel 2026-12-16): rules without the engine (`RingRules`: every number, Wii's punch table, the guards' places, the slow moments; `RingFighter`: `FighterInput`, `Glove`, `Fighter` (a person's is `Free`; where hits throw its head, body and gloves); `RingFight`: the bout: `Throw` = Wii's gloves (the computer), `Punch` / `Press` = a person's free hands, blocks, hits, counters, `TimeScale`, stagger, knockdowns, the count, rounds, judges; `RingCpu`: the computer (Wii's moods, guards, turns); `RingRoster`: six opponents and the simulated people; `RingReader`: the camera's body as gloves, lean, duck and punches), drawing (`RingGame`: the shots (VS, the bout through Wii's camera, the count from above, the winner), keys, what each punch sets off; `RingStage`: where the rules' places are drawn, `RingArt`; `RingBoxer`: a boxer from art/ring's pieces, its face, legs, fall, poses; `RingLooks`: who looks how, how stuffs shine; `RingArena`; `RingHud` + generated `RingSheet`; `RingFeel`: the feel's numbers; `RingFx`: bursts, trails, sweat, rings, shadows, confetti, screen lines in two dynamic meshes; `RingSounds`: punches, bell, crowd; shaders `Shaders/RingShine`, `RingHall`, `RingDepth`, `RingFx`). `Art/` from art/ring and tools/ring (import rules `Editor/RingArtImport.cs`). Scene built by `Editor/RingSceneBuilder.cs`. Tests: `Tests/Editor` (`RingFightTests` (Wii's rules), `RingFreeHandsTests`, `RingCpuTests` with `RingSim`, `RingReaderTests`, `RingFeelTests`), `Tests/PlayMode` (`RingGameTests`, port 5041) |
+| `art/ring/`, `tools/ring/` | Boks!'s look as code (2026-12-17): `art/ring` (Blender headless: `common.py` pieces and the previews' light-ball material, `boxers.py` the boxers, hair, gloves, portraits, `arena.py` the ring, hall, people, lamps; `run.sh --boxers --arena --portraits --preview --export`), `tools/ring` (`light.py`, `faces.py`, `hud.py`: the light ball, the faces, the screen's sheet and `RingSheet.cs`; `--preview` into `tools/ring/out`) |
+| `Assets/Games/Blade` | Dueli! (2026-12-16, the core): rules without the engine (`BladeRules`: every number, Wii's marked; `BladeDuel`: `Duellist`, `Cut`, `DuelInput`, the duel: lunges, the guard rule, hits and pushes, recoils, clashes, walking, ring-outs, rounds; `BladeCpu` + `BladeRoster` (`CpuStyle`): the computer from Wii's records; `BladePerson`: simulated people (tests, autoplay); `BladeReader`: the camera's body as a guard (two hands' line) and cuts), drawing (`BladeGame`: primitives, the camera behind the see-through duellist, keys, a plain screen; `BladeView`: a duellist and its sword posed from its stance). Scene by `Editor/BladeSceneBuilder.cs`. Tests: `Tests/Editor` (`BladeDuelTests`, `BladeCpuTests`, `BladeReaderTests`; Explicit `BladeWhy`, `BladeTrace`), `Tests/PlayMode` (`BladeGameTests`, port 5045) |
 | `art/boxing/` | Superboks!'s art as code (Blender 5.1, headless): `boxing.py` (a glove, a belt; regions like the chibis, baked AO: `Boxing.fbx`), `arena.py` (the four arenas in Vrapo!'s vertex-coloured kit: each stage's ring, set, far scenery, sky dome, light beams; the crowd's seats; `arena.json` = each piece's triangles), `build.py` (`-- --kit --ao --export`; `-- --arena --ao --preview --export`, ~3 s without previews; previews in `art/boxing/previews/`, gitignored) |
 | `tools/boxing/` | `art.py` (Superboks!'s HUD sheet as code: `boxing_ui.png` + `.json`: the comic bursts POW / BAM / WHAM / BOOM / K.O.! / VS in our own lettering, panels, icons, the move figures, the stage icons; `--preview`), `shots.py` (where the boxers and the referee land on the screen in a candidate camera shot: place shots by numbers, then look) |
 | `Assets/Games/Sword` | Shpata! (overhauled 2026-11-24): rules without the engine (`SwordCampaign`: the four places and 12 opponents, `Cut`, `Guard`, `OpponentProfile`; `SwordLevel`: every number of a duel from the difficulty and the duel's place in the climb; `Duel`: one duel (the platform's tug-of-war, cuts on their way, the defence judged at the impact with the camera's lag, blocks, dodges, clashes, the cover and dizzy, ring-outs, rounds, sudden death, the super, the magic ball; test hooks) and `Duel.Brain.cs` (the opponent: what it sees through its reaction time, the cut for the opening, defending and striking back, the drummer's beat, the shadow's learning); `DuelMoves`: the camera's moves; `SwordProgress`: stars, pennants, swords, outfits), drawing (`SwordGame` + `SwordGame.Camera.cs` + `SwordGameHud`: flow (map, intro, duel, results), two players (split screen, together), input (camera, keys, remote; PerfLab `autoplay=1`, `stage=0-3`, `mode=`), the camera's shots, the HUD in one `HudBatch` draw; `FighterView`: a chibi knight posed by code with its sword, shield and cape; `SwordWorld` (+ `SwordArt`): a place's pieces of `Places.fbx`, its light, the crowd, the planks falling, splashes; `SwordFx`; `SwordPortraits`; `SwordLooks`: the hero's outfits, swords, shields, the opponents' looks, the places' light; `SwordStrings`). `Art/`: `Places.fbx` + `place_seats_*.txt` (art/sword/places.py), `SwordKit.fbx` (art/sword/swords.py), `sword_ui.png` + `.json` (tools/sword/art.py); import rules `Assets/Editor/SwordArtImport.cs`; shader `Shaders/TunduPlace`. Tests: `Tests/Editor` (`DuelSim`: simulated players with the camera's lag; `DuelTests`, `DuelMovesTests`, `SwordProgressTests`), `Tests/PlayMode` (`SwordGameTests`, port 5013) |
@@ -3392,7 +3547,7 @@ for screens without a sheet of their own: Tenis!'s and Volejboll!'s waiting menu
 | `Assets/Games/Common/Characters` | `Chibi` (the runtime: a copy of the model's armature per character, the look's pieces merged into one skinned mesh (once per set of pieces), region colours, posing helpers, faces; the full model's closed pieces in a back-face-culled second submesh, the low model lit per vertex; PerfLab `chibilit=` / `chibicull=`), `ChibiLook` (pieces + colours, presets), generated `ChibiData.cs`; `Resources/Chibi/Chibi.fbx` + `ChibiMaterial.mat`, `ChibiClosed.txt` (which pieces are closed, written by `Editor/ChibiArtImport.cs` at import: don't edit); tests `Tests/Editor/ChibiBuildTests.cs` |
 | `art/` | **Blender art as code** (Blender 5.1): `tools/tundu_art.py` (palette + UVs-to-palette-cell, ellipsoid/cone/part helpers, preview renders), `runner/dino.py` (shape), `runner/dino_rig.py` (bones, envelope weights, clips, FBX export), `runner/world.py` (props, one FBX each), `runner/runner.blend` (saved result). Previews render to `runner/previews/` (gitignored) |
 | `music/` | `README.md` (how the user changes music), `midi/*.mid` (editable sources; compose.py never overwrites them without `--force`) |
-| `tools/music/` | `midi.py` (SMF read/write), `synth.py` (Wii-style instruments, GM program map, drums, reverb), `render.py` (MIDI → seamless-loop OGG via ffmpeg), `compose.py` (the songs as code), `sfx.py` (sound effects) |
+| `tools/music/` | `midi.py` (SMF read/write), `synth.py` (Wii-style instruments, GM program map, drums, reverb), `render.py` (MIDI → seamless-loop OGG via ffmpeg), `compose.py` (the songs as code), `sfx.py` (sound effects), `ring_sfx.py` (Boks!'s own) |
 | `Assets/Resources/Music`, `Sfx` | Drop-in audio loaded by name by `Games/Common/GameAudio.cs`; import rules in `Assets/Editor/AudioImport.cs` (music streams, SFX mono) |
 | `Assets/Games/Common/Shaders/` | `TunduToon` (toon + curved world, used by all runner art and ground; options for merged-part characters: vertex colours, gloss, emission, flash; `_TOON_SIMPLE` material keyword for big flat surfaces: no rim or gloss, sky light per vertex: Sporte!'s venues), `TunduCity` (Fluturo!'s city: texture array, vertex-colour walls, reflective glass, fog, curved world), `TunduSky` (gradient skybox; clouds from `SkyNoise`'s texture; the global `TUNDU_LITE` (split screens) two octaves, also in `TunduWater`: no foam streaks), `TunduFx` (particles, blob shadow), `TunduAthlete` (Sporte!'s athletes and the chibis: `_FADE` variant for the dither, `_Cull` per material, `_VERTEX_LIT` the light per vertex), `TunduCrowd` (shadow per fan, at the vertices) |
 | `Assets/Games/Runner/Art/` | Exported FBX + `tundu_palette.png` + generated `Dino.controller`. Import rules in `Assets/Editor/RunnerArtImport.cs` (point-filtered palette, no imported materials, clips named/looped) |
@@ -3709,6 +3864,11 @@ for screens without a sheet of their own: Tenis!'s and Volejboll!'s waiting menu
   pulls, checks in Unity and merges.
 
 ## Gotchas (learned the hard way)
+- **A camera mode is only good once it has run for a minute** (2026-12-21): the X98K Pro's 640 x 480 at 120 looked perfect in fourteen
+  1.6 s starts and stopped by itself in 7 of 10 runs of 12 s (its automatic exposure). Count frames with `v4l2-ctl --stream-mmap
+  --stream-to=/dev/null --verbose`, and check that the pose AI's stats lines go on before believing a frame rate measured beside it.
+- **More camera pictures can make everything slower**: each one costs Android's camera service work (at 96 a second the AI and the game
+  both lost more than the fresher picture won). Compare the whole chain (`hdmi.py`), not the one number that got better.
 - **Reading Wii code with Ghidra** (2026-12-06, docs/wii-tennis.md): stock Ghidra's PowerPC can't decode Gekko's
   paired-single instructions (CodeWarrior uses them even to copy vectors): 13 % of the tennis functions came out cut
   short. Compile the GameCube loader extension's `ppc_gekko_broadway.slaspec` (`support/sleigh.bat`) and import with

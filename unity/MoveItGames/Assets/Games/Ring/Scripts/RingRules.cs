@@ -35,8 +35,9 @@ namespace MoveIt.Games.Ring
 
     /// <summary>How the computer holds its gloves, each with its own hole (ours; the rules are Wii's: a glove stops what meets
     /// it, a hook on the side it comes round): before the face (a hook goes round them, the body is open), at the cheeks (a
-    /// straight goes between them, the body is open), low before the belly (the face is open).</summary>
-    public enum GuardShape { Front, Cheeks, Low }
+    /// straight goes between them, the body is open), low before the belly (the face is open), at the ribs (against swings at the
+    /// body: the face is open, and a straight goes in between).</summary>
+    public enum GuardShape { Front, Cheeks, Low, Ribs }
 
     /// <summary>The game slowed down for a moment (Wii's presets at 0x803CA120): to this share of its speed, easing in, held,
     /// easing out (frames).</summary>
@@ -197,10 +198,12 @@ namespace MoveIt.Games.Ring
         // 2 dm in 5 frames, the body 0.9; a one-two 2.5 and 2.1; a hook 2.8 and 1.7 to its far side; the gloves fly 1.5 up and
         // 1.6 back, or 3.4 aside; the head swings back within ~45 frames, the body within a second and a half)
         /// <summary>How far a hit throws the head, the body and the gloves (metres), and more per point of damage, up to this
-        /// much damage. (Ours a little more than Wii's: no arms, no faces to tell it by.)</summary>
-        public const float HeadKnock = 0.07f, HeadKnockPer = 0.012f, BodyKnock = 0.035f, BodyKnockPer = 0.007f,
-            GlovesKnock = 0.06f, GlovesKnockPer = 0.011f, KnockDamageMost = 15f;
-        public const float MostHeadKnock = 0.32f, MostBodyKnock = 0.22f, MostGlovesKnock = 0.3f;
+        /// much damage. (Ours a little more than Wii's: no arms, no faces to tell it by.)
+        /// (2026-12-17, with strengths that differ: less from the least and more per point, so that a tap nudges and a full swing throws.
+        /// A hard lone straight 12 cm as Wii's, a tap 5, a full swing 28.)</summary>
+        public const float HeadKnock = 0.04f, HeadKnockPer = 0.016f, BodyKnock = 0.016f, BodyKnockPer = 0.0092f,
+            GlovesKnock = 0.035f, GlovesKnockPer = 0.0135f, KnockDamageMost = 15f;
+        public const float MostHeadKnock = 0.32f, MostBodyKnock = 0.22f, MostGlovesKnock = 0.3f, MostGlovesApart = 0.2f;
         /// <summary>They get there at this rate (1/s), and fade with these times (s).</summary>
         public const float KnockRise = 30f, HeadKnockFades = 0.3f, BodyKnockFades = 0.6f, GlovesKnockFades = 0.3f;
         /// <summary>A blocked punch pushes both a little (metres).</summary>
@@ -245,6 +248,7 @@ namespace MoveIt.Games.Ring
         {
             GuardShape.Cheeks => new Vector3(0.2f, 0.15f, 0.08f),
             GuardShape.Low => new Vector3(0.09f, -0.18f, 0.28f),
+            GuardShape.Ribs => new Vector3(0.21f, -0.2f, 0.06f),
             _ => new Vector3(0.08f, 0.17f, 0.28f),
         };
 
@@ -254,13 +258,19 @@ namespace MoveIt.Games.Ring
 
         /// <summary>The guard that stops this punch (an uppercut none does: the gloves come down to where it came from).</summary>
         public static GuardShape ShapeAgainst(PunchKind kind, bool body) =>
-            body || kind == PunchKind.Uppercut ? GuardShape.Low : kind == PunchKind.Hook ? GuardShape.Cheeks : GuardShape.Front;
+            kind == PunchKind.Uppercut ? GuardShape.Low : kind == PunchKind.Hook ? (body ? GuardShape.Ribs : GuardShape.Cheeks) :
+            body ? GuardShape.Low : GuardShape.Front;
 
         // ---- the free gloves of a person in front of the camera (ours; docs/wii-boxing.md "The free gloves")
-        /// <summary>A free glove's punch carries it ahead to the other within this long, the weakest and the strongest (s): the
-        /// camera shows a punch ~0.13 s after it set off, a real one takes 0.25-0.35 s: it lands as the fist is out. Hooks and
-        /// uppercuts go a longer way round: this much longer.</summary>
-        public const float FreeOutWeak = 0.15f, FreeOutStrong = 0.09f, FreeRound = 1.35f;
+        /// <summary>A free glove's punch carries it ahead to the other within this long, the weakest and the strongest (s). Hooks
+        /// and uppercuts go a longer way round: this much longer. A punch is read ~0.14 s after it set off and is on the TV
+        /// ~0.12-0.15 s after that, when the real fist (0.25-0.35 s) is out already: every hundredth of its flight is one the
+        /// person waits for (2026-12-21, "it doesn't feel responsive at all"; 0.12, 0.1 and 1.5 before, without the way to the TV
+        /// in the sum; shorter still a glove jumps a third of a metre between two pictures). On the recording a punch heard for
+        /// 0.05 s instead of 0.1 is still told as well: 77 of 79, 74 their kind.</summary>
+        public const float FreeOutWeak = 0.095f, FreeOutStrong = 0.08f, FreeRound = 1.4f;
+        /// <summary>A punch in a pause goes this share of its way to one who stands there: not into a face nothing happens to.</summary>
+        public const float AirReach = 0.7f;
         /// <summary>It stays on what it hit this long, longer per point of damage (Wii's 1.5 frames a point is a hit's weight; a
         /// hand doesn't wait that long), then comes back to the hand.</summary>
         public const float FreeHold = 0.04f, FreeHoldPer = 0.005f, FreeBack = 0.14f;
@@ -270,9 +280,16 @@ namespace MoveIt.Games.Ring
         /// <summary>It comes to its height and its line first (the lower the power the sooner), ahead last: a punch coming up from
         /// the waist must not run into gloves at the chest on its way to the face.</summary>
         public const float FreeDraw = 0.7f, FreeSnap = 2f;
-        /// <summary>A hook swings this far out beside the head before it turns in: round gloves held before the face, into
-        /// gloves held at the cheeks.</summary>
-        public const float FreeHookOut = 0.33f;
+        /// <summary>A swing goes this far out beside the head (or the ribs) before it turns in, further the further round the hand
+        /// really came: round gloves held before the face, into gloves held at the cheeks.</summary>
+        public const float FreeHookOut = 0.33f, FreeHookWidest = 0.5f;
+        /// <summary>A straight bends round too, at most this much of a swing: real ones do.</summary>
+        public const float StraightBends = 0.4f;
+        /// <summary>A punch on its way listens to the hand for this share of it, and takes to what it sees at this rate (1/s).</summary>
+        public const float FreeListens = 0.65f, FreeTurns = 32f;
+        /// <summary>After it lands a punch goes on this far (metres): a swing across, an uppercut up, a straight ahead; less at the
+        /// body; and takes this much longer for it (s).</summary>
+        public const float FollowAcross = 0.34f, FollowUp = 0.34f, FollowAhead = 0.05f, FollowBody = 0.55f, FollowSeconds = 0.06f;
         /// <summary>A hand this high is at the face, lower at the body (metres about the shoulders; the screen's words, and a body
         /// punch whose hand came up after all).</summary>
         public const float FreeFaceFrom = -0.1f, FreeFaceAfterAll = 0.2f;
@@ -286,7 +303,7 @@ namespace MoveIt.Games.Ring
         /// never let it punch at all.</summary>
         public static readonly float[] HitByFreeSeconds = { 8f / 60f, 16f / 60f, 24f / 60f, 30f / 60f };
         /// <summary>A person's punches take this share of Wii's health: they land two or three times as many.</summary>
-        public const float FreeDamage = 0.4f;
+        public const float FreeDamage = 0.55f;
         /// <summary>And rock it this much less for what they take: two punches a second never let the stagger drain, and every
         /// knockdown would be a knockout.</summary>
         public const float FreeStagger = 0.45f;

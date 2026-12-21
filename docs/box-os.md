@@ -83,7 +83,10 @@ Send the ODM `logo.bmp`, `bootanimation.zip`, the release APK and this list. Ask
    **with its fast modes**: the HAL's `FpsList` (`/vendor/etc/external_camera_config.xml`) must let our camera's 640x480
    at 60+ fps through. The X98K Pro's list bounds each size by the first entry at least as tall and drops faster rates,
    so with our camera (one rate per size) 640x480@120 and 1280x720@60 vanished and only 1024x768 and up at 30 fps
-   remained (docs/hardware.md "USB camera on the X98K Pro"). Test our camera on their firmware.
+   remained (docs/hardware.md "USB camera on the X98K Pro"). Since 2026-12-21 the app raises that bound itself where it has
+   root (`CameraModes`, docs/hardware.md "The delay from a hand to the TV"); a box without root needs 640x480's bound at 121
+   in the firmware, and the camera's exposure controls open to our app (item 13): the fast mode doesn't run without them.
+   Test our camera on their firmware.
 8. **adb**: off in shipped units, or locked to our key. Keep a way for us to re-flash or update.
 9. **Remote**: our logo printed on it; confirm which key codes OK/Back/Home/Volume send.
 10. **Box shell print** and **retail packaging** with our logo; **CE** documents for the box and the camera.

@@ -8,14 +8,15 @@ using UnityEngine.Rendering;
 namespace MoveIt.EditorTools
 {
     /// <summary>
-    /// Boks!'s scene (2026-12-14), bare bones: a camera, a light, the motion rig and <see cref="RingGame"/> with five plain
-    /// URP materials (the person's boxer see-through, Wii's). The game builds its primitives itself. Menu: MoveIt / Build
+    /// Boks!'s scene (2026-12-14; its look 2026-12-17): a camera, the motion rig and <see cref="RingGame"/> with its art
+    /// (Games/Ring/Art, made by art/ring and tools/ring) and the materials it makes its own from. No lights: everything is lit
+    /// by a picture (Tundu/RingShine) or painted light (Tundu/RingHall). The game builds the ring itself. Menu: MoveIt / Build
     /// Ring Scene (also part of Build All Scenes).
     /// </summary>
     public static class RingSceneBuilder
     {
         public const string ScenePath = "Assets/Games/Ring/Ring.unity";
-        const string Materials = "Assets/Games/Ring/Materials";
+        const string Materials = "Assets/Games/Ring/Materials", Art = "Assets/Games/Ring/Art/";
 
         [MenuItem("MoveIt/Build Ring Scene")]
         public static void BuildRingScene()
@@ -24,17 +25,13 @@ namespace MoveIt.EditorTools
             var camGo = new GameObject("Main Camera") { tag = "MainCamera" };
             var cam = camGo.AddComponent<Camera>();
             cam.clearFlags = CameraClearFlags.SolidColor;
-            cam.backgroundColor = new Color(0.1f, 0.11f, 0.16f);
-            cam.fieldOfView = 35f;
-            cam.nearClipPlane = 0.05f;
+            cam.backgroundColor = Color.black;
+            cam.fieldOfView = 30f;
+            cam.nearClipPlane = 0.1f;
+            cam.farClipPlane = 60f;
             camGo.AddComponent<AudioListener>();
-            camGo.transform.position = new Vector3(0.16f, 2.35f, -1.9f);
-
-            var light = new GameObject("Directional Light").AddComponent<Light>();
-            light.type = LightType.Directional;
-            light.intensity = 1.1f;
-            light.shadows = LightShadows.None;
-            light.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
+            camGo.transform.position = new Vector3(0.04f, 1.3f, -3.34f);
+            RenderSettings.skybox = null;
             RenderSettings.ambientMode = AmbientMode.Flat;
             RenderSettings.ambientLight = new Color(0.45f, 0.47f, 0.52f);
 
@@ -52,11 +49,20 @@ namespace MoveIt.EditorTools
 
             EnsureFolder(Materials);
             var game = new GameObject("Ring").AddComponent<RingGame>();
-            Set(game, "playerBody", Lit("RingPlayer", new Color(0.35f, 0.65f, 1f, 0.13f), transparent: true));
-            Set(game, "playerGlove", Lit("RingPlayerGlove", new Color(0.15f, 0.45f, 1f)));
-            Set(game, "opponentBody", Lit("RingOpponent", new Color(0.85f, 0.72f, 0.6f)));
-            Set(game, "opponentGlove", Lit("RingOpponentGlove", new Color(0.9f, 0.15f, 0.15f)));
-            Set(game, "floor", Lit("RingFloor", new Color(0.32f, 0.38f, 0.5f), flat: true));
+            Set(game, "art.boxers", AssetDatabase.LoadAssetAtPath<GameObject>(Art + "RingBoxers.fbx"));
+            Set(game, "art.arena", AssetDatabase.LoadAssetAtPath<GameObject>(Art + "RingArena.fbx"));
+            Set(game, "art.sheet", Texture("ring_ui"));
+            Set(game, "art.shine", Shine("RingShine", face: false, ghost: false));
+            Set(game, "art.face", Shine("RingFace", face: true, ghost: false));
+            Set(game, "art.ghost", Shine("RingGhost", face: false, ghost: true));
+            Set(game, "art.ghostFace", Shine("RingGhostFace", face: true, ghost: true));
+            Set(game, "art.depth", Asset("RingDepth", Shader.Find("Tundu/RingDepth"), Ghosts - 50));
+            Set(game, "art.hall", Hall("RingHall", people: false, lamps: false));
+            Set(game, "art.people", Hall("RingPeople", people: true, lamps: false));
+            Set(game, "art.lamps", Hall("RingLamps", people: false, lamps: true));
+            // the effects in the world go before the see-through boxer: they show through it, and its depth doesn't hide them
+            Set(game, "art.effects", Fx("RingFx", CompareFunction.LessEqual, Ghosts - 100));
+            Set(game, "art.screenEffects", Fx("RingFxScreen", CompareFunction.Always, Ghosts + 100));
 
             EditorSceneManager.SaveScene(scene, ScenePath);
             // in the build's scene list (Build All Scenes writes the whole list; this keeps a lone rebuild playable)
@@ -70,11 +76,51 @@ namespace MoveIt.EditorTools
             AssetDatabase.SaveAssets();
         }
 
-        /// <summary>Simple materials: URP's full Lit took ~9 ms of a frame on the box for the floor alone (2026-12-16), and this
-        /// game needs its 60 frames. <paramref name="flat"/>: no light at all (the floor).</summary>
-        static Material Lit(string name, Color color, bool transparent = false, bool flat = false)
+        /// <summary>Where the person's see-through boxer is drawn.</summary>
+        const int Ghosts = (int)RenderQueue.Transparent;
+
+        static Texture2D Texture(string name) => AssetDatabase.LoadAssetAtPath<Texture2D>(Art + name + ".png");
+
+        /// <summary>Lit by the light ball; with a painted face; see-through (thinner by its colour's alpha, its shine not).</summary>
+        static Material Shine(string name, bool face, bool ghost)
         {
-            var shader = Shader.Find(flat ? "Universal Render Pipeline/Unlit" : "Universal Render Pipeline/Simple Lit");
+            var mat = Asset(name, Shader.Find("Tundu/RingShine"), ghost ? Ghosts : -1);
+            mat.SetTexture("_Ball", Texture("ring_light"));
+            mat.SetTexture("_Decal", face ? Texture("ring_faces") : null);
+            mat.SetFloat("_UseDecal", face ? 1f : 0f);
+            if (face) mat.EnableKeyword("_DECAL"); else mat.DisableKeyword("_DECAL");
+            mat.SetFloat("_Src", (float)BlendMode.One);
+            mat.SetFloat("_Dst", (float)(ghost ? BlendMode.OneMinusSrcAlpha : BlendMode.Zero));
+            mat.SetFloat("_ZWrite", ghost ? 0f : 1f);
+            EditorUtility.SetDirty(mat);
+            return mat;
+        }
+
+        /// <summary>The canvas and the hall, the people in it, the lamps that glow (added).</summary>
+        static Material Hall(string name, bool people, bool lamps)
+        {
+            var mat = Asset(name, Shader.Find("Tundu/RingHall"), lamps ? Ghosts - 200 : -1);
+            mat.SetTexture("_Decal", people ? Texture("ring_crowd") : null);
+            mat.SetFloat("_People", people ? 1f : 0f);
+            if (people) mat.EnableKeyword("_PEOPLE"); else mat.DisableKeyword("_PEOPLE");
+            mat.SetFloat("_Src", (float)BlendMode.One);
+            mat.SetFloat("_Dst", (float)(lamps ? BlendMode.One : BlendMode.Zero));
+            mat.SetFloat("_ZWrite", lamps ? 0f : 1f);
+            EditorUtility.SetDirty(mat);
+            return mat;
+        }
+
+        /// <summary>The effects' (Tundu/RingFx): in the world behind what's nearer, or over everything.</summary>
+        static Material Fx(string name, CompareFunction depth, int queue)
+        {
+            var mat = Asset(name, Shader.Find("Tundu/RingFx"), queue);
+            mat.SetFloat("_ZTest", (float)depth);
+            EditorUtility.SetDirty(mat);
+            return mat;
+        }
+
+        static Material Asset(string name, Shader shader, int queue)
+        {
             string path = $"{Materials}/{name}.mat";
             var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
             if (mat == null)
@@ -83,23 +129,7 @@ namespace MoveIt.EditorTools
                 AssetDatabase.CreateAsset(mat, path);
             }
             if (mat.shader != shader) mat.shader = shader;
-            mat.SetColor("_BaseColor", color);
-            mat.DisableKeyword("_SPECGLOSSMAP");
-            mat.DisableKeyword("_SPECULAR_COLOR");
-            if (transparent)
-            {
-                mat.SetFloat("_Surface", 1f);
-                mat.SetFloat("_Blend", 0f);
-                mat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
-                mat.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
-                mat.SetFloat("_SrcBlendAlpha", (float)BlendMode.One);
-                mat.SetFloat("_DstBlendAlpha", (float)BlendMode.OneMinusSrcAlpha);
-                mat.SetFloat("_ZWrite", 0f);
-                mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
-                mat.SetOverrideTag("RenderType", "Transparent");
-                mat.renderQueue = (int)RenderQueue.Transparent;
-            }
-            EditorUtility.SetDirty(mat);
+            mat.renderQueue = queue;
             return mat;
         }
 

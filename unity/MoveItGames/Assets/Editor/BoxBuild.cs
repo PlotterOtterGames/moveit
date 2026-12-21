@@ -145,7 +145,11 @@ namespace MoveIt.EditorTools
             PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.Android, false);
             PlayerSettings.SetGraphicsAPIs(BuildTarget.Android,
                 new[] { UnityEngine.Rendering.GraphicsDeviceType.OpenGLES3, UnityEngine.Rendering.GraphicsDeviceType.Vulkan });
-            PlayerSettings.Android.optimizedFramePacing = true;     // even frame times when a game runs at 30 fps
+            // Unity's frame pacing off since 2026-12-21: it gives every frame its place two swaps ahead, so in a 30 fps game a
+            // frame drawn and handed over took 50 ms to the HDMI, without it 24-27 (Tenis! on the box; docs/hardware.md "The
+            // delay from a hand to the TV"). With it every frame of Tenis! stayed for exactly two refreshes, without it
+            // about one in fifteen to twenty for one or three. TUNDU_PACING=1 builds with it, to compare.
+            PlayerSettings.Android.optimizedFramePacing = Environment.GetEnvironmentVariable("TUNDU_PACING") == "1";
             // Draw straight into the screen's buffer when the device allows it. "Always" (the project's default until
             // 2026-11-06) rendered every frame into an extra offscreen buffer and copied it to the screen: one more
             // full-screen 1080p copy a frame (on top of URP's own for a render scale under 1) on a GPU whose limit is

@@ -272,3 +272,141 @@ champion in full.
 
 **On the box** (2026-12-12, the app's own heat policy): Hard's last rival by autoplay 30.0 fps for 5 minutes (0-0.7 % of
 frames late), the split screen 29.4-30.0 fps; the scripted slicer over Wi-Fi had every cut read as its way.
+
+## Running the duel in Dolphin (2026-12-16)
+
+The user, done with Shpata! ("i hate it"): a fresh sword game, bare bones, on Wii's own mechanics, physics and fun, studied
+first. Swordplay's Duel was run in Dolphin from the user's disc and its code read again from a clean decompile. Nothing of
+Shpata!'s is used.
+
+**How**: Resort booted from the bundle disc in Dolphin (`D:\Tools\dolphin\Dolphin-x64`; the emulated Remote with
+MotionPlus, the Nunchuk off: `User/Config/WiimoteNew.ini`, the boxing one kept as `WiimoteNew.boxing.ini`; sound off), a
+fresh save, Guest A against Ryan (rank 99, the guest's first opponent), Dolphin's saved state 2 = round 1 under way. The
+clean decompile: `D:\WiiStudy\resort\swfc_v.c` (GQR0 = 0, `D:\WiiStudy\scripts\DumpCleanR.java`; data-section values noted
+in place by `D:\WiiStudy\scripts5\subst_all.py`; one function: `scripts5\f.sh <address>`). The game's own Japanese class
+names are in the program (`scripts5\sjis.py`): "control by gyro", "control by CPU", "player sword", "swing motion",
+"player movement", "match rules", "CPU parameters". Tools in `D:\WiiStudy\scripts5`: `rig_swf.py` puts a 39-instruction
+wrapper at 0x80002000 in front of the gyro control's update (its vtable entry 0x806eeca4 -> 0x8060f634) that overwrites the
+player's B button and remote orientation from a mailbox (0x80002200) every frame, so a script points and swings the sword
+exactly; `swf.py` (addresses in this state, `cpu_set` writes the computer's record live: it's at 0x929e6d24), `rec.py`
+(both duellists once a frame), `guardtest.py`, `countertest.py`; captures in `D:\WiiStudy\dolphin` (`r*.png`).
+
+Units: Wii's decimetres (1 dm = 0.1 m), 60 frames a second.
+
+- **The arena**: a round platform (a 16-sided disc, `swf_platform.png`) of radius ~5 m over water. The duellists start at
+  (0, ±2.28 m), 4.56 m apart. A duellist pushed to 4.96 m from the middle stayed on; the next hit from 4.64 m sent them in.
+  "Watch out!" shows near the edge.
+- **The sword** ("player sword", 0x806037f0): a capsule from 2 dm behind the hand to 10 dm past it (the blade 1 m, 3 cm
+  thick; 8 cm when it's tested against a guarding sword), along the remote's pointing direction, which the gyro gives 1:1
+  (relative to the way the duellist faces). The game reads the blade's turn each frame (the angle between last frame's
+  axis and this one's, degrees a frame, smoothed half and half: the base control 0x805fc2a4) and its turning axis (the cross
+  product of the two, smoothed 0.4).
+- **An attack is a hard swing**: the remote's accelerometer over ~3 g (the gyro tracker 0x805f15ac; 5 g starts recording the
+  swing's shape) **carries the duellist forward**: measured, 19 dm -> 6 dm in 8 frames, then it slides back to ~19 dm over
+  ~45 frames. The orientation alone (scripted, no jolt) swings the blade where it stands and dashes nowhere. The computer's
+  attack is the same: a backswing (its tell), then a dash from ~21 dm to ~6.5 dm in ~11 frames while it swings.
+- **Distance**: the duellists hover ~19-21 dm apart, out of reach (a 1 m blade from a hand ~3-5 dm in front of the body).
+  The computer circles at that range, alternating a stance and a guard; the player's duellist only moves when pushed, when
+  it lunges, and when it walks back in after a push (~0.2 dm a frame).
+- **A hit** (0x806022c8, one per swing per target): the blade capsule meets the other's body. Its class is the blade's
+  turning speed: **under 8 degrees a frame light, under 13 medium, 13 and over heavy** (the minimum is 0: any touch counts).
+  It **pushes the target along the blade's motion by 0.15 × that speed** (dm a frame at first): a medium hit (12.7) threw the
+  player 2.05 dm in its first frame and ~7 dm in all over ~30 frames (the hit duellist sinks 1.4 dm and comes back up). A
+  **stab** (the tip within 1.3 dm of the contact, moving within 45 degrees of the blade's own line) is always heavy and pushes
+  twice as hard; only allowed where the mode flag says (not seen in a duel).
+- **The guard** (B held; the game's card: "Hold down B to get in a defensive stance"): the sword stays where it's held; a cut
+  that meets it (or the body behind it) is **stopped if the guard blade lies across the cut: within 50 degrees of the cut's
+  turning axis, in the defender's view** (0x806022c8; the 50 shrinks to 0 as a guard's "weakness" +0xE8 goes from 0.3 to 1:
+  not seen to change in a duel). So a cut gets past a guard only by going along it. A stab into a guard is always stopped.
+  Measured against Ryan's horizontal slash: the blade held vertical or 45 degrees off it blocked (pushed 0.6-1.2 dm), held
+  flat or 45 degrees from flat was hit (pushed ~7.5 dm). A guarding duellist doesn't attack.
+- **Blocked**: the cutter's sword is knocked back (its "attack mistake" clips: 14 frames, a slide of up to 30, a stunned
+  loop, an 18-frame recovery), the guard's sword jolts. **That's the blocker's moment**: a scripted cut 15 frames after
+  blocking Ryan's slash landed on him.
+- **Rounds** (the "match rules", 0x80609978): **45 seconds** (20 in another setting: the final), the last ten ticking; a round
+  is won by a ring-out, at time-out it's a draw; **best two of three**, a final round when tied (its layouts have a fourth
+  slot). Each round starts with "Point the Wii Remote at the screen and press A" (recentring the sword).
+- **The view**: behind the player's see-through duellist, slightly above; the opponent in front, its sword clearly visible.
+- **No slow motion** at a ring-out (the time scale stayed 1; a replay camera exists).
+- **The game's own instructions**: hold the remote in both hands with + facing you (like a sword); "The bigger your swing,
+  the more powerful your attack will be"; "Hold down B to get in a defensive stance".
+
+## Dueli!: a fresh game from these mechanics (2026-12-16)
+
+`Assets/Games/Blade` (namespace `MoveIt.Games.Blade`), its own home tile, nothing of Shpata!'s. The camera has no remote,
+so Wii's inputs become a body's:
+
+| Wii | Dueli! |
+|---|---|
+| the remote's orientation = the blade | the sword hand's place around the shoulders and the way it moves |
+| a hard swing (over ~3 g) = an attack that carries you in | a hand moving fast (torso lengths a second) and far enough = a cut that carries you in |
+| the cut's turning speed (8 / 13 degrees a frame) = its class and push | the hand's speed |
+| B held = the guard, the blade where it's held | **both hands up and apart, held still = the guard: the line between them is the blade** (a sword held at both ends) |
+| a cut stopped if the guard lies across it (within 50 degrees of its turning axis) | the same test in the picture's plane: a cut whose way crosses the guard's line by more than 40 degrees is stopped |
+
+The rest is Wii's: the round platform, the push and the ring-out, the lunge and the return, hit classes, the recoil after a
+block and the counter into it, the computer's brain from its record (ranks 99 .. 16), 45-second rounds, best of three. Ours,
+marked so in the code: the reach test (a cut must cross the target's body in the picture), the camera's lag in the tells,
+the speeds in torso lengths, the stun lengths. The CLAUDE.md bullet has the rest.
+
+**What Dueli!'s core does, and what's ours** (`BladeRules` marks each number): Wii's arena, lunge (1.4 m in 0.13 s), hover gap
+(1.95 m), hit classes, push by speed, guard rule, recoil and the counter into it, rounds and the computer's records are as
+above. Ours: the reader (a guard = both hands up and apart, still, the line between the wrists its blade; a cut = a hand fast
+and far, its way the hand's), the tells + 0.18 s for the camera's lag, a hit on an open duellist pushing 1.5x, a minimum push
+of 0.3 m, how the duellists walk after a lunge and a push (the attacker back to the hover gap, the pushed one in by half its
+push: Wii's measured 0.4 of 0.76 m), the computer attacking only while the other is free and taking a 0.5 s breather, dropping
+its wind-up to guard, not circling toward the water. Simulated people (`BladeCpuTests`; wins of 6 against the six ranks
+99 .. 22): perfect and good 6 everywhere, careful child 6 6 6 6 2 2, child 5 6 3 4 2 0, nonstop swinging 6 6 6 6 5 3, only
+guarding or standing still never. Learned on the way (each in the code where it bit): the longer tells a camera needs leave a
+computer that attacks at Wii's rate open most of the time; a lunging duellist that walks back only halfway, or a defender that
+backs away from a recoiling attacker, hands the fight's ground to whoever swings most; a hit taken mid-lunge must not be
+walked back in.
+
+## What Wii's computer does with the player's sword, and Dueli!'s hands reworked (2026-12-17)
+
+The user after playing Dueli! and Wii's Duel side by side: "the sword more responsive to the movement of the hand; a way to
+tell blocking from attacking by the hands (maybe two hands for one, one hand for the other); read the Wii game again and see
+what you missed that made it fun". Read and run again (`D:\WiiStudy\scripts6`: `follow.py`, `turnrate.py`, `noguard.py`;
+Dolphin's saved state 2; the computer's choice tables, built once a match from its record at 0x80616BB8, written live at
+0x80EF5834 in that state).
+
+- **The computer watches the player's sword.** Between attacks it stands in a stance or a guard (its record's shares); then:
+  - **a guard that follows** (action 9, 0x8060FDDC; chosen with `defenseFollowShare` against `defenseRandomShare`, and
+    *always* when it guards against a swing: 0x80615C94) reads the player's sword every frame and turns its guard **square to
+    the line the player's blade is held in** (measured: within ~20 degrees of square in 6-9 frames after the player's blade
+    jumped 90 degrees; `defenseSpeed` 0.2-1.0 made no measurable difference while it waited). Since a cut goes along the line
+    the sword was drawn back in, the cut the player's sword is showing is the one it stops; the player has to change line
+    quicker than the guard turns, or strike when it isn't guarding. Records: the weakest never follow, rank 47 a quarter of
+    its guards, ranks 33 and 22 0.4-0.5;
+  - **a stance that follows** (action 6, `postureFollowShare`) leans its sword the way the player's leans, each in its own
+    view (the player's blade out to the right: its own right);
+  - **out of a stagger** (a state in which its own sword can't hit: `FUN_805F4C24`; the hit class is 0 for an attacker in it)
+    the idle choice is a guard with `staggerDefenseFreq` (1.0 at the top, 0.3 at rank 82, 0 for the weakest), turning at half
+    speed: the strong ones don't stay open to a counter for long.
+- **A sword held without B stops nothing**: Ryan's slash hit a player holding the blade upright, level or diagonal without B
+  (pushed 6.6-7.8 dm every time); with B, upright blocked it. Only the guard blocks.
+- **What made it fun** (the user's question), as far as the code and the runs show: the sword is the remote at every moment
+  (your blade where your hand is, so a guard is turned across a coming cut by the wrist, at once); the computer answers your
+  sword (its guard across the line you hold yours in, its stance leaning with yours: the fencing game of changing your line
+  quicker than it turns); a block knocks the cutter's sword back for the counter, the strong ones get their guard back up out
+  of it; every hit pushes, harder ones further, toward the water.
+
+**Dueli! now** (`BladeReader`, `BladeCpu`, `BladeView`; tests in `BladeReaderTests`, `BladeCpuTests`, `BladeDuelTests`):
+
+| | before (2026-12-16) | now |
+|---|---|---|
+| the drawn sword | posed by the rules from the stance (a canned sweep for a cut) | **the hand, every frame**: the hilt at the sword hand, the blade along the arm from its shoulder in 3D (an arm that looks short points at the other), on the camera's clock as Boks!'s gloves (`PoseAt`); knocked back for 0.35 s when blocked; both fists drawn |
+| the guard | both hands up and apart, **held still** 0.08 s | **both hands up and apart** (one at least at the chest), the line between them the blade, turned with the hands at once: nothing held still |
+| a cut | a hand fast (3 torso lengths a second) and far (0.5) | **one hand, or both together on the hilt**, fast (2.6) and far (0.32): the lunge starts sooner; out of a guard, one hand breaking away while the other stays is a cut |
+| the computer | guards at random lines between attacks | **watches the sword**: Wii's follow shares, square to the line the person holds their sword in, turning 480 degrees a second after its reaction; its stance leans with the person's; Wii's stagger defence (its guard up again from 0.85 s into a recoil, ours: when) |
+
+Balance (simulated people who now wind up before each cut, the arm going to where the cut starts, which a following guard
+reads; wins of 12 against Ari, Bora, Kreshnik, Dafina, Gjergj, Teuta): perfect 12 everywhere; good 12 12 12 12 10 3; careful
+child 12 11 5 9 0 0; child 12 7 7 6 1 0; masher 12 12 12 12 8 1; only guarding or standing still 0. Harder at the top than
+before (good 6/6 against Teuta then), as Wii's strong ones are: they guard the cut your sword is showing. Tests: Unity
+EditMode `MoveIt.Games.Blade.Tests` 34/34, PlayMode `BladeGameTests` 2/2 (the scripted player: every guard read, 14 cuts).
+On the box (2026-12-17 ~12:15, `builds/android/Tundu.apk`; the one before is
+`builds/android/Tundu-2026-12-17-before-dueli-hands.apk`): playing itself 52.6-60.0 fps (settling at 60), the scripted
+player over Wi-Fi through the hand path 45.8-56.8 fps with the details overlay on (main thread 11-19 ms), its guards and
+cuts read in their ways, no errors, 60 °C. Some of its wind-ups read as light cuts (speeds 6-9 in Wii's measure: the lower
+thresholds' price), to be tuned on a recording of the user.

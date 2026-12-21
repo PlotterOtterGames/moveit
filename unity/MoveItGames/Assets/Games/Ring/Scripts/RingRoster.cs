@@ -12,7 +12,7 @@ namespace MoveIt.Games.Ring
     /// </summary>
     public static class RingRoster
     {
-        public static float ToughFirst = 0.8f, ToughLast = 1.75f, HurtsFirst = 0.5f, HurtsLast = 1.5f;
+        public static float ToughFirst = 0.8f, ToughLast = 2.7f, HurtsFirst = 0.5f, HurtsLast = 1.5f;
 
         public static readonly CpuStyle[] Opponents =
         {
@@ -22,7 +22,41 @@ namespace MoveIt.Games.Ring
             Boxer("Genti", 0.55f, 0.4f, 2, 0.5f, 0.15f, 3.5f, GuardShape.Front, GuardShape.Low),
             Boxer("Lori", 0.78f, 0.3f, 2, 0.6f, 0.25f, 2.6f, GuardShape.Cheeks, GuardShape.Front),
             Boxer("Kampioni", 1f, 0.5f, 2, 0.75f, 0.35f, 2f, GuardShape.Front, GuardShape.Cheeks, GuardShape.Low),
+            King(),
         };
+
+        /// <summary>The place of the one after the champion in <see cref="Opponents"/>.</summary>
+        public const int TheKing = 6;
+
+        /// <summary>"Mbreti", over the champion (2026-12-17, the user: "make a very difficult npc as well for me to test against"): he
+        /// looks at you. A hand drawn out for a swing finds his gloves there or his head ducked; his guard follows what you throw
+        /// most; he punches where your gloves aren't, three to five in a turn, straight behind your misses and blocked punches, and
+        /// hardly rests. Still no more than a person could: a quarter of a second behind what you show, every first punch drawn
+        /// back, and open for a moment when one of his comes to nothing.</summary>
+        static CpuStyle King()
+        {
+            var s = Boxer("Mbreti", 1f, 0.8f, 2, 0.95f, 0.45f, 1.2f, GuardShape.Front, GuardShape.Cheeks, GuardShape.Low, GuardShape.Ribs);
+            s.Power = 0.95f;
+            s.Pressure = 0.95f;
+            s.WindUp = 0.36f;
+            s.Follows = 0.7f;
+            s.Big = 0.45f;
+            s.Sway = 0.9f;
+            s.Exact = 0.9f;
+            s.Reads = 0.85f;
+            s.Seeks = 0.85f;
+            s.Learns = 0.75f;
+            s.Combo = 2;
+            s.Rests = 0.4f;
+            s.Restless = true;
+            s.KeepsGuard = true;
+            s.Quick = 2.6f;
+            s.Weave = 0.6f;
+            s.Shaken = 0.5f;
+            s.Tough = 2.8f;
+            s.Hurts = 1.6f;
+            return s;
+        }
 
         static CpuStyle Boxer(string name, float skill, float wild, int coversAfter, float answers, float low, float stays,
             params GuardShape[] homes)
@@ -120,7 +154,7 @@ namespace MoveIt.Games.Ring
         static GuardShape ShapeOf(Fighter o)
         {
             float y = (o.Input.LeftHeld.y + o.Input.RightHeld.y) * 0.5f, x = (o.Input.RightHeld.x - o.Input.LeftHeld.x) * 0.5f;
-            return y < 0f ? GuardShape.Low : x > 0.15f ? GuardShape.Cheeks : GuardShape.Front;
+            return x > 0.15f ? (y < 0f ? GuardShape.Ribs : GuardShape.Cheeks) : y < 0f ? GuardShape.Low : GuardShape.Front;
         }
 
         public void Think(RingFight fight, float dt)
@@ -228,6 +262,7 @@ namespace MoveIt.Games.Ring
                 {
                     GuardShape.Low => r < 0.7f ? PunchKind.Straight : PunchKind.Hook,
                     GuardShape.Cheeks => r < 0.7f ? PunchKind.Straight : PunchKind.BodyJab,
+                    GuardShape.Ribs => r < 0.6f ? PunchKind.Straight : r < 0.8f ? PunchKind.Hook : PunchKind.BodyJab,
                     _ => r < 0.6f ? PunchKind.Hook : PunchKind.BodyJab,
                 };
             else kind = r < 0.55f ? PunchKind.Straight : r < 0.8f ? PunchKind.Hook : r < 0.88f ? PunchKind.Uppercut : PunchKind.BodyJab;

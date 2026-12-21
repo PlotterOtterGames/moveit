@@ -62,10 +62,15 @@ namespace MoveIt.Games
             /// rate back at once.</summary>
             public readonly int RestFps;
 
+            /// <summary>The camera size the scene wants (<see cref="AndroidMotionService.SetCameraSize"/>): "" = the fast mode,
+            /// "1024x768" = the sharp one, for a game that shows the camera's picture large.</summary>
+            public readonly string Camera;
+
             public Settings(float scale, bool post, int fps, bool shadows = true, bool bodyKeepsFps = true,
                             string model = "auto", float twoPlayerRuns = 30f, float splitScale = 0f, bool screenScale = false,
-                            bool liteSky = false, float minScale = 0f, int restFps = 0)
+                            bool liteSky = false, float minScale = 0f, int restFps = 0, string camera = "")
             {
+                Camera = camera;
                 RestFps = restFps;
                 MinScale = minScale;
                 Scale = scale;
@@ -89,7 +94,9 @@ namespace MoveIt.Games
         // text a touch softer (docs/hardware.md "Tenis!'s frame on the box")
         public static Settings For(string scene) => scene switch
         {
-            "Runner" => new Settings(0.8f, false, 30, model: "lite", screenScale: true),
+            // the ordinary camera mode here and in Gara! (2026-12-21): the fast one costs about a quarter of a core more, and
+            // these two sit at the box's heat limit (docs/hardware.md "Fixed clocks and the heat they hold")
+            "Runner" => new Settings(0.8f, false, 30, model: "lite", screenScale: true, camera: "1024x768"),
             // Shpata! (the overhaul of 2026-11-24): Superboks!'s shape (a platform, two chibis with their swords and shields,
             // the place one mesh lit at the vertices, its halos), so Superboks!'s settings: the full pose model (auto) because
             // the shield arm and the cuts are hands in front of the body, where lite's wrists jump most; two players' NPU
@@ -107,6 +114,9 @@ namespace MoveIt.Games
             // guard holds the hands in front of the body, where lite's wrists jump most). 60 frames while it's only primitives
             // (2026-12-15 night): the gloves follow the hands ~30 ms closer than at 30, and the TV shows each frame sooner; it holds them itself (RingGame.KeepPace)
             "Ring" => new Settings(0.65f, false, 60, model: "full", screenScale: true),
+            // Dueli! (2026-12-16, bare bones: primitives): Boks!'s settings (the guard holds both hands before the body, where
+            // lite's wrists jump most; 60 frames while it's only primitives: it holds them itself, BladeGame.KeepPace)
+            "Blade" => new Settings(0.65f, false, 60, model: "full", screenScale: true),
             // Tenis!: Wii's camera looks down on the court, so nearly every pixel is shadow-receiving grass: without
             // real-time shadows (blob shadows under the players instead) 28.8-29 fps against 27.5 at 80 degrees C with
             // four chibis and the camera AI tracking (2026-11-05). Two players: the NPU's runs shared (30 a second: as
@@ -123,7 +133,7 @@ namespace MoveIt.Games
             // Gara! (2026-11-08): Volejboll!'s settings (six chibis in karts, the computer's in low detail, the sun's shadows
             // drawn as soft shapes, two players' NPU runs shared, the split screen at 0.6 as the screen's resolution: it was
             // 0.7 as URP's render scale, a texture copied to the screen on top)
-            "Kart" => new Settings(0.75f, false, 30, shadows: false, model: "lite", twoPlayerRuns: 30f, splitScale: 0.6f, screenScale: true),
+            "Kart" => new Settings(0.75f, false, 30, shadows: false, model: "lite", twoPlayerRuns: 30f, splitScale: 0.6f, screenScale: true, camera: "1024x768"),
             // Lunapark! (2026-11-09): sprites over the camera picture like Vishu! (one sheet, three batches, no 3D), so the
             // full pose model (steadier hands: the booths are all about where the hands are); not measured on the box yet
             "Arcade" => new Settings(0.8f, false, 30, screenScale: true),
@@ -152,12 +162,14 @@ namespace MoveIt.Games
             // Vishu!: the camera picture behind the clothes is 640 px wide, so 70 % loses nothing there (the clothes get a
             // touch softer, the labels too since the screen scale: legible); at full size the GPU barely made 30 fps and
             // any throttling took it to 10-17
-            "Dress" => new Settings(0.7f, false, 30, screenScale: true),
+            // the camera's sharp picture (2026-12-21): the mirror is the game, the fast mode's 640 x 480 would be soft
+            "Dress" => new Settings(0.7f, false, 30, screenScale: true, camera: "1024x768"),
             // the home screen: 60 fps while the remote is in use (the selection slides); steps and raised hands arrive at
             // the camera's 30 fps, and with someone in front its main thread needed ~17 ms a frame (43 fps, 39 % of the
             // frames late), so a steady 30 then. Nobody there for half a minute: 10 (Resting; the box sat at 77.5 °C on an
             // empty home screen, 2026-12-04: docs/hardware.md "Fixed clocks and the heat they hold")
-            "Menu" => new Settings(1f, false, 60, bodyKeepsFps: false, restFps: 10),
+            // (the ordinary camera mode: the box sits here most of the time, and nothing here needs a quick hand)
+            "Menu" => new Settings(1f, false, 60, bodyKeepsFps: false, restFps: 10, camera: "1024x768"),
             // the camera test (Settings → Kamera): its IMGUI (the full-screen skeleton, the latency graph, the panel)
             // needs 18-21 ms of the main thread, so at 60 it ran 34-45 fps with 53-70 % of the frames late, and the
             // skeleton juddered on the TV (a screen recording: a joint stalled or lurched in ~27 % of the moving frames)
@@ -503,6 +515,7 @@ namespace MoveIt.Games
             Current = For(scene);
             ResetDynamic(Time.unscaledTime);
             AndroidMotionService.SetModel(Current.Model);
+            AndroidMotionService.SetCameraSize(Current.Camera);
             AndroidMotionService.SetPeople(1);   // a two-player game asks for two itself
             _split = false;
             ApplyScreen();

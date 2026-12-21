@@ -51,6 +51,9 @@ EditorBuildSettings:
     path: Assets/Games/Ring/Ring.unity
     guid: 26d1acdce5fe2694d9788b226f8afad3
   - enabled: 1
+    path: Assets/Games/Blade/Blade.unity
+    guid: 7ad0a37aadfaca245863d201b89f34b5
+  - enabled: 1
     path: Assets/Scenes/MotionDebug.unity
     guid: e3b391124a167024589f6a73931f4017
   m_configObjects:

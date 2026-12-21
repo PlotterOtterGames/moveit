@@ -179,8 +179,9 @@ namespace MoveIt.Motion
 
         static string _cameraSize = "";
 
-        /// <summary>The camera frame size to ask for ("1280x1024"; "" = the default, 1024 x 768 on the X98K Pro):
-        /// PerfLab's camera=, for comparing sizes on the box.</summary>
+        /// <summary>The camera frame size to ask for: "" = the default, the camera's fast mode where the box has one (640 x 480
+        /// at 120 frames a second on the X98K Pro, the freshest pictures for the pose AI; since 2026-12-21), "1024x768" = its
+        /// sharp picture at 30 (<c>BoxGraphics</c>: a game that shows the camera large). PerfLab's camera= too.</summary>
         public static void SetCameraSize(string size)
         {
             if (size == _cameraSize) return;
@@ -198,6 +199,27 @@ namespace MoveIt.Motion
             catch (Exception e)
             {
                 Debug.LogWarning($"[AndroidMotion] setCameraSize failed: {e.Message}");
+            }
+#endif
+        }
+
+        static float _poseRate;
+
+        /// <summary>Poses a second at most while the camera runs in its fast mode (0 = the service's default): PerfLab's
+        /// poserate=.</summary>
+        public static void SetPoseRate(float perSecond)
+        {
+            if (Mathf.Approximately(perSecond, _poseRate)) return;
+            _poseRate = perSecond;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            try
+            {
+                using var service = new AndroidJavaClass("al.moveit.motion.MotionService");
+                service.CallStatic("setPoseRate", perSecond);
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"[AndroidMotion] setPoseRate failed: {e.Message}");
             }
 #endif
         }

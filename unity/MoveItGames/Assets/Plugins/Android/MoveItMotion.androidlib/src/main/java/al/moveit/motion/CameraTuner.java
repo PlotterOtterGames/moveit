@@ -30,7 +30,40 @@ final class CameraTuner {
     private static final float[] SATURATION = {1f, 1.17f, 1.33f, 1.5f, 1.67f, 1.83f};
     // Mean brightness (0..255) of the middle of the picture, where the player is.
     private static final int VERY_DARK = 55, DARK = 90, BRIGHT = 170, VERY_BRIGHT = 210;
+    // From this mean a level less is tried (each step takes 10-25 % off): only above BRIGHT until 2026-12-21, so a ladder
+    // climbed on a dark morning stayed at the top all day (full gain, gamma 190, mean 130-150 in full daylight: grain and
+    // washed-out contrast nobody needed). A step down that turned out too dark goes back up and isn't tried again until the
+    // picture is this much brighter than it was then, or after a while.
+    private static final int ENOUGH = 118, BRIGHTER = 18;
+    private static final long TRY_AGAIN_MS = 10 * 60_000;
+    private static final int TOO_DARK = 70, PLENTY = 110;
+    private int neededLevel = -1;          // analysis thread: the level below which it was too dark, then ...
+    private float neededMean, meanBefore;  // ... at this mean
+    private long neededAt;
+    private int steppedFrom = -1;          // the level the last step down left
     private static final long SAMPLE_MS = 250, SETTLE_MS = 2000, GAP_MS = 2000;
+
+    // The camera's fast mode (CameraSource): the exposure is ours. With the camera's own automatic exposure the X98K Pro's
+    // camera stopped sending pictures within seconds in this mode (7 of 10 runs of 12 s, 2026-12-21). Fixed it runs without
+    // a gap, and sets the rate too: 99 pictures a second up to 6 ms, 77 at 10, 64 at 16, 48 at 20, 31 at 25 (a minute with
+    // twelve changes on the way: none lost). Only around 8 ms it stopped again: not used; a short one brings it back (wake).
+    // 16 ms is the best of them: 2.7 times the light of 6, and a third fewer pictures than at 6, which all cost work in
+    // Android's camera service (at 96 a second the pose AI fell from 30 to 23 poses a second and Boks! from 49 to 39 fps).
+    // In units of 0.1 ms; then the gain and the gamma as above. The mean stays between DARK and FAST_BRIGHT, before a
+    // shorter exposure (more pictures) up to BRIGHT.
+    // (Steps so small that none jumps from under DARK to over FAST_BRIGHT: with bigger ones a cloudy noon went up and down.)
+    private static final int[] EXPOSURE = {20, 40, 60, 100, 160, 160, 160, 160, 160, 200, 200, 200};
+    private static final float[] FAST_GAIN = {0f, 0f, 0f, 0f, 0f, 0.25f, 0.5f, 0.8f, 1f, 1f, 1f, 1f};
+    private static final float[] FAST_GAMMA = {1f, 1f, 1f, 1f, 1f, 1f, 1.05f, 1.1f, 1.2f, 1.35f, 1.6f, 1.9f};
+    private static final float[] FAST_SATURATION = {1f, 1f, 1f, 1f, 1f, 1.1f, 1.2f, 1.33f, 1.4f, 1.5f, 1.67f, 1.83f};
+    private static final int FAST_TOP = EXPOSURE.length - 1, FAST_START = 5, FAST_BRIGHT = 150, WAKING = 20;
+    private static final int FAST_BEST = 4;   // the first with the best exposure
+    private static final long FAST_SETTLE_MS = 700;
+    private static final int LASTS = 4;    // samples in a row (1 s) that ask for the same step
+    private int wanted, wantedWay;         // analysis thread
+    private volatile float darkest = 255, brightest = 0;   // the samples since the last stats line
+    private boolean fast;                  // the mode the controls are for (set on the worker before the camera is bound)
+    private volatile boolean fastNow;
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "camera-tuner");
@@ -52,7 +85,7 @@ final class CameraTuner {
                 giveUp("no video node for camera " + cameraId);
                 return;
             }
-            controls = CameraControls.open(device);
+            if (controls == null) controls = CameraControls.open(device);
             if (controls == null) {
                 giveUp("can't reach " + device + " (not open to the app, no root)");
                 return;
@@ -63,23 +96,106 @@ final class CameraTuner {
         });
     }
 
+    /**
+     * Before the camera is bound in its fast mode (fast) or an ordinary one: the controls it needs. then gets whether they
+     * could be set, on the tuner's thread: without them the fast mode can't be used. Back to an ordinary mode the camera's
+     * own exposure is switched on with that mode's first picture (while the fast one still runs it could stop it).
+     */
+    void prepare(String cameraId, boolean fast, java.util.function.Consumer<Boolean> then) {
+        worker.execute(() -> {
+            boolean ok = !fast;
+            try {
+                if (fast) {
+                    if (controls == null) {
+                        String device = devicePath(cameraId);
+                        controls = device != null ? CameraControls.open(device) : null;
+                    }
+                    if (controls != null && controls.range("exposure_auto") != null && controls.range("exposure_absolute") != null) {
+                        if (!this.fast) level = FAST_START;
+                        ok = controls.set(java.util.Collections.singletonMap("exposure_auto", 1)) && controls.set(fastValues(level));
+                    }
+                } else if (this.fast) level = 0;
+            } catch (Throwable e) {
+                Log.w(TAG, "Fast camera mode: its exposure can't be set: " + e);
+                ok = false;
+            }
+            this.fast = fastNow = fast && ok;
+            appliedLevel = fastNow ? level : -1;
+            neededLevel = steppedFrom = -1;
+            then.accept(ok);
+        });
+    }
+
+    private Map<String, Integer> fastValues(int target) {
+        Map<String, Integer> values = new LinkedHashMap<>();
+        values.put("exposure_absolute", clamp(EXPOSURE[target], controls.range("exposure_absolute")));
+        int[] r = controls.range("gain");
+        if (r != null) values.put("gain", Math.round(r[0] + FAST_GAIN[target] * (r[1] - r[0])));
+        r = controls.range("gamma");
+        if (r != null) values.put("gamma", clamp(Math.round(r[2] * FAST_GAMMA[target]), r));
+        r = controls.range("saturation");
+        if (r != null) values.put("saturation", clamp(Math.round(r[2] * FAST_SATURATION[target]), r));
+        return values;
+    }
+
+    /** The fast mode's pictures stopped: a short exposure starts them again; the first ones set the right one. */
+    void wake() {
+        worker.execute(() -> {
+            if (!fast || controls == null) return;
+            try {
+                controls.set(java.util.Collections.singletonMap("exposure_absolute", WAKING));
+                appliedLevel = -1;
+            } catch (Throwable e) {
+                Log.w(TAG, "Couldn't wake the camera: " + e);
+            }
+        });
+    }
+
     /** Every camera frame (analysis thread). Cheap: a 32 x 24 grid of pixels a few times a second. */
     void onFrame(ImageProxy image, long nowMs) {
         if (unavailable) return;
+        boolean quick = fastNow;
+        if (quick != (image.getWidth() <= CameraSource.DEFAULT_SIZE.getWidth())) return;   // the last pictures of the mode before
         if (lastFrameAt > 0 && nowMs - lastFrameAt > GAP_MS) appliedLevel = -1;  // the camera restarted: set it again
         lastFrameAt = nowMs;
         if (nowMs - lastSample < SAMPLE_MS) return;
         lastSample = nowMs;
         float m = brightness(image);
-        mean = mean < 0 ? m : 0.7f * mean + 0.3f * m;
+        mean = mean < 0 ? m : quick ? 0.5f * mean + 0.5f * m : 0.7f * mean + 0.3f * m;
+        darkest = Math.min(darkest, m);
+        brightest = Math.max(brightest, m);
         if (!ready || busy) return;
         int next = level;
-        if (appliedLevel >= 0 && nowMs - lastChange > SETTLE_MS) {
+        if (quick) {
+            if (appliedLevel >= 0 && nowMs - lastChange > FAST_SETTLE_MS) {
+                if (mean < VERY_DARK) next = level + 2;
+                else if (mean < DARK) next = level + 1;
+                else if (mean > VERY_BRIGHT) next = level - 2;
+                else if (mean > (level > FAST_BEST ? FAST_BRIGHT : BRIGHT)) next = level - 1;
+                next = Math.max(0, Math.min(FAST_TOP, next));
+                // only when it lasts: the TV's own picture lights the room, a dark or bright moment of it isn't the room's
+                int way = Integer.signum(next - level);
+                wanted = way != 0 && way == wantedWay ? wanted + 1 : 1;
+                wantedWay = way;
+                if (way != 0 && wanted < LASTS && mean > VERY_DARK && mean < VERY_BRIGHT) next = level;
+            }
+        } else if (appliedLevel >= 0 && nowMs - lastChange > SETTLE_MS) {
             if (mean < VERY_DARK) next = level + 2;
             else if (mean < DARK) next = level + 1;
             else if (mean > VERY_BRIGHT) next = level - 2;
             else if (mean > BRIGHT) next = level - 1;
+            else if (mean > ENOUGH && (neededLevel != level || mean > neededMean + BRIGHTER || nowMs - neededAt > TRY_AGAIN_MS))
+                next = level - 1;
             next = Math.max(0, Math.min(GAIN.length - 1, next));
+            if (next > level && next == steppedFrom) {   // that step down was one too many
+                neededLevel = steppedFrom;
+                neededMean = meanBefore;
+                neededAt = nowMs;
+            }
+            if (next != level) {
+                steppedFrom = next < level ? level : -1;
+                meanBefore = mean;
+            }
         }
         if (next == level && appliedLevel == level) return;
         level = next;
@@ -90,22 +206,42 @@ final class CameraTuner {
         worker.execute(() -> apply(target, seen));
     }
 
+    /** The fast mode at its brightest and the picture still dark (analysis thread). */
+    boolean tooDark() {
+        return !unavailable && ready && fastNow && appliedLevel == FAST_TOP && level == FAST_TOP && mean >= 0 && mean < TOO_DARK;
+    }
+
+    /** Bright without any help (analysis thread). */
+    boolean plentyOfLight() {
+        return !unavailable && ready && !fastNow && appliedLevel == 0 && level == 0 && mean > PLENTY;
+    }
+
     /** For the stats line: "light 4 (mean 107, root)". */
     String describe() {
         if (unavailable) return "";
-        return "light " + (appliedLevel >= 0 ? appliedLevel : "-") + " (mean " + Math.round(mean) + (how.isEmpty() ? "" : ", " + how) + ")";
+        String range = darkest <= brightest ? ", " + Math.round(darkest) + "-" + Math.round(brightest) : "";
+        darkest = 255;
+        brightest = 0;
+        return "light " + (appliedLevel >= 0 ? appliedLevel : "-") + " (mean " + Math.round(mean) + range + (how.isEmpty() ? "" : ", " + how) + ")";
     }
 
     private void apply(int target, float seen) {
         try {
-            Map<String, Integer> values = new LinkedHashMap<>();
-            int[] r = controls.range("gain");
-            if (r != null) values.put("gain", Math.round(r[0] + GAIN[target] * (r[1] - r[0])));
-            r = controls.range("gamma");
-            if (r != null) values.put("gamma", clamp(Math.round(r[2] * GAMMA[target]), r));
-            r = controls.range("saturation");
-            if (r != null) values.put("saturation", clamp(Math.round(r[2] * SATURATION[target]), r));
-            if (controls.range("exposure_auto_priority") != null) values.put("exposure_auto_priority", 0);
+            Map<String, Integer> values;
+            if (fast) values = fastValues(Math.min(target, FAST_TOP));
+            else {
+                target = Math.min(target, GAIN.length - 1);
+                values = new LinkedHashMap<>();
+                int[] r = controls.range("gain");
+                if (r != null) values.put("gain", Math.round(r[0] + GAIN[target] * (r[1] - r[0])));
+                r = controls.range("gamma");
+                if (r != null) values.put("gamma", clamp(Math.round(r[2] * GAMMA[target]), r));
+                r = controls.range("saturation");
+                if (r != null) values.put("saturation", clamp(Math.round(r[2] * SATURATION[target]), r));
+                if (controls.range("exposure_auto_priority") != null) values.put("exposure_auto_priority", 0);
+                r = controls.range("exposure_auto");
+                if (r != null && r[1] >= 3) values.put("exposure_auto", 3);   // its own again after the fast mode
+            }
             if (controls.set(values)) {
                 appliedLevel = target;
                 Log.i(TAG, "Camera light level " + target + " (picture mean " + Math.round(seen) + "): " + values);

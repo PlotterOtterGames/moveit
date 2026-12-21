@@ -12,6 +12,19 @@ namespace MoveIt.Games.Ring
         public int Side;
         public PunchKind Kind;
         public float Strength;
+        /// <summary>It goes at the body, and how far round it comes (0 = straight ahead .. 1 = a full swing).</summary>
+        public bool Body;
+        public float Round;
+    }
+
+    /// <summary>A hand that rushed like a punch and wasn't counted as one, and why (the game's list of punches: what to look at when
+    /// somebody says theirs wasn't read).</summary>
+    public struct NearMiss
+    {
+        public int Side;
+        public string Why;
+        public Vector3 From, At;
+        public float Sure;
     }
 
     /// <summary>
@@ -32,10 +45,16 @@ namespace MoveIt.Games.Ring
     /// <item><b>The pose model's jumps</b>: a hand more than <see cref="MaxStep"/> away in one sample (it loses a hand that
     /// covers the face and puts it at the hip for up to a fifth of a second) waits where it was until it's back, or until it
     /// has stayed away for <see cref="JumpSeconds"/>; coming back from one is no punch.</item>
-    /// <item><b>What kind of punch</b> is told as it's seen, from how the recorded person really threw each (2026-12-15
-    /// night): a <b>hook</b>'s hand has just been far out at its own side (over 0.7 torso lengths; their straights' stayed
-    /// within 0.62), an <b>uppercut</b>'s comes from below the belly or shoots up (seen ~60 ms later: <see cref="KindNow"/>), a
-    /// <b>body punch</b> goes straight in from low, where one at the face first goes out and up.</item>
+    /// <item><b>What kind of punch</b>, from how the recorded person really threw each (2026-12-17, after "the swings are not
+    /// registering, everything looks like a punch to the face"). Real punches aren't boxes: their straights come round a little
+    /// too, so a punch says <b>how far round</b> it comes (<see cref="SeenPunch.Round"/>: how far out at its own side the hand has
+    /// just been) and is a <b>swing</b> from <see cref="HookWide"/>. An <b>uppercut</b>'s hand rises near the middle, from under
+    /// the belly or quickly. And each goes <b>as high as its hand does</b>: at the body or the head. Most of that shows only
+    /// as the punch is on its way: <see cref="Now"/> says so sample by sample, and the fight bends the punch to it.</item>
+    /// <item><b>The pose model says when it's unsure</b> (a wrist's visibility): nine of fourteen false punches were the idle hand
+    /// hidden behind the turned body, jumping between two such samples. A punch must be seen by samples it's sure of
+    /// (<see cref="SureFrom"/>); an unsure one that jumps is waited out. And a big step it's sure of, the way a swing or an
+    /// uppercut goes, is the hand (a swing crosses a torso length between two pictures), not a mistake.</item>
     /// </list>
     /// <b>The body is theirs too</b>: the lean is the shoulders' middle aside of where the hips stand (it stays within 0.1
     /// torso lengths while punching, a dodge takes it 0.5), a duck how far the shoulders drop (they duck 0.7), the turn the
@@ -50,6 +69,49 @@ namespace MoveIt.Games.Ring
         /// <summary>The middle the lean is measured from follows where the hips stand this slowly (s).</summary>
         public float CentreSeconds = 4f;
         public float MinVisibility = 0.3f;
+        /// <summary>The pose model is sure of a hand from this visibility. A punch is one only if it's sure of the hand now and was a
+        /// sample before; unsure, a hand that steps more than <see cref="UnsureStep"/> (torso lengths) waits where it was.</summary>
+        public float SureFrom = 0.6f, SureBefore = 0.5f, UnsureStep = 0.22f;
+        /// <summary>A step bigger than <see cref="MaxStep"/> is the hand itself if the model is this sure of it, was within
+        /// <see cref="SureSeconds"/>, and it goes the way a swing or an uppercut does.</summary>
+        public float BigStepSure = 0.75f, SureSeconds = 0.11f;
+        /// <summary>Right after the other hand punched (this long, s) the idle one swings along with the body: only a hand rushing this
+        /// much is a punch then.</summary>
+        public float OtherSeconds = 0.2f, OtherStrike = 2.6f;
+        /// <summary>And this long after the other's it must have come this far in the picture: as the body turns into a punch the depth of
+        /// a hand held still flickers.
+        /// (From the guard it's a doubtful one if it goes this far ahead.)</summary>
+        public float AlongSeconds = 0.4f, AlongTravel = 0.15f, AlongAhead = 0.3f;
+        /// <summary>A swing by its two ends, whatever a blurred picture between them shows: the model was sure of the hand this far out
+        /// at its own side, and within <see cref="SwungSeconds"/> it's sure of it this much further in (torso lengths), having come
+        /// at least this fast (a second).</summary>
+        public float SwungFrom = 0.55f, SwungAcross = 0.5f, SwungSpeed = 3.2f, SwungSeconds = 0.3f, SwungLow = -0.55f;
+        /// <summary>An uppercut the same way: from this low, this much up, near the middle, this fast.</summary>
+        public float RisenFrom = -0.5f, RisenUp = 0.6f, RisenSpeed = 3.2f, RisenSure = 0.75f;
+        /// <summary>The same hand doesn't punch again sooner than this (s).</summary>
+        public float RepeatSeconds = 0.25f;
+        /// <summary>Where a punch ends (across its own middle: <see cref="HomeFrom"/>, or over the head, higher than
+        /// <see cref="OverHead"/>) a hand comes home from, and the pose model's depth flickers. It comes home sideways or down; one that
+        /// goes up by <see cref="HomeUp"/> punches (people hold a hand across their middle, or stand side on), also outward once its
+        /// last punch is <see cref="HomeSeconds"/> ago: a doubtful one.</summary>
+        public float OverHead = 0.4f, HomeSeconds = 1f, HomeUp = 0.12f, OverSeconds = 0.6f;
+        /// <summary>A hand the picture shows before the body (this near the middle, between these heights) but the depth puts behind the
+        /// hips, going ahead without the picture showing much of it (this far): the depth has flipped if within
+        /// <see cref="FlickerSeconds"/> before that it was about where it is now (there and back: nothing). Else it may be somebody whose
+        /// hands all sit further back (two of seven bouts): a doubtful one.</summary>
+        public float FrontNear = 0.45f, FrontLow = -0.95f, FrontHigh = 0.35f, FlippedTravel = 0.15f, FlickerSeconds = 0.25f, FlickerNear = 0.3f;
+
+        /// <summary>A hand that punched less than <see cref="AgainSeconds"/> ago punches again only if the picture shows it going out
+        /// again (this far, torso lengths), and swings by its two ends not sooner than <see cref="SwungAgain"/>.</summary>
+        public float AgainSeconds = 0.5f, AgainTravel = 0.3f, SwungAgain = 0.4f;
+        /// <summary><b>A doubtful punch is a light one</b> (2026-12-17, the user: "some movements not being translated that well into
+        /// punches"): yes or no made every rule a choice between lost punches and ones nobody threw. A hand the model is sure of that
+        /// really went somewhere in the picture (this far, torso lengths) while a rule below says it's probably nothing throws a punch
+        /// no harder than <see cref="DoubtfulMost"/>, until it has gone <see cref="ProvenTravel"/> (from the guard: ahead, and
+        /// <see cref="ProvenGuard"/> in the picture).</summary>
+        public float RealTravel = 0.25f, RealAhead = 0.4f, RealAheadSpeed = 3.5f, DoubtfulMost = 0.22f, ProvenTravel = 0.5f, ProvenGuard = 0.07f;
+        /// <summary>Slower than <see cref="StrikeSpeed"/>, down to this: a doubtful one.</summary>
+        public float SlowStrike = 1.8f, SlowOwn = 2f;
 
         /// <summary>A punch: at least this fast toward the other (torso lengths a second), the hand this fast about its own
         /// shoulder, having come this far since it set off.</summary>
@@ -59,13 +121,25 @@ namespace MoveIt.Games.Ring
         /// <summary>Of a hand held up in the guard (higher than this) the depth is steady and counts more: a jab straight at the
         /// TV hardly moves in the picture.</summary>
         public float HighFrom = -0.2f, DepthHigh = 1.6f;
-        /// <summary>Full strength at this speed.</summary>
-        public float FullSpeed = 7f;
+        /// <summary>How hard a punch is: the hand's own speed, across, up and ahead together (torso lengths a second; ahead counts at
+        /// most the first: the pose model's depth flickers), from a tap (<see cref="Tap"/>) at the kind's slow end to 1 at its full
+        /// one. By kind: thrown as hard, a swing or an uppercut crosses two or three times as much of the picture as a straight. (Its
+        /// speed toward the other, used until 2026-12-17, hardly follows how fast the hand really goes: 0.19 against the heavy pose
+        /// model on the recording, its own speed 0.69.)</summary>
+        /// <remarks>(Set off from the guard, where the depth is steady, ahead counts up to the second: a jab at the TV is nearly all ahead.)</remarks>
+        public float DepthSpeed = 3f, DepthSpeedHigh = 6f, Tap = 0.12f, StraightSlow = 3.2f, StraightFull = 6.6f, SwingSlow = 4f, SwingFull = 14f,
+            UpSlow = 4f, UpFull = 16f;
         /// <summary>No punch if the other hand moves the same way, or its mirror image (both hands up): their speeds differ by
         /// less than this share.</summary>
         public float AlikeShare = 0.5f;
-        /// <summary>Moving down this steeply (the share of its speed) is dropping the hand.</summary>
-        public float MaxDown = 0.45f;
+        /// <summary>The same by where both went in the picture since this one set off (instant speeds are too noisy for it: both hands
+        /// brought up to the chin read as two punches): within this share, and the other at least this far.</summary>
+        public float TogetherShare = 0.55f, TogetherTravel = 0.1f;
+        /// <summary>A hand going out to its own side at least this fast, and this many times faster than up, is going home.</summary>
+        public float OutSpeed = 1.5f, OutShare = 1.5f;
+        /// <summary>Moving down this steeply (the share of its speed) is dropping the hand; unless it rushes ahead at least as fast
+        /// (this much, torso lengths a second), down at the other's belly.</summary>
+        public float MaxDown = 0.45f, DownAhead = 2.5f;
         /// <summary>A hand that set off from this far across at the other side and moves home is coming back. And one still this
         /// low out at its own side isn't going anywhere yet (the idle hand swings there as the other one punches): it's a punch
         /// once it's higher.</summary>
@@ -80,18 +154,34 @@ namespace MoveIt.Games.Ring
         /// <summary>After a punch the hand punches again once it has come back this far, or has rested this long.</summary>
         public float ComeBack = 0.25f, RestSeconds = 0.25f;
         public float MaxStep = 0.6f, JumpSeconds = 0.24f, SettleSeconds = 0.12f;
+        /// <summary>A hand at rest (its last step under the first) that steps this far at once has sprung there: hands speed up over a
+        /// few pictures, the pose model's mistakes don't. No punch until the next picture shows it too.</summary>
+        public float StillStep = 0.09f, SprungStep = 0.34f;
         /// <summary>A hand held up that is suddenly at the hip is nearly always the pose model's mistake (it loses hands before the
         /// face for up to 0.4 s; a real one dropped is seen on its way): waited out this long.</summary>
         public float LostFromGuardSeconds = 0.5f;
 
         /// <summary>Where a punch is going: a point this far ahead of the hips, before the player's face (torso lengths; beyond
         /// where a hand reaches, ~1-1.3, so that a jab straight at the TV counts to its end).</summary>
-        public float OppositeAhead = 1.4f;
+        public float OppositeAhead = 1.4f, OppositeLow = -0.5f;
 
-        /// <summary>A hook: the hand was this far out at its own side within the last <see cref="WideSeconds"/>. An uppercut: it
-        /// set off from below the first, or from below the second and shoots up this fast. A body punch: seen this low and this
-        /// near the middle.</summary>
-        public float HookWide = 0.7f, WideSeconds = 0.45f, UpFrom = -0.72f, UpMaybeFrom = -0.5f, UpSpeed = 8f, BodyLow = -0.33f, BodyNear = 0.28f;
+        /// <summary>How far round a punch comes: not at all up to the first (how far out at its own side the hand was within the
+        /// last <see cref="WideSeconds"/>, torso lengths), all the way from the second; a swing from <see cref="HookWide"/>.</summary>
+        public float RoundFrom = 0.42f, RoundFull = 0.74f, HookWide = 0.64f, WideSeconds = 0.45f;
+        /// <summary>An uppercut: it set off from below the first; or from below the second, near the middle
+        /// (<see cref="UpNear"/>), shooting up this fast, more up than across or ahead.</summary>
+        public float UpFrom = -0.66f, UpMaybeFrom = -0.35f, UpSpeed = 5.5f, UpNear = 0.42f, UpLeast = 1.5f;
+        /// <summary>One from low that goes ahead more than up is a straight after all. Its first picture can't tell them apart; once it has
+        /// gone <see cref="TellsFrom"/> (torso lengths, up and ahead) it can: the recording's uppercuts have risen 1.4-2.9 times as far as
+        /// they went ahead by then, the straights that set off low 0.4-0.8 times.</summary>
+        public float AheadAtFirst = 1.6f, AheadLater = 1.1f, TellsFrom = 0.6f;
+        /// <summary>At the body: as it's first seen a hand this low near the middle, or coming round this low; later one that crosses
+        /// the middle (<see cref="CrossNear"/>) lower than <see cref="BodyCross"/>. At the head after all once it's higher than
+        /// <see cref="HeadFrom"/>.</summary>
+        public float BodyLow = -0.33f, BodyNear = 0.3f, BodyRound = -0.28f, CrossNear = 0.2f, BodyCross = -0.12f, HeadFrom = 0.06f;
+        /// <summary>An uppercut goes under the chin if its hand gets this high, or rises this fast from higher than
+        /// <see cref="ChinRising"/>; else into the body.</summary>
+        public float ChinFrom = -0.05f, ChinSpeed = 6.5f, ChinRising = -0.4f;
 
         /// <summary>The gloves are drawn this many camera frames behind the newest sample and may run on past it this long (s);
         /// see <see cref="HandInterpolator"/>. (At the newest sample and 60 frames a second: 110 ms behind the hand, where half a camera
@@ -114,13 +204,34 @@ namespace MoveIt.Games.Ring
             /// <summary>Torso lengths a second; toward the other boxer; about its own shoulder.</summary>
             public Vector3 Velocity;
             public float Closing, OwnSpeed;
-            /// <summary>Where the move under way set off.</summary>
+            /// <summary>Where the move under way set off; and that place about its own shoulder.</summary>
             public Vector3 From;
+            internal Vector3 FromOwn;
+            internal double FromAt;
+            /// <summary>Its last punch is a doubtful one: light until the hand has shown more of it.</summary>
+            public bool Doubtful;
+            /// <summary>The hand's own speed, the depth's share of it limited (<see cref="DepthSpeed"/>).</summary>
+            public float Speed;
+            /// <summary>How far it has come in the picture since it set off, about the shoulders' middle and about its own shoulder (the
+            /// less of the two: a body on the move shifts one of them).</summary>
+            public float Went;
+            /// <summary>What its last punch is, as far as it's known by now.</summary>
+            internal PunchKind Kind;
             internal bool Armed = true;
             internal float Nearest, Peak;
             internal readonly float[] Wide = new float[32];
             internal readonly double[] WideAt = new double[32];
-            internal double PunchedAt = -10, RestingSince = double.PositiveInfinity, JumpedAt = -10, AwaySince = -1, SeenAt;
+            /// <summary>Its places at those times, and how sure the model was.</summary>
+            internal readonly Vector3[] Past = new Vector3[32];
+            internal readonly float[] PastSure = new float[32];
+            internal double PunchedAt = -10, RestingSince = double.PositiveInfinity, JumpedAt = -10, AwaySince = -1, SeenAt, SureAt = -10, ArmedAt = -10;
+            /// <summary>How sure the pose model is of it, now and a sample before.</summary>
+            public float Sure, SureWas;
+            internal float LastStep;
+            // a rush that isn't a punch (yet): since when, last seen when, why not
+            internal double RushSince = -1, RushAt = -1;
+            internal NearMiss Rush;
+            internal bool Sprung;
             internal readonly HandInterpolator Shown = new HandInterpolator(GloveFilter.x, GloveFilter.y, GloveFilter.z);
 
             internal Hand(int side) { Side = side; }
@@ -130,7 +241,8 @@ namespace MoveIt.Games.Ring
                 Count = 0;
                 Armed = true;
                 Peak = 0f;
-                PunchedAt = JumpedAt = -10;
+                PunchedAt = JumpedAt = SureAt = ArmedAt = -10;
+                Sure = SureWas = 0f;
                 AwaySince = -1;
                 RestingSince = double.PositiveInfinity;
                 Velocity = Vector3.zero;
@@ -141,6 +253,8 @@ namespace MoveIt.Games.Ring
 
         public readonly Hand Left = new Hand(-1), Right = new Hand(1);
         public readonly List<SeenPunch> Punches = new List<SeenPunch>(2);
+        /// <summary>The rushes that ended with this sample without having been a punch.</summary>
+        public readonly List<NearMiss> NearMisses = new List<NearMiss>(2);
         /// <summary>Jumps of the pose model waited out (the game's log).</summary>
         public int Jumps { get; private set; }
 
@@ -176,6 +290,7 @@ namespace MoveIt.Games.Ring
         public void Read(double time, Vector3[] smooth, Vector3[] raw, Vector3[] world, float[] visibility, double localNow)
         {
             Punches.Clear();
+            NearMisses.Clear();
             float dt = Mathf.Clamp((float)(time - _lastTime), 0f, 0.25f);
             if (time - _lastTime > 0.5) { Left.Reset(); Right.Reset(); }
             _lastTime = time;
@@ -216,15 +331,18 @@ namespace MoveIt.Games.Ring
 
             Sample(Left, Joint.LeftWrist, Joint.LeftShoulder, time, raw, world, visibility, shoulders, localNow);
             Sample(Right, Joint.RightWrist, Joint.RightShoulder, time, raw, world, visibility, shoulders, localNow);
-            Strike(Left, Right, time);
-            Strike(Right, Left, time);
+            Note(Left, Strike(Left, Right, time), time);
+            Note(Right, Strike(Right, Left, time), time);
         }
 
         void Sample(Hand h, Joint wrist, Joint shoulder, double time, Vector3[] raw, Vector3[] world, float[] visibility,
             Vector3 shoulders, double localNow)
         {
-            h.Closing = 0f;
-            if (visibility[(int)wrist] < MinVisibility) return;  // unsure: the glove waits where it was
+            h.Closing = h.Speed = 0f;
+            float sure = visibility[(int)wrist];
+            h.SureWas = h.Sure;
+            h.Sure = sure;
+            if (sure < MinVisibility) return;  // unseen: the glove waits where it was
             var w = raw[(int)wrist];
             var s = raw[(int)shoulder];
             var at = new Vector3((w.x - shoulders.x) / _unit, (w.y - shoulders.y) / _unit, 0.5f);
@@ -233,12 +351,13 @@ namespace MoveIt.Games.Ring
             {
                 at.z = -world[(int)wrist].z / _world;
                 own.z = -(world[(int)wrist].z - world[(int)shoulder].z) / _world;
+
             }
             if (h.Count > 0)
             {
-                float step = Vector2.Distance(at, h.Place), since = (float)(time - h.SeenAt);
+                float step = Vector2.Distance(at, h.Place), since = Mathf.Max(1f, (float)(time - h.SeenAt) * 30f);
                 h.SeenAt = time;
-                if (step > MaxStep * Mathf.Max(1f, since * 30f))
+                if (step > MaxStep * since && !Rushes(h, at, sure, time) || sure < SureBefore && step > UnsureStep * since)
                 {
                     if (h.AwaySince < 0) { h.AwaySince = time; Jumps++; }
                     bool dropped = h.Place.y > GuardHigh && at.y < -0.5f;
@@ -247,17 +366,24 @@ namespace MoveIt.Games.Ring
                     h.JumpedAt = time;
                     h.Shown.Reset();
                 }
-                else if (h.AwaySince >= 0) h.JumpedAt = time;
+                // back from being away: nothing for a moment, unless the model is sure of it and it has gone on meanwhile
+                else if (h.AwaySince >= 0 && (sure < SureFrom || step < UnsureStep)) h.JumpedAt = time;
             }
             h.AwaySince = -1;
 
             h.SeenAt = time;
+            float stepped = h.Count > 0 ? Vector2.Distance(at, h.Place) : 0f;
+            h.Sprung = h.LastStep < StillStep && stepped > SprungStep && !ComesRound(h, at, sure);
+            if (sure >= SureFrom) h.SureAt = time;
+            h.LastStep = stepped;
             int i = h.Count % 4;
             h.At[i] = at;
             h.Own[i] = own;
             h.Times[i] = time;
             h.Wide[h.Count % 32] = at.x * h.Side;
             h.WideAt[h.Count % 32] = time;
+            h.Past[h.Count % 32] = at;
+            h.PastSure[h.Count % 32] = sure;
             h.Count++;
             h.Place = at;
             h.Shown.Sample(time, at, true, localNow);
@@ -266,84 +392,311 @@ namespace MoveIt.Games.Ring
             h.Velocity = Vector3.zero;
             h.OwnSpeed = 0f;
             int back = h.Count >= 2 && time - h.Times[(h.Count - 2) % 4] > 0.05 ? 1 : 2;
-            if (h.Count <= back) { h.From = at; return; }
+            if (h.Count <= back) { h.From = at; h.FromOwn = own; h.FromAt = time; return; }
             int b = (h.Count - 1 - back) % 4;
             float span = (float)(time - h.Times[b]);
-            if (span < 0.02f || span > 0.25f) { h.From = at; return; }
+            if (span < 0.02f || span > 0.25f) { h.From = at; h.FromOwn = own; h.FromAt = time; return; }
             h.Velocity = (at - h.At[b]) / span;
             // the pose model's depth flips for a hand hanging at the waist (0.8 torso lengths in two samples while it doesn't
             // move in the picture): how far ahead a hand comes only counts along with what the picture shows of it
             var v = h.Velocity;
+            float deep = h.From.y > GuardHigh ? DepthSpeedHigh : DepthSpeed;
+            h.Speed = new Vector3(v.x, v.y, Mathf.Clamp(v.z, -deep, deep)).magnitude;
             var mine = (own - h.Own[b]) / span;
             float ahead = (Mathf.Min(at.y, h.At[b].y) > HighFrom ? DepthHigh : DepthAlone) + DepthWith * ((Vector2)mine).magnitude;
             v.z = Mathf.Min(v.z, ahead);
             mine.z = Mathf.Clamp(mine.z, -ahead, ahead);
             h.OwnSpeed = mine.magnitude;
             h.Closing = Vector3.Dot(v, (Opposite - at).normalized);
-            if (h.Closing < 0.4f) h.From = at;                                     // not coming: a move would set off from here
+            // or at the other's belly, down from the guard: it goes ahead more than it goes down, near the middle
+            if (v.y < -0.25f * v.z && v.z > -v.y && h.From.y > GuardHigh && h.From.x * h.Side > HomeFrom && at.x * h.Side < BodyNear && at.y < -0.05f)
+                h.Closing = Mathf.Max(h.Closing, Vector3.Dot(v, (new Vector3(0f, OppositeLow, OppositeAhead) - at).normalized));
+            if (h.Closing < 0.4f) { h.From = at; h.FromOwn = own; h.FromAt = time; }  // not coming: a move would set off from here
+            h.Went = Mathf.Min(Vector2.Distance(at, h.From), Vector2.Distance(own, h.FromOwn));
+            bool gone = h.Went >= ProvenTravel || h.From.y > GuardHigh && h.Went >= ProvenGuard && at.z - h.From.z >= ProvenTravel;
+            if (h.Doubtful && !h.Armed && gone && sure >= SureFrom && (h.From.x * h.Side >= HomeFrom || at.y - h.From.y >= HomeUp)) h.Doubtful = false;
         }
 
-        void Strike(Hand h, Hand other, double time)
+        /// <summary>A step too big to be noise that is the hand all the same: the pose model is sure of it, and it comes round from
+        /// its own side or shoots up from low. (A hand it loses before the face drops instead, or goes back where it was.)</summary>
+        bool Rushes(Hand h, Vector3 at, float sure, double time)
         {
-            if (h.Count == 0 || h.Times[(h.Count - 1) % 4] < time) return;         // no sample of it this time
+            if (sure < BigStepSure || time - h.SureAt > (ComesRound(h, at, sure) ? SwungSeconds : SureSeconds)) return false;
+            float side = h.Place.x * h.Side, across = side - at.x * h.Side, up = at.y - h.Place.y;
+            return ComesRound(h, at, sure) || h.Place.y < -0.3f && at.y > -0.25f && up > 0.8f * Mathf.Abs(across) && side < 0.5f;
+        }
+
+        /// <summary>A step in from far out at its own side.</summary>
+        bool ComesRound(Hand h, Vector3 at, float sure)
+        {
+            float side = h.Place.x * h.Side, across = side - at.x * h.Side;
+            return sure >= BigStepSure && side > 0.45f && across > 0f && Mathf.Abs(at.y - h.Place.y) < 0.8f * across;
+        }
+
+        /// <summary>Keeps why a hand that rushes isn't a punch, and tells once the rush is over without one.</summary>
+        void Note(Hand h, string why, double time)
+        {
+            bool rushes = h.Closing >= StrikeSpeed || h.Velocity.x * h.Side < -4f;
+            if (why != null && rushes && h.Place.x * h.Side > HomeFrom)
+            {
+                if (h.RushSince < 0) h.RushSince = time;
+                h.RushAt = time;
+                h.Rush = new NearMiss { Side = h.Side, Why = why, From = h.From, At = h.Place, Sure = h.Sure };
+            }
+            if (h.RushSince < 0 || time - h.RushAt < 0.2) return;
+            if (h.PunchedAt < h.RushSince - 0.2) NearMisses.Add(h.Rush);
+            h.RushSince = -1;
+        }
+
+        /// <summary>Counts this hand's punch if it is one; else why not.</summary>
+        string Strike(Hand h, Hand other, double time)
+        {
+            if (h.Count == 0 || h.Times[(h.Count - 1) % 4] < time) return h.AwaySince >= 0 ? "jumped" : "unseen";  // no sample of it this time
             float near = Vector3.Distance(h.Place, Opposite);
             if (!h.Armed)
             {
                 h.Nearest = Mathf.Min(h.Nearest, near);
-                h.Peak = Mathf.Max(h.Peak, h.Closing);
+                if (h.Closing > 0f) h.Peak = Mathf.Max(h.Peak, h.Speed);
                 if (h.Velocity.magnitude > 1f) h.RestingSince = time;
-                if (near - h.Nearest > ComeBack && h.Closing < 1f || time - h.RestingSince > RestSeconds) h.Armed = true;
-                if (!h.Armed) return;
+                // (still on its way across to the far side isn't coming back)
+                bool across = h.Velocity.x * h.Side < -1f && h.Place.x * h.Side < CrossNear;
+                if (near - h.Nearest > ComeBack && h.Closing < 1f && !across || time - h.RestingSince > RestSeconds) h.Armed = true;
+                if (!h.Armed) return "not back yet";
+                h.ArmedAt = time;
+            }
+            double since = time - h.PunchedAt, others = time - other.PunchedAt;
+            if (since < RepeatSeconds) return "too soon";
+            if (h.Sure < SureFrom) return "unsure";
+            if (since >= SwungAgain && CameThrough(h, other, time, out var ends, out float quick))
+            {
+                Punched(h, near, ends, quick, false, time);
+                return null;
             }
             float speed = h.Velocity.magnitude;
-            if (h.Closing < (_bodySpeed > DodgeSpeed ? DodgeStrike : StrikeSpeed) || h.OwnSpeed < OwnSpeed || time - h.JumpedAt < SettleSeconds) return;
-            if (Vector3.Distance(h.Place, h.From) < (h.From.y > GuardHigh ? GuardTravel : MinTravel) || -h.Velocity.y > MaxDown * speed) return;
-            if (h.From.x * h.Side < HomeFrom && h.Velocity.x * h.Side > 0f) return;
-            var kind = KindOf(h);
-            if (kind == PunchKind.Straight && h.Place.y < WaitBelow) return;
+            if (h.SureWas < SureBefore) return "unsure before";
+            if (h.Sprung) return "sprang";
+            // (a jab at the TV from the guard goes there in the depth only)
+            bool real = h.Went >= RealTravel || h.From.y > GuardHigh && h.Place.z - h.From.z >= RealAhead && h.Velocity.z >= RealAheadSpeed && !BackWhereItWas(h), doubtful = false;
+            if (_bodySpeed > DodgeSpeed && h.Closing < DodgeStrike)
+            {
+                if (!real) return "dodging";
+                doubtful = true;
+            }
+            if (h.Closing < (others < OtherSeconds ? OtherStrike : StrikeSpeed) || h.OwnSpeed < OwnSpeed)
+            {
+                if (!real || others < AlongSeconds || h.Closing < SlowStrike || h.OwnSpeed < SlowOwn) return "slow";
+                doubtful = true;
+            }
+            if (time - h.JumpedAt < SettleSeconds) return "after a jump";
+            if (Vector3.Distance(h.Place, h.From) < (h.From.y > GuardHigh ? GuardTravel : MinTravel)) return "short";
+            if (since < AgainSeconds && h.Went < AgainTravel) return "in the depth only";
+            if (Flipped(h.From) && h.Went < FlippedTravel)
+            {
+                if (BackWhereItWas(h)) return "in the depth only";
+                doubtful = true;
+            }
+            if (others < AlongSeconds && Vector2.Distance(h.Place, h.From) < AlongTravel)
+            {
+                // from the guard straight at the TV a hand hardly moves in the picture: the two of a quick one-two
+                if (h.From.y < GuardHigh || h.Place.z - h.From.z < AlongAhead || h.Closing < OtherStrike) return "with the other's";
+                doubtful = true;
+            }
+            if (Drops(h, speed)) return "dropping";
+            float up = h.Place.y - h.From.y;
+            bool out_ = h.Velocity.x * h.Side > OutSpeed && h.Velocity.x * h.Side > OutShare * h.Velocity.y;
+            if (h.From.x * h.Side < HomeFrom)
+            {
+                if (!real || up < HomeUp || since < HomeSeconds && out_) return "coming home";
+                doubtful = true;
+            }
+            else if (out_) return "going home";
+            else if (h.From.y > OverHead && Mathf.Abs(h.From.x) < HookWide)
+            {
+                if (!real || since < OverSeconds) return "over the head";
+                doubtful = true;
+            }
+            var shape = ShapeOf(h);
+            if (shape.Kind == PunchKind.Straight && h.Place.y < WaitBelow) return "low";
             if (other.Count > 0 && Mathf.Min((other.Velocity - h.Velocity).magnitude, (Mirrored(other.Velocity) - h.Velocity).magnitude) <
-                AlikeShare * speed) return;
+                AlikeShare * speed || Alike(other, h.FromAt, h.Place - h.From, TogetherShare)) return "both hands";
+            Punched(h, near, shape, h.Speed, doubtful, time);
+            return null;
+        }
 
+        /// <summary>A swing or an uppercut told by its two ends (a fast one is a blur in between, and the model unsure of it).</summary>
+        bool CameThrough(Hand h, Hand other, double time, out PunchShape shape, out float speed)
+        {
+            shape = default;
+            speed = 0f;
+            var at = h.Place;
+            for (int i = 2; i <= Mathf.Min(h.Count, 32); i++)
+            {
+                int k = (h.Count - i) % 32;
+                float ago = (float)(time - h.WideAt[k]);
+                if (ago > SwungSeconds) return false;
+                if (h.WideAt[k] < h.ArmedAt) return false;  // before it came back from the last one
+                if (ago < 0.02f) continue;
+                var from = h.Past[k];
+                float across = (from.x - at.x) * h.Side, up = at.y - from.y, out_ = from.x * h.Side;
+                bool swung = h.PastSure[k] >= SureFrom && out_ >= SwungFrom && at.y > SwungLow && across >= SwungAcross && across / ago >= SwungSpeed && Mathf.Abs(up) < across &&
+                             !(up < 0f && h.Velocity.z < 0f);  // (taken back and down)
+                bool risen = h.PastSure[k] >= RisenSure && h.Sure >= RisenSure && from.y <= RisenFrom && up >= RisenUp && up / ago >= RisenSpeed &&
+                             at.x * h.Side < UpNear && out_ < SwungFrom && Mathf.Abs(across) < up;
+                if (!swung && !risen || Alike(other, h.WideAt[k], at - from, AlikeShare)) continue;
+                h.From = from;
+                shape = risen ? new PunchShape { Kind = PunchKind.Uppercut, Body = !Chin(h) }
+                    : new PunchShape { Kind = PunchKind.Hook, Round = Mathf.Max(0.5f, Mathf.InverseLerp(RoundFrom, RoundFull, WidestOf(h))), Body = at.y < BodyCross && from.y < -0.1f };
+                speed = Mathf.Max(h.Speed, ((Vector2)(at - from)).magnitude / ago);
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>The other hand went the same way, or its mirror image, over the same time (both hands coming down or together).</summary>
+        bool Alike(Hand other, double since, Vector3 went, float share)
+        {
+            for (int i = 1; i <= Mathf.Min(other.Count, 32); i++)
+            {
+                int o = (other.Count - i) % 32;
+                if (other.WideAt[o] > since + 0.01) continue;
+                Vector2 did = other.Place - other.Past[o];
+                return did.magnitude > TogetherTravel &&
+                       Mathf.Min((did - (Vector2)went).magnitude, (new Vector2(-did.x, did.y) - (Vector2)went).magnitude) < share * ((Vector2)went).magnitude;
+            }
+            return false;
+        }
+
+        /// <summary><paramref name="speed"/>: this punch's own, as it's first seen (it goes on growing while the hand does).</summary>
+        void Punched(Hand h, float near, PunchShape shape, float speed, bool doubtful, double time)
+        {
             h.Armed = false;
+            h.Doubtful = doubtful;
             h.Nearest = near;
-            h.Peak = h.Closing;
+            h.Peak = speed;
+            h.Kind = shape.Kind;
             h.PunchedAt = h.RestingSince = time;
-            Punches.Add(new SeenPunch { Side = h.Side, Kind = kind, Strength = Force(h.Side) });
+            Punches.Add(new SeenPunch { Side = h.Side, Kind = shape.Kind, Body = shape.Body, Round = shape.Round, Strength = Force(h.Side) });
+        }
+
+        /// <summary>It's about where it was just before it set off: there and back.</summary>
+        bool BackWhereItWas(Hand h)
+        {
+            for (int i = 1; i <= Mathf.Min(h.Count, 32); i++)
+            {
+                int k = (h.Count - i) % 32;
+                if (h.WideAt[k] >= h.FromAt) continue;
+                if (h.WideAt[k] < h.FromAt - FlickerSeconds) return false;
+                if (Vector3.Distance(h.Past[k], h.Place) < FlickerNear) return true;
+            }
+            return false;
+        }
+
+        bool Flipped(Vector3 at) => at.z < 0f && Mathf.Abs(at.x) < FrontNear && at.y > FrontLow && at.y < FrontHigh;
+
+        bool Drops(Hand h, float speed)
+        {
+            var v = h.Velocity;
+            if (-v.y <= MaxDown * speed) return false;
+            return !(v.z > DownAhead && v.z > -1.2f * v.y && h.From.y > GuardHigh && h.Place.x * h.Side < BodyNear && h.Place.y > -0.6f);
         }
 
         /// <summary>What this hand is throwing, as it's first seen (the fight makes the weaker hand's lone straight a
         /// jab).</summary>
-        PunchKind KindOf(Hand h)
+        PunchShape ShapeOf(Hand h)
         {
-            if (ShootsUp(h)) return PunchKind.Uppercut;
+            float round = Mathf.InverseLerp(RoundFrom, RoundFull, WidestOf(h));
+            if (ShootsUp(h)) return new PunchShape { Kind = PunchKind.Uppercut, Body = !Chin(h) };
+            float side = h.Place.x * h.Side;
+            if (WidestOf(h) >= HookWide)
+                return new PunchShape { Kind = PunchKind.Hook, Round = Mathf.Max(0.5f, round), Body = h.Place.y + 0.06f * h.Velocity.y < BodyRound };
+            bool body = h.Place.y <= BodyLow && side <= BodyNear || -h.Velocity.y > MaxDown * h.Velocity.magnitude;
+            return new PunchShape { Kind = body ? PunchKind.BodyJab : PunchKind.Straight, Body = body, Round = round };
+        }
+
+        /// <summary>The farthest out at its own side the hand was within the last <see cref="WideSeconds"/>, since it came back from its
+        /// last punch (else a swing's drawing back made a swing of whatever came after it).</summary>
+        float WidestOf(Hand h)
+        {
             double now = h.Times[(h.Count - 1) % 4];
+            float widest = -1f;
             for (int i = 1; i <= Mathf.Min(h.Count, 32); i++)
             {
                 int k = (h.Count - i) % 32;
-                if (now - h.WideAt[k] > WideSeconds) break;
-                if (h.Wide[k] >= HookWide) return PunchKind.Hook;
+                if (now - h.WideAt[k] > WideSeconds || h.WideAt[k] < h.ArmedAt) break;
+                widest = Mathf.Max(widest, h.Wide[k]);
             }
-            if (h.Place.y <= BodyLow && h.Place.x * h.Side <= BodyNear) return PunchKind.BodyJab;
-            return PunchKind.Straight;
+            return widest;
         }
 
-        bool ShootsUp(Hand h) => h.From.y <= UpFrom && h.Velocity.y > 0f ||
-                                 h.From.y <= UpMaybeFrom && h.Velocity.y > UpSpeed && h.Velocity.y > 1.2f * Mathf.Abs(h.Velocity.x);
+        bool ShootsUp(Hand h)
+        {
+            var v = h.Velocity;
+            return h.From.y <= UpFrom && v.y > UpLeast && h.Place.x * h.Side < HookWide && (v.y > v.z || v.x * h.Side < 0f) && !GoesAhead(h) ||
+                   h.From.y <= UpMaybeFrom && Steep(h);
+        }
 
-        /// <summary>What the punch on its way looks like now, if that's another than it was first taken for: an uppercut
-        /// shooting up, or a low one that came up to the face after all. Null: as it was.</summary>
-        public PunchKind? KindNow(int side, PunchKind was)
+        /// <summary>Near the middle and straight up, fast.</summary>
+        bool Steep(Hand h)
+        {
+            var v = h.Velocity;
+            return h.Place.x * h.Side < UpNear && v.y > UpSpeed && v.y > 1.2f * Mathf.Abs(v.x) && v.y > 1.15f * v.z;
+        }
+
+        /// <summary>Since it set off from low it has gone ahead more than up.</summary>
+        bool GoesAhead(Hand h)
+        {
+            float up = h.Place.y - h.From.y, ahead = h.Place.z - (Flipped(h.From) ? 0.1f : h.From.z);
+            return ahead > (up + ahead > TellsFrom ? AheadLater : AheadAtFirst) * up;
+        }
+
+        bool Chin(Hand h) => h.Place.y > ChinFrom || h.Velocity.y > ChinSpeed && h.Place.y > ChinRising;
+
+        /// <summary>What the punch on its way looks like now, sample by sample (the fight listens for the first part of its
+        /// way): coming round after all, shooting up, or going lower or higher than it first seemed to.</summary>
+        public PunchShape Now(int side, PunchKind was, bool body)
+        {
+            var now = Looks(side, was, body);
+            Of(side).Kind = now.Kind;
+            return now;
+        }
+
+        PunchShape Looks(int side, PunchKind was, bool body)
         {
             var h = Of(side);
-            if (h.Count == 0 || was == PunchKind.Uppercut || was == PunchKind.Hook) return null;
-            if (ShootsUp(h)) return PunchKind.Uppercut;
-            if (was == PunchKind.BodyJab && Place(h.Place).y > RingRules.FreeFaceAfterAll) return PunchKind.Straight;
-            return null;
+            var now = new PunchShape { Kind = was, Body = body, Round = was == PunchKind.Hook ? 1f : 0f };
+            if (h.Count == 0 || h.AwaySince >= 0) return now;
+            float x = h.Place.x * side, widest = WidestOf(h);
+            now.Round = Mathf.InverseLerp(RoundFrom, RoundFull, widest);
+            if (was == PunchKind.Uppercut)
+            {
+                if (GoesAhead(h) && !Steep(h))
+                {
+                    now.Body = h.Place.y < BodyCross;
+                    now.Kind = now.Body ? PunchKind.BodyJab : PunchKind.Straight;
+                    return now;
+                }
+                now.Round = 0f;
+                now.Body = body && !Chin(h);
+                return now;
+            }
+            if (was == PunchKind.Hook) now.Round = Mathf.Max(0.5f, now.Round);
+            else if (ShootsUp(h)) return new PunchShape { Kind = PunchKind.Uppercut, Body = !Chin(h) };
+            else if (widest >= HookWide && !body) now = new PunchShape { Kind = PunchKind.Hook, Round = Mathf.Max(0.5f, now.Round), Body = false };
+            if (h.Place.y > HeadFrom || was == PunchKind.Hook && h.Place.y + 0.06f * h.Velocity.y > BodyRound + 0.08f) now.Body = false;
+            else if (x < CrossNear && h.Place.y < BodyCross && h.Velocity.y > -2.5f) now.Body = true;
+            if (now.Kind != PunchKind.Hook) now.Kind = now.Body ? PunchKind.BodyJab : PunchKind.Straight;
+            return now;
         }
 
         /// <summary>How hard this hand's punch is (0..1), its quickest so far.</summary>
-        public float Force(int side) => Mathf.Clamp(
-            Mathf.Lerp(0.25f, 1f, Mathf.InverseLerp(StrikeSpeed, FullSpeed, Of(side).Peak)), RingRules.MinStrength, 1f);
+        public float Force(int side)
+        {
+            var h = Of(side);
+            float slow = h.Kind == PunchKind.Hook ? SwingSlow : h.Kind == PunchKind.Uppercut ? UpSlow : StraightSlow;
+            float full = h.Kind == PunchKind.Hook ? SwingFull : h.Kind == PunchKind.Uppercut ? UpFull : StraightFull;
+            float force = Mathf.Lerp(Tap, 1f, Mathf.InverseLerp(slow, full, h.Peak));
+            return h.Doubtful ? Mathf.Min(force, DoubtfulMost) : force;
+        }
 
         /// <summary>The input for the game frame at <paramref name="localNow"/>: each glove where its hand is now.</summary>
         public FighterInput InputAt(double localNow, float frameDt) => new FighterInput

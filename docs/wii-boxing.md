@@ -766,3 +766,315 @@ Ours, not Wii's: the guards' shapes and their changes, closing up, the answers, 
 shrugged-off light hits, the duck, the longer counter window, the person's hands outside the slow moments, everything under
 "The ladder". Not known yet: how all of it feels to a person (the slow moments' length, whether the tells and the open moment are
 long enough with the camera's lag, whether a child's hook is wide enough to read as one).
+
+## The punch's feel (2026-12-16)
+
+The user, after playing the core: "create the basic effects that make the game feel fun: the gloves, impact, effects etc.
+whatever you can find what the wii game used to increase the punch feel. no hard focus on graphics yet, just need to develop the
+feel".
+
+**How it was read**: boxing's own effect file (`box_common/Effect/sports_boxing.breff`, 120 emitters: `D:\WiiStudy\scripts4\breff.py`
+prints how many particles, how long they live, how they start), the game run in Dolphin at 15 % speed, muted, every punch
+scripted with `rig.py` and photographed frame by frame (`fxshots.py`, sheets in `D:\WiiStudy\dolphin\fx`), and its sound written to a
+file while it stayed silent (`-C Dolphin.DSP.DumpAudio=True` with the null output), each punch thrown three times and measured:
+loudness, rise, decay, where its energy lies (`sounds.py`, `soundlook.py`). Nothing of it is in the game; ours is drawn and
+synthesised from scratch.
+
+**What Wii does**
+
+- **The gloves carry it.** Big, glossy and solid while the rest of your boxer is see-through; a thrown one turns its cuff to you and
+  leaves a wisp in its colour behind it, each piece of it gone after 7-8 frames.
+- **A hit is a burst in the colour of the boxer it lands on** (red on him, blue on you), over the face but behind the glove:
+  one jagged star, 5 / 6 / 8 streaks and 4 / 14 / 15 sparks with a halo by size, **all gone in 7-8 frames**. A light straight's is
+  under a head wide, a full straight's a head, a hook's three heads; a big one adds a ripple of bent air (16 frames). In a slow
+  moment the bits hang in the air.
+- **The head turns away**, ~50 degrees for a straight, ~70 and over onto its side for a hook, up for an uppercut, the face
+  wincing. ~10 drops of sweat fly off it for 40 frames: the longest-lived thing of all, long after the flash.
+- **A block is another language**: a pale green ring that pops out with ten little dashes, 7 frames. Never red, never a star.
+- **Being hit is a screen effect**: orange lines in from all edges, drawing back over 24 frames (they reach further in for a
+  strong one); your see-through boxer turns **solid** for ~0.6 s and is thrown aside; the view rolls 10-15 degrees and comes back.
+  Nothing like it happens for your own hits: his head tells those.
+- **The sounds** (there is no music): a swish 40-60 ms after the swing, quiet (-20 dB), its middle 0.5-2.5 kHz. A small hit is a
+  bright **slap** (60 % of its energy at 2.5-6 kHz, as loud as the swish). A big one is **10 dB louder**: two thirds of it under 120
+  Hz, a fifth in a crack at 2.5-6 kHz, and an echo every ~50 ms for 0.2 s. A block is a dry thud (up in 15 ms, 8 dB down 80 ms
+  later), a body blow a dull 300-800 Hz one. Every one exists a second time for slow motion. The crowd murmurs at -35 dB and
+  reacts to the size of the hit.
+
+**What Boks! had**: none of it. A punch landed and the bar went down.
+
+**Now** (`RingFeel` the numbers, `RingFx` the effects, `RingBoxer` the boxers as drawn, `RingSounds`, `RingShapes`;
+`tools/music/ring_sfx.py` the sounds): all of the above, at Wii's counts and times, sized by eye against the photographs.
+
+- Gloves with a thumb and a white cuff, pointing along the forearm they'd be on, drawn out as they fly, **flattened on what they
+  hit** and wobbling back; a wisp behind every fast one.
+- The burst, streaks, sparks, sweat; a counter's is gold (Wii has a yellow set too; a bout wasn't seen using it) and a knockdown has the
+  biggest; a thin ring with the big ones. They age in the bout's time: a counter's sparks and sweat stand still in the air
+  round the turned face for half a second, while the flash clears in front of it.
+- Faces: two eyes, brows, a mouth, that wince; the head squashes and turns. **His gloves are knocked apart** by a clean hit on the
+  head (`Fighter.GlovesApart`, up to 0.2 m each): you see the face you hit, and it's open for the next one (Wii's fly 1.5-3.4 dm).
+- The block's green ring. The lines, the solid boxer, the roll and a kick of the view when you're hit.
+- Ours: stars round a head that's rocked (from 0.7 stagger: the next knockdown is nearly a knockout; Wii bends the air round it),
+  ghosts of your head as you slip a punch and its rush past your ear, dust and a thud as someone lands on the mat, the view in a
+  little closer during a slow moment, and what a hit took hanging white on the gauge.
+- 17 sounds shaped to those measurements, with their octaves up (a TV hardly plays 60 Hz), everything lower in a slow moment, a
+  bell, and a crowd that warms up with every clean hit, gasps at the big ones and roars at a knockdown. The menu's music stops.
+
+Checked picture by picture (`RingGameTests.TheFeel_OfEveryHit_PictureByPicture`: ten kinds of hit and a dodge, a sixtieth of a second
+each, into `unity/captures/ring_feel`; `unity/captures/ring-20261215/strip.py <name>` makes a sheet to lay beside Wii's).
+
+On the box (the recording sent over Wi-Fi, the NPU loaded like two people): 57-58 frames a second, the effects ~0.5 ms of the main
+thread; filmed there (`screenrecord`), they look as on the PC. Balance with the gloves knocked apart: unchanged but for a careful
+child's last two opponents (wins of 6: 1 and 0 instead of 2 and 2). Not known yet: how it feels and sounds to a person.
+
+## Six punches, read as they're thrown (2026-12-17)
+
+The user, after playing the effects build: "the swings are not registering, everything looks like punch to the face. upper
+cuts, swings (at the head and at the stomach/body area), straight shots need work. also the ai is not correctly tracking the
+hands and sometimes it counts as a punch because the ai keeps jittering". (Their session itself was gone: the box's log rolls
+over within ten minutes. Boks! now keeps `ring-punches.txt` beside its saves: each punch as read and what came of it, text
+only.) So back to the recording of 2026-12-15, this time with each of its 79 punches labelled by kind **and** height, the
+free boxing at its end judged by eye on the camera's frames (`unity/captures/ring-20261217`: `truth2.txt`, `read.sh` scores the
+reader, `fake.sh` counts punches read while the heavy model's hand hardly moved, `frames.py` cuts the camera's frames).
+
+**What was wrong**
+- **Real punches aren't boxes.** Asked to box "as in Wii Sports", the user mostly throws swings: elbow out, fist round from the
+  side, the hand 0.55-0.7 torso lengths out (asked for hooks: 0.7-1.1; their straights: 0.35-0.63, they come round a little
+  too). Only from 0.7 was it a hook, so nearly all were straights, and every one was then pulled 0.92 of the way to the face.
+- **A fast swing was thrown away.** It crosses up to a torso length between two pictures (98.1 s: 1.0 out, then 0.08); any step
+  over 0.6 was taken for the pose model's mistake and the glove frozen for 0.24 s.
+- **Nobody could swing or uppercut at the body**: a swing went to the head, an uppercut under the chin, always.
+- **False punches**: of the 23 extra ones nine were the idle hand, hidden behind the turned body, jumping in one picture between
+  samples **the pose model itself marked unsure** (visibility 0.2-0.6). The reader only asked for 0.3.
+
+**Now**
+- **The shape of a punch** (`PunchShape`: kind, at the body, how far round 0..1), told as it's first seen and again with every
+  picture for the first 0.65 of its way (`RingReader.Now`, `RingFight.Press`); the glove bends to it without a jump. *Round*:
+  how far out at its side the hand was within 0.45 s, 0.42 → 0.74; from 0.64 a swing; a straight bends with it too, up to 0.4
+  of a swing. *Uppercut*: from under the belly (-0.66) rising, or from lower than -0.35 near the middle shooting up at 5.5
+  torso lengths a second, more up than across or ahead. *Height*: a punch goes as high as its hand does. Straights: low near
+  the middle, or down and ahead from a guard = the body, at the head after all once the hand is over 0.06; swings by the height
+  they come round at; uppercuts under the chin if the hand gets over -0.05 or shoots up at 6.5, else into the belly.
+- **The ways** (`FreeAt`): a swing goes out beside the head or the ribs (0.33-0.5 m, as wide as the hand came) and in; an
+  uppercut dips low and comes up; each **goes on past** what it hits (`Follow`: a swing 0.34 m across, an uppercut 0.34 up, half
+  of it at the body; a blocked one bounces back). Swings and uppercuts take 1.5 times a straight's time (0.15-0.23 s; Wii's
+  take twice). A person's glove may be drawn 0.62 m aside (0.42), so drawing back shows. Drawn: the glove points across or up
+  along its way, a longer and wider trail, the body bends sideways from a swing at the ribs, folds over a straight, is lifted by
+  an uppercut.
+- **Sure or not**: a punch needs the model sure of the hand now (0.6) and a picture before (0.5); an unsure hand that steps more
+  than 0.22 waits; a hand at rest that springs 0.34 in one picture must be seen there again. A bigger step than 0.6 is the hand if
+  the model is sure (0.75, and was within 0.11 s) and it comes in from its side or shoots up from low. Within 0.2 s of the
+  other hand's punch a hand must rush at 3.6 (it swings along with the body).
+- From the guard **down at the belly** counts: ahead faster than down, ending low near the middle.
+
+| on the recording (full model) | before | now |
+|---|---|---|
+| real punches read | 76 of 79 | 76 of 79 |
+| read as another kind / at the wrong height | 4 (all swings) / 1 | 4 (one swing) / 1 |
+| false punches (some are real moves nobody labelled) | 23 | 13 |
+| read while the hand hardly moved, a minute (this, the routine, the spells) | 2.1, 0.8, 0 | 0.7, 0.8, 0 |
+| swings read as swings (all / in the free boxing) | 9 of 13 / 4 of 7 | 12 of 13 / 6 of 7 |
+
+On the box (2026-12-17 ~12:05 its time) with the recording sent over Wi-Fi: 88 punches read, each flying its way, 55-58 fps, the
+pose AI 30 a second, no errors. Its punch list showed an uppercut at the chin landing on the belly of a boxer thrown back a
+moment before (the glove went straight for the head, now further than the belly): it goes up close before the belly first
+(`RingFreeHandsTests.AnUppercutAtTheChin_...`).
+
+The **lite** pose model is far worse at this (58 of 79, 32 false): Boks! must keep the full one. Not recorded yet, so only
+checked on simulated hands (`RingReaderTests.TheSixPunches_...`): swings and uppercuts at the body, straights down from a chin
+guard. A second recording with all six prompted is the next thing to tune on.
+
+## Swings by their two ends, one punch once, and the King (2026-12-17, afternoon)
+
+The user, after the six punches: "some left swings are not registering, sometimes 2 shots consecutively are being registered. make a
+very difficult npc as well for me to test against". This time `ring-punches.txt` had their bout (54 punches in 113 s against Arta;
+kept in `unity/captures/ring-20261217/play1`).
+
+**Two from one.** 13 of the 54 were a punch the hand never made, 0.1-0.4 s after a real one: 8 set off from **across the body**,
+where a swing ends (a right at -0.38, a left at +0.42), 4 from **over the head**, where an uppercut ends, one was the idle hand held
+still at the chin. In none of them does the hand go anywhere in the picture: the pose model's *depth* flickers there (8 torso
+lengths a second). Now no punch sets off from across its own middle or from over the head, nor within 0.25 s of the same hand's
+last one; a hand still on its way across isn't "back"; and within 0.4 s of the other hand's punch a hand must have moved 0.15 in
+the picture.
+
+**Missing swings.** Left ones were read late (first seen at -0.16, -0.31, -0.33, past the middle) or not at all. The list didn't say why,
+so the labelled recording was made harder (`stress.sh`: 1.3 times as fast, 1.3 times as wide, half of the fast pictures blurred: the
+model unsure, the wrist slid toward its elbow). There it is: a swing goes by in three or four pictures, and one blurred in the
+middle was taken for a mistake; the next sure one then counted as "just back from a jump" and nothing was a punch for 0.12 s. Now a
+swing (and an uppercut) is also told **by its two ends** (`RingReader.CameThrough`): surely far out at its side (0.55), and within
+0.3 s surely 0.5 further in, at 3.2 torso lengths a second or more, the other hand not doing the same; whatever is in between.
+
+| swings read, left / right | before | now |
+|---|---|---|
+| as recorded | 9 of 9 / 12 of 12 | the same |
+| half the fast pictures blurred | 40 of 54 / 62 of 72 | 48 / 70 |
+| blurred, 1.3 times as fast and as wide | 32 of 54 / 38 of 72 | 48 / 63 |
+
+(Uppercuts there 13 of 24 / 18 of 36 → 16 / 26.) The extra punches stayed as they were (11 as recorded). The list now also says
+which rushes were **no** punch and why ("unsure", "not back yet", "dodging", "both hands", ...): `RingReader.NearMisses`.
+
+**The King** ("Mbreti", the seventh; `CpuStyle.Reads` and its neighbours are 0 for the six of Wii's ladder). Wii's never react to a punch on its
+way and never look at you; he does, 0.17 s late and only at what you show:
+- a hand drawn out wide is a swing coming: his gloves go to his cheeks (or ribs, `GuardShape.Ribs`, new: what stops a swing at the
+  body), or he ducks under it. **Draw back wide and go straight** and the middle is open;
+- his guard follows what you throw most, and goes where you just hit him: the same punch twice rarely lands;
+- he punches where your gloves aren't, one to five a turn, right behind your misses and blocked punches, with the other glove up
+  (`Fighter.KeepsGuard`; Wii's drop the whole guard), weaves in, rests little, is hard to shake;
+- still fair: every first punch of his own accord mostly drawn back (0.42 s), open for ~0.5 s when one comes to nothing.
+Against simulated people (24 bouts each): perfect 24, good 0, careful child, child, masher 0. Against the user's own recorded punches (6
+bouts): half of them land (Arta: nine in ten), and he wins each in about a minute.
+**← → on the remote** choose whom to box (the box had no way to; it remembers), keys 1-7.
+
+**Punching at a bout that's over.** After their win on points the user threw 13 more punches into nothing: the screen said so only in
+small letters and waited for OK on the remote. The result now stays on the screen, and two punches (0.4 or harder within 2 s) start
+the next bout, against the next opponent after a win.
+
+## A punch as hard as it's thrown, and none lost (2026-12-17, evening)
+
+The user, after the King's build: "good job ... there are some movements not being translated that well into punches". Their two
+bouts against him were in the punch list (228 punches read, 182 fast hands refused: `unity/captures/ring-20261217/play2/FINDINGS.md`;
+the pose AI was healthy: 30 poses a second, nothing skipped). Tools and numbers of this round: `unity/captures/ring-20261217/moves`. (Five more bouts on that build, found on the box before the new one went on,
+`play3`: the same faults, 40 of 113 read punches did nothing.)
+
+**Every punch was a full-strength one.** A hand's quickest speed was never forgotten, so after one hard punch every later one of that
+hand was as hard (172 of 228). And the speed it took was the wrong one: the hand's speed *toward the other boxer* hardly follows
+how fast the hand really goes (correlation 0.19 with the heavy pose model's hand on the labelled recording; the hand's own speed 0.69).
+Now each punch has its own strength: the hand's own speed, across, up and ahead (ahead at most 3 torso lengths a second, 6 from the
+guard, where a jab at the TV is nearly all ahead), on a scale for each kind, since a swing or an uppercut crosses two or three times as much
+of the picture as a straight: straights 3.2 -> 6.6 torso lengths a second, swings 4 -> 14, uppercuts 4 -> 16, from a tap (0.12) to 1.
+On the recording: a tenth of the punches under 0.22, half under 0.51, a tenth over 0.9. A punch is as hard as its hand has shown by the time its glove
+lands (0.1-0.17 s after it's seen): for swings and uppercuts that follows the heavy model's hand well (0.71-0.86), for straights loosely (0.3), and
+waiting longer wouldn't help them (0.38 at best).
+
+**What strength is worth** (`RingRules`, `RingFeel`, `RingSounds`): a hit throws the head 4 cm + 1.6 a point of damage (7 + 1.2 before):
+a tap 4-6 cm, a normal swing 13, a full one 23; bursts, sparks and shake grow within each size of hit too; a tap is a light high pat, the
+hardest the loudest and lowest. A free glove's way takes 0.12 s at the weakest (0.15 before: punches are first seen light, and a soft one
+mustn't come late); since 2026-12-21 0.095-0.08 s, a swing 1.4 times that: the picture itself is another 0.11-0.17 s on its way to the TV).
+
+**A read punch always answers** (49 of 228 did nothing on the screen). Thrown while the person is being hit (0.13 s), it's held
+and goes when that's over, with what the hand has shown meanwhile (`Glove.Held`); the wait is the person's own time, so a slow moment
+no longer stretches it. While someone is down, between the rounds and after the end the glove still flies, stops short of one who stands
+there and counts for nothing (`Glove.Air`, `FightEvent.Idle`). A knockdown's own punch goes on through, and the bell doesn't snap a
+person's gloves home.
+
+**Refused: a doubtful punch is a light one** (`RingReader.Strike`). Yes or no made every rule a choice between lost punches and phantoms. A
+hand the model is sure of that really went somewhere in the picture (0.25 torso lengths, also about its own shoulder) now throws a punch of at
+most 0.22 where a rule says "probably nothing", and a full one as soon as it has gone 0.5:
+- *from across its own middle*: people hold a hand there, or stand side on (four left ones within two seconds, the last left punch nine
+  seconds before). A hand coming home goes sideways or down; one that goes up is a punch, also outward once its last one is a second ago.
+- *while the body moves* ("dodging": the recording was prompted one move at a time, a fight isn't), and *slowly* (down to 1.8).
+
+**Doubles and depth**: a swing's drawing back counts only for that swing (`WidestOf` from when the hand came back); within half a second
+the same hand must go out again in the picture, not only in the depth. A hand the picture shows before the body but the depth puts behind
+the hips has usually flipped there, and is then back where it was: nothing. (Making such depths possible instead, by moving the hand
+forward, showed every punch ~25 ms later: not done.) But in two of the seven bouts the hands sat at a negative depth all the time, and
+jabs came from there: one that does *not* come back to where it was is a doubtful punch, so light, and full once it has gone 0.5 ahead.
+**Straight at the TV from a guard** a hand hardly moves in the picture: a jab that goes 0.4 ahead in the depth counts now, and so does
+the second hand of a quick one-two (every second punch of the scripted boxer's flurry was "with the other's"). **Both hands brought up into the guard** were two punches, in every version
+so far: they're compared by where both went now, not by their noisy speeds at one moment.
+
+**Uppercuts from the hips.** This person lets the hands hang between punches, and whatever set off under -0.66 rising was an uppercut for good.
+The labelled punches tell them apart, but only two pictures after they're seen: by then uppercuts have risen 1.4-2.9 times as far as they
+went ahead, straights from low 0.4-0.8 times. 22 of the 52 "uppercuts at the body" in their bouts were already going ahead more than up.
+So an uppercut that goes ahead becomes a straight on its way (`GoesAhead`); all seven labelled uppercuts stay uppercuts. (That those 22
+*were meant* as straights is likely, not proven.)
+
+| | before | now |
+|---|---|---|
+| labelled punches read, of 79 | 76 | 77 |
+| the right kind / height | 72 / 70 | 74 / 71 |
+| false ones, median strength | 13, 1.00 | 13, 0.38 |
+| the same hand twice by mistake | 3 | 1 |
+| swings read with half the fast pictures blurred, left / right | 48 of 54 / 70 of 72 | 50 / 70 |
+| the scripted boxer's flurry from a chin guard | 3 of 6 | 6 of 6 |
+| **a simulated fight** (`Free.cs`): a hand held across the middle punches up from there | 16 % read | 90 % |
+| punching while stepping aside | 73 % | 98 % |
+| a jab at the TV from the chin | 74 % | 78 % |
+| a straight at the body from the hips read as one | 4 % | 96 % |
+| a soft punch after a hard one of the same hand: its strength | 0.92 | 0.45 |
+| both hands up to the chin, phantom punches in 100 | 130 | 25 |
+
+Tried and left out: punches of both hands going only roughly alike as light ones (real swings went light), a light punch for a blurred hand
+that went far (never fires on any recording: no evidence, though "unsure" was the commonest refusal of the five later bouts: the pose log
+will tell), a shorter travel from the guard (one more punch, one more phantom).
+
+**The balance with true strengths.** Simulated people always had true strengths (0.35-0.7), so the table held; the person in front of the
+camera got weaker. A person's punches take 0.55 of Wii's health (0.4), the upper ladder takes that much more (`Tough` 0.8 .. 2.7, the King
+2.8): the recorded punches knock Arta out in 107 s (119 with every punch a full one). Wins of 6:
+
+| | Arta | Dritan | Mira | Genti | Lori | Kampioni | Mbreti |
+|---|---|---|---|---|---|---|---|
+| perfect | 6 | 6 | 6 | 6 | 6 | 6 | 6 |
+| good | 6 | 6 | 6 | 6 | 6 | 6 | 1 |
+| careful child | 6 | 6 | 6 | 5 | 0 | 0 | 0 |
+| child | 6 | 6 | 1 | 0 | 0 | 0 | 0 |
+| masher | 6 | 6 | 6 | 6 | 4 | 0 | 0 |
+| turtle, still | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+**The punch list** (`ring-punches.txt`) now starts every line with the bout's seconds and has the rounds, both boxers' knockdowns, why a read
+punch was held or flew in the air, and where the hand went in the 0.3 s after (`went (x,y,z) ...: what it became, how hard`).
+**The pose log** (`RingPoses`): the numbers the camera AI gave for a bout (nose, shoulders, elbows, wrists, hips, how sure, when; never a
+picture), one file a bout in the protocol's format, the newest 12, each at most 5 MB, written by another thread. **Off unless a file
+`ring-poses.on` lies beside the game's saves**: it's on the developer's box since the user said yes to it (2026-12-17: "Yes, save them"); no
+other box has it. `moves/pull.sh` fetches list and logs into `unity/captures/ring-poses` (gitignored) and plays each bout through the
+reader (`RING_SET=Field=value,...` tries other numbers on the very bout somebody complained about): checked on the box with the recording sent
+over Wi-Fi, 88 punches read there and the same 88, each of the same kind, from its log.
+
+## How it looks (2026-12-17, night)
+
+The user: "lets on the graphics on the box game. i dont want to take anything at all from superboks. i want to first build from the wii
+games box. mimic their graphics, then on another session we will adapt to my style. at first i want a baseline ... heavily
+stylized, not heavy on the box, not ai like, less is more design, no useless texts. study the wii game very closely because
+they have great design."
+
+**How it was read**: the boxing models, textures and light files of the disc parsed (`D:\WiiStudy\scripts7`: `brres.py` lists a
+`.brres`' models, triangles, materials and textures, `geo.py` their sizes), the game run in Dolphin, muted, every moment
+photographed with the camera's place read from memory (`cams.py`, `where.py`, `down.py`, `win.py`; pictures in
+`D:\WiiStudy\dolphin\look`). Nothing of Nintendo's is in the game: every model, face, letter and picture is made by our own scripts.
+
+### What makes Wii's look
+
+- **No lights at all.** Every shiny thing reads one 64 x 64 picture of a ball by which way its surface faces the eye: black, one
+  big soft lamp high up, five small ones in an arc round it, a soft grey band low down: the arena's spotlights and the bright
+  canvas, mirrored. The same trick gives skin and hair their soft sheen. One texture read a pixel, and it's what makes the
+  gloves look like wet leather.
+- **The hall's light is painted.** The canvas is a pale blue, nearly white in its middle (#DDF0F7), falling to #7CA8B7 at the far
+  ropes and #3F7283 in the corners, with a soft dark band under the ropes. The stands fall from light grey to black within three
+  rows. So the eye has one bright thing, and the boxers stand before darkness.
+- **Little geometry**: the ring 338 triangles, a corner 1042, the gloves ~900 each, the hall 11.8 thousand, the people 6 to 32
+  thousand by distance.
+- **The people are the players**: a cone, a big head with a painted face, two round hands in the air, half as big again as the boxers,
+  few, in plain strong colours, each row darker.
+- **The boxers**: 1.46 m tall, a third of it the head; a plain cone for a body, flared shorts with a white band and stripe, thin legs in
+  big white shoes, no arms, gloves 0.28 m wide and 0.43 long (the head 0.4).
+- **The camera is a long lens, low**: 30 degrees high, 1.3 m up, 2.35 m behind the person (who stands 1.98 m from the other), looking 9
+  degrees down. The other's head is *behind* yours in the picture: that's why yours is see-through (one clear shape, its
+  highlights at full strength, the gloves solid). They box on your side of the ring's middle, so there's a whole empty ring behind him.
+- **A knockdown**: the camera rises slowly over the two (to 3.2 m, 35 degrees down) as the count goes on. **The winner**: from
+  very low (0.27 m, 45 degrees wide, looking up), under the roof's lamps, the loser small in his corner; paper in blue and silver.
+- **The screen says almost nothing**: two names with a face low in the corners, a scoreboard like a wrist watch in the middle (three
+  discs for the rounds, the time in orange lamps). **Health isn't there**: a pie of ten pieces appears beside a boxer when it's hit, for two
+  seconds. Words only as letters of fire in the middle: Fight, Down, 1 .. 10, KO. No music, no meters, no tips.
+
+### What Boks! does with it
+
+Built as code: `art/ring` (Blender, headless; `art/ring/run.sh --boxers --arena --portraits --preview --export`; previews in
+`art/ring/previews`, worked out with the game's own sums) and `tools/ring` (`light.py` the light ball, `faces.py` the painted faces,
+`hud.py` the screen's sheet and `RingSheet.cs`). In Unity: `RingStage` (where the rules' places are drawn), `RingBoxer`, `RingLooks`,
+`RingArena`, `RingHud`, `RingFx`; shaders `Tundu/RingShine` (the light ball: boxers, gloves, posts, ropes), `Tundu/RingHall` (painted
+light, the people hopping as they get worked up), `Tundu/RingDepth` (before the see-through boxer), `Tundu/RingFx`.
+
+- **The rules didn't change.** They box 1.2 m apart with heads the size of a fist; since nobody has arms, the way between them can be
+  drawn longer than it is (`RingStage`: 1.65 times ahead, 1.5 across): a glove that meets a head in the rules meets it on the screen, at
+  Wii's distance and sizes. The computer's raised gloves are drawn 10 cm lower, so that its eyes look over them, and two gloves
+  side by side push each other apart.
+- **Our own people**: you (short dark hair, green shorts), Arta (long hair), Dritan (a parting), Mira (a tail), Genti (curls), Lori
+  (red spikes), Kampioni (slick hair, a beard), Mbreti (bald, a crown, a moustache). Four painted faces each: looking, blinking, hurt, glad.
+- **Our name** where Wii's is: on the canvas, the pads, the hall's screens (shapes, not pictures: sharp however near).
+- The burst of a hit: a crown of many thin rays, white to red, its middle clear so the face it hit shows; streaky trails.
+- The two before each bout ("VS", 2.7 s, OK skips it), the winner's picture after it: the result on a band, then who is next
+  with ‹ › and two gloves knocking together (two punches = the next bout).
+- Words: `Boks!`, `Rrëzim!`, `K.O.`, `FITOVE!`, `HUMBE`, `BARAZIM`, `Kthehu para kamerës`, the names. Nothing else. Letters: Inter (OFL, it
+  comes with Blender), painted into the sheet: the game has no font of its own.
+- H (PerfLab `hud=full`) still shows what the camera reads, and the skeleton then.
+
+Left out of the baseline: Wii's replay of the knockout, its blur of what's far, the training's cards, a menu.

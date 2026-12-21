@@ -31,8 +31,8 @@ public final class MotionService implements LifecycleOwner {
     private final Activity activity;
     private final LifecycleRegistry lifecycle;
     private final ExecutorService analysisThread = Executors.newSingleThreadExecutor();
-    private final CameraSource camera = new CameraSource();
     private final CameraTuner tuner = new CameraTuner();   // the USB camera's brightness in a dim room
+    private final CameraSource camera = new CameraSource(tuner::prepare);
     private final VideoStreamer video = new VideoStreamer();
     private long videoFrame;
     private final PoseEngine engine;
@@ -43,7 +43,7 @@ public final class MotionService implements LifecycleOwner {
     private volatile String cameraName = "";
     private volatile float fps, inferenceMs, cameraFps;
     private volatile long lastResultAt;    // the analysis thread's or the NPU thread's result, never both at once
-    private long lastFrameAt, lastStatsLogAt;
+    private long lastFrameNs, lastStatsLogAt;
     /** Nobody seen for this long: the pose AI only looks every IDLE_INTERVAL_MS (4 times a second). On the NPU the
      *  frames of the last IDLE_WATCH_MS before a look (three at 30 fps) go into the person detector's running average
      *  (it looks at one frame and at the average of four by turns: in a dark room it finds people in the average). Until
@@ -137,13 +137,107 @@ public final class MotionService implements LifecycleOwner {
 
     /**
      * The camera frame size to ask for while running (the nearest the camera offers, larger first); 0 x 0 = the
-     * default (640 x 480: 1024 x 768 on the X98K Pro). PerfLab's camera= for comparing sizes on the box.
+     * default: 640 x 480, the camera's fast mode where it has one ({@link CameraSource#fastFrameMs}: 120 frames a second on
+     * the X98K Pro; until 2026-12-21 1024 x 768 at 30), and in a room too dark for it the sharp one ({@link #watchLight}).
+     * 1024 x 768 = the sharp one always (a game that shows the picture large: Vishu!). PerfLab's camera= too.
      */
     public static void setCameraSize(int width, int height) {
         android.util.Size size = width > 0 && height > 0 ? new android.util.Size(width, height) : CameraSource.DEFAULT_SIZE;
         cameraSize = size;   // a request before the service exists (PerfLab at startup) is used when it starts
         MotionService s = instance;
-        if (s != null) s.activity.runOnUiThread(() -> s.camera.request(size));
+        if (s != null) s.activity.runOnUiThread(() -> s.camera.request(s.sizeNow()));
+    }
+
+    /** Poses a second at most while the camera runs in a fast mode; 0 = the default ({@link #POSE_RATE}). PerfLab's poserate=. */
+    public static void setPoseRate(float perSecond) {
+        poseRate = perSecond;
+    }
+
+    /**
+     * A fast camera delivers far more frames than the pose AI can use: it takes this many a second at most, each as fresh as
+     * it can be. 30 a second is what the NPU did for the 30 fps camera (its heat, and its share of the memory bus the games
+     * need: docs/hardware.md); a few more shorten the wait for the next one.
+     */
+    private static final float POSE_RATE = 36f;
+    private static volatile float poseRate;
+    private long lastTakenNs;              // analysis thread only
+
+    /** Whether the pose AI should look at this frame of a fast camera (frames fastMs apart): not before the next is due, and
+     *  not while the NPU is still busy for longer than this one's crop takes (a fresher one will be there then). */
+    private boolean due(long captureNs, float fastMs) {
+        float gap = (captureNs - lastTakenNs) / 1e6f, rate = poseRate > 0 ? poseRate : POSE_RATE;
+        if (gap >= 0 && gap < 1000f / rate - 0.5f * fastMs) return false;
+        if (gap >= 0 && gap < 60f && engine.tooEarly()) return false;
+        lastTakenNs = captureNs;
+        return true;
+    }
+
+    // The camera's fast mode can stop sending pictures (its firmware; CameraTuner keeps the exposure where it doesn't): then
+    // Android's camera HAL waits for the next one for ever. A shorter exposure starts them again; if not, the HAL is started
+    // again and the camera stays in its ordinary mode.
+    private static final long STOPPED_MS = 400, WATCH_MS = 150;
+    private static final int WAKES = 5;
+    private volatile long lastFrameWall;   // when a camera frame last came (elapsedRealtime), 0 = none since the last trouble
+    private int wakes;                     // watch thread only
+    private long wokenAt;
+    private final java.util.concurrent.ScheduledExecutorService watch = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "camera-watch");
+        t.setDaemon(true);
+        return t;
+    });
+
+    private void watchCamera() {
+        try {
+            long last = lastFrameWall, now = SystemClock.elapsedRealtime();
+            if (camera.fastFrameMs() <= 0 || last == 0 || !state.equals("running")) {
+                wakes = 0;
+                return;
+            }
+            if (now - last < STOPPED_MS) {
+                if (wakes > 0) Log.i(TAG, "Camera: pictures again after " + wakes + " tries");
+                wakes = 0;
+                return;
+            }
+            if (now - wokenAt < STOPPED_MS) return;   // give the last try its time
+            wokenAt = now;
+            if (++wakes <= WAKES) {
+                Log.w(TAG, "Camera: no picture for " + (now - last) + " ms in its fast mode, waking it (" + wakes + ")");
+                tuner.wake();
+                return;
+            }
+            Log.w(TAG, "Camera: its fast mode stopped for good, back to the ordinary one");
+            wakes = 0;
+            lastFrameWall = 0;
+            CameraModes.restartHal();
+            activity.runOnUiThread(camera::giveUpFast);
+        } catch (Throwable e) {
+            Log.w(TAG, "Camera watch: " + e);
+        }
+    }
+
+    // The light: a fast mode exposes each picture for 8 ms at most, a dim room needs up to 33
+    private volatile boolean tooDark;      // the sharp mode, because of the dark
+    private long lightSince;               // analysis thread: since when it has been too dark, or bright again
+    private static final long LIGHT_MS = 5000;
+
+    /** The size to ask for: what the game wants, or the sharp mode while the room is too dark for the fast one. */
+    private android.util.Size sizeNow() {
+        android.util.Size size = cameraSize;
+        return tooDark && size.equals(CameraSource.DEFAULT_SIZE) ? CameraSource.SHARP_SIZE : size;
+    }
+
+    /** Too dark for the fast mode (the brightest the camera can be made and still dark for 5 s): the sharp one, 30 frames a
+     *  second and four times the light. Back once the room is plainly bright and nobody is playing. */
+    private void watchLight(long now, boolean idle, float fastMs) {
+        boolean change = tooDark ? idle && tuner.plentyOfLight() : fastMs > 0 && tuner.tooDark();
+        if (!change) lightSince = 0;
+        else if (lightSince == 0) lightSince = now;
+        else if (now - lightSince > LIGHT_MS) {
+            lightSince = 0;
+            tooDark = !tooDark;
+            Log.i(TAG, tooDark ? "Too dark for the fast camera mode: 1024 x 768 at 30" : "Light enough for the fast camera mode again");
+            activity.runOnUiThread(() -> camera.request(sizeNow()));
+        }
     }
 
     private static volatile android.util.Size cameraSize = CameraSource.DEFAULT_SIZE;
@@ -179,6 +273,8 @@ public final class MotionService implements LifecycleOwner {
     public static void setModel(String model) {
         MotionService s = instance;
         if (s != null) s.analysisThread.execute(() -> {
+            // (a model takes ~0.8 s to open, on the thread the pictures come to: none meanwhile isn't a stopped camera)
+            if (s.lastFrameWall > 0) s.lastFrameWall = SystemClock.elapsedRealtime() + 1500;
             try {
                 s.engine.setModel(model);
             } catch (Throwable e) {
@@ -260,13 +356,14 @@ public final class MotionService implements LifecycleOwner {
                 applyPeople();
                 applyFocus();
                 engine.open();
+                CameraModes.unlock();   // before the camera: Android asks its HAL for the modes only then
             } catch (Throwable e) {
                 fail("model: " + e.getMessage());
                 return;
             }
             activity.runOnUiThread(() -> {
                 lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_CREATE);
-                camera.request(cameraSize);   // not bound yet: only remembered for start()
+                camera.request(sizeNow());   // not bound yet: only remembered for start()
                 camera.frames(yuvFrames());
                 camera.start(activity, this, analysisThread, this::analyze, new CameraSource.Callback() {
                     @Override
@@ -284,11 +381,13 @@ public final class MotionService implements LifecycleOwner {
                 });
                 lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_RESUME);  // camera on
             });
+            watch.scheduleWithFixedDelay(this::watchCamera, 3000, WATCH_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
         });
     }
 
     private void resume() {
         activity.runOnUiThread(() -> {
+            lastFrameWall = 0;   // the camera starts again: nothing has stopped
             lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_RESUME);
             if (state.equals("paused")) state = "running";
         });
@@ -305,10 +404,15 @@ public final class MotionService implements LifecycleOwner {
         boolean idle = now - lastPersonAt > IDLE_AFTER_MS && !engine.bench();
         boolean videoOn = video.streaming();
         try {
-            if (lastFrameAt > 0) cameraFps = smooth(cameraFps, 1000f / Math.max(1, now - lastFrameAt));
-            lastFrameAt = now;
+            long stamp = image.getImageInfo().getTimestamp();
+            if (lastFrameNs > 0 && stamp > lastFrameNs) cameraFps = smooth(cameraFps, 1e9f / (stamp - lastFrameNs));
+            lastFrameNs = stamp;
+            lastFrameWall = now;
+            float fastMs = camera.fastFrameMs();
+            if (fastMs > 0 && !due(stamp, fastMs)) return;   // (the next one is 8 ms away)
 
             tuner.onFrame(image, now);
+            watchLight(now, idle, fastMs);
             if (now - lastStatsLogAt > 5000) {
                 lastStatsLogAt = now;
                 String detail = engine.detail(), light = tuner.describe();
@@ -316,7 +420,7 @@ public final class MotionService implements LifecycleOwner {
                     Log.i(TAG, "stats: camera " + round(cameraFps) + " fps, AI " + round(fps) + " fps, "
                             + round(inferenceMs) + " ms, " + engine.delegate() + " " + engine.model()
                             + (detail.isEmpty() ? "" : " (" + detail + ")") + ", " + state + (idle ? " (idle)" : "")
-                            + ", frame " + image.getWidth() + "x" + image.getHeight() + (light.isEmpty() ? "" : ", " + light)
+                            + ", frame " + image.getWidth() + "x" + image.getHeight() + (fastMs > 0 ? " fast" : "") + (light.isEmpty() ? "" : ", " + light)
                             + ", gaps: " + skippedFrames + " camera frames skipped, " + peopleLost + " lost, "
                             + engine.takeDips() + " dips, " + engine.takeGhosts() + " ghosts, worst "
                             + round(worstMs) + " ms, frame age " + round(frameAgeMs) + " ms (" + frameClock + " clock)");

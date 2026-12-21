@@ -20,8 +20,8 @@ import java.util.regex.Pattern;
  */
 abstract class CameraControls {
     private static final String TAG = "MoveItMotion";
-    static final String[] NAMES = {"gain", "gamma", "saturation", "exposure_auto_priority"};
-    private static final int[] IDS = {0x00980913, 0x00980910, 0x00980902, 0x009a0903};  // V4L2_CID_*
+    static final String[] NAMES = {"gain", "gamma", "saturation", "exposure_auto_priority", "exposure_auto", "exposure_absolute"};
+    private static final int[] IDS = {0x00980913, 0x00980910, 0x00980902, 0x009a0903, 0x009a0901, 0x009a0902};  // V4L2_CID_*
 
     /** min, max, default, current value; null if the camera doesn't have this control. */
     abstract int[] range(String name);

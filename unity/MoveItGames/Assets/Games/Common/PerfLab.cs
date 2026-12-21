@@ -70,6 +70,7 @@ namespace MoveIt.Games
             bool _hdr;
             int _shadowRes;
             float _shadowDistance;
+            int _queued = 2;
             DateTime _stamp;
             long _length = -1;
             float _nextPoll, _nextCensus;
@@ -78,6 +79,7 @@ namespace MoveIt.Games
 
             void Awake()
             {
+                _queued = QualitySettings.maxQueuedFrames;
                 _urp = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
                 if (_urp != null)
                 {
@@ -177,7 +179,14 @@ namespace MoveIt.Games
                 else BoxGraphics.RestoreFps();  // the scene's own rate, idle or not
                 string model = Text("model");
                 MoveIt.Motion.AndroidMotionService.SetModel(model == "" ? BoxGraphics.Current.Model : model);
-                MoveIt.Motion.AndroidMotionService.SetCameraSize(Text("camera"));   // e.g. camera=1280x1024
+                // camera=1024x768 the sharp 30 fps mode, 640x480 the fast one; none: what the scene asks for
+                MoveIt.Motion.AndroidMotionService.SetCameraSize(Text("camera", BoxGraphics.Current.Camera));
+                MoveIt.Motion.AndroidMotionService.SetPoseRate(Number("poserate", 0f));   // poses a second in the fast mode
+                // render=2: every second frame drawn (with fps=60 the game still draws 30, but runs and shows at 60's steps);
+                // queued= / vsync=: Unity's own frame queue and swap interval (the wait for the screen)
+                UnityEngine.Rendering.OnDemandRendering.renderFrameInterval = Mathf.Max(1, (int)Number("render", 1f));
+                QualitySettings.maxQueuedFrames = (int)Number("queued", _queued);
+                QualitySettings.vSyncCount = (int)Number("vsync", 0f);
                 MoveIt.Motion.AndroidMotionService.SetCameraFrames(Text("yuv"));    // yuv=1 the camera's YUV, yuv=0 RGBA
                 MoveIt.Motion.AndroidMotionService.SetCameraOff(Flag("camoff", false));  // camoff=1: no camera, no pose AI
                 MoveIt.Motion.CameraFeed.WidthOverride = (int)Number("video", 0f);  // the camera picture's width for the game

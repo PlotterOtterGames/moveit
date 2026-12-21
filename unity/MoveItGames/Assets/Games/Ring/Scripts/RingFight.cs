@@ -31,6 +31,8 @@ namespace MoveIt.Games.Ring
         public bool InCombo;
         /// <summary>A miss that never got there: its boxer threw the other hand, or was hit.</summary>
         public bool Stopped;
+        /// <summary>Thrown while nobody boxes: only a glove in the air.</summary>
+        public bool Idle;
         public int Count;
         public float Time;
 
@@ -39,7 +41,7 @@ namespace MoveIt.Games.Ring
             FightEventKind.Landed => $"{Time:0.00} F{Fighter} {(Side < 0 ? "L" : "R")} {Punch} -> {(Body ? "BODY" : "HEAD")} " +
                                      $"dmg {Damage:0.0} (str {Strength:0.00}, square {Square:0.00}) -{HealthLoss:0.000} {Class}",
             FightEventKind.Thrown => $"{Time:0.00} F{Fighter} {(Side < 0 ? "L" : "R")} {Punch}{(Body ? " to the body" : "")} " +
-                                     $"str {Strength:0.00}{(InCombo ? " combo" : "")}",
+                                     $"str {Strength:0.00}{(InCombo ? " combo" : "")}{(Idle ? " (nobody boxes)" : "")}",
             FightEventKind.Blocked => $"{Time:0.00} F{Fighter} {(Side < 0 ? "L" : "R")} {Punch} Blocked",
             FightEventKind.Missed => $"{Time:0.00} F{Fighter} {(Side < 0 ? "L" : "R")} {Punch} {(Stopped ? "Stopped" : "Missed")}",
             FightEventKind.Count => $"{Time:0.00} count {Count}",
@@ -165,18 +167,40 @@ namespace MoveIt.Games.Ring
         /// <summary>
         /// A person's hand punches (<see cref="Fighter.Free"/>): its glove, which is where the hand is, is carried ahead to the
         /// other, still going wherever the hand goes across and up. <paramref name="strength"/> 0..1 is the hand's speed (call
-        /// <see cref="Press"/> as it grows). It always flies, unless that glove is on its way already or its boxer was hit a
-        /// moment ago: a person who punches must see a punch.
+        /// <see cref="Press"/> as it grows). It always flies, unless that glove is on its way already: a person who punches must see
+        /// a punch. Just hit, it flies as soon as that's over (<see cref="Glove.Held"/>); while nobody boxes it's only a glove in the
+        /// air (<see cref="Glove.Air"/>).
         /// </summary>
-        public bool Punch(int fighter, int side, PunchKind kind, float strength)
+        public bool Punch(int fighter, int side, PunchKind kind, float strength) =>
+            Punch(fighter, side, new PunchShape { Kind = kind, Body = kind == PunchKind.BodyJab, Round = kind == PunchKind.Hook ? 0.6f : 0f }, strength);
+
+        public bool Punch(int fighter, int side, PunchShape shape, float strength)
         {
             var f = Fighters[fighter];
             var g = f.Glove(side);
-            if (Phase != FightPhase.Boxing || !f.Boxing || f.StunLeft > 0f || g.State == PunchState.Out) return false;
-            float share = f.ComboShare(side);
-            SetKind(f, g, kind, share);
-            g.Strength = Mathf.Clamp(strength, RingRules.MinStrength, 1f);
+            if (g.State == PunchState.Out) return false;
+            g.Held = OnNow && f.StunLeft > 0f;
+            g.HeldShape = shape;
+            g.HeldStrength = strength;
+            if (!g.Held) Launch(f, g, shape, strength);
+            return true;
+        }
+
+        /// <summary>Both are up and the round runs.</summary>
+        bool OnNow => Phase == FightPhase.Boxing && Fighters[0].Boxing && Fighters[1].Boxing;
+
+        void Launch(Fighter f, Glove g, PunchShape shape, float strength)
+        {
+            g.Held = false;
+            g.Air = !OnNow;
+            g.Short = g.Air ? 1f : 0f;
+            float share = g.Air ? 0f : f.ComboShare(g.Side);
             g.Homing = share;
+            Take(f, g, shape);
+            g.Bend = g.BendTo;
+            g.Lift = g.LiftTo;
+            g.Low = g.LowTo;
+            g.Strength = Mathf.Clamp(strength, RingRules.MinStrength, 1f);
             g.Progress = 0f;
             g.From = g.Position;
             var o = Other(f);
@@ -184,19 +208,33 @@ namespace MoveIt.Games.Ring
             g.HeadX = -o.Lean;
             g.HeadY = o.Head.y - o.HeadOff.y - o.BodyOff.y;
             g.BodyX = -o.Lean * 0.75f;
-            g.To = new Vector3(g.HeadX, kind == PunchKind.BodyJab ? RingRules.TorsoHigh : g.HeadY, RingRules.Reach);
+            g.To = new Vector3(g.HeadX, g.AtBody ? RingRules.TorsoHigh : g.HeadY, RingRules.Reach);
             g.Landed = g.Wasted = false;
             g.State = PunchState.Out;
-            g.Punches++;
-            g.Serial = ++f.LastSerial;
             g.ThrownAt = Time;
-            f.Thrown++;
+            if (!g.Air)
+            {
+                g.Punches++;
+                g.Serial = ++f.LastSerial;
+                f.Thrown++;
+            }
             Emit(new FightEvent
             {
-                Kind = FightEventKind.Thrown, Fighter = f.Index, Side = side, Punch = g.Kind, Body = kind == PunchKind.BodyJab,
-                Strength = g.Strength, InCombo = share > 0f,
+                Kind = FightEventKind.Thrown, Fighter = f.Index, Side = g.Side, Punch = g.Kind, Body = g.AtBody,
+                Strength = g.Strength, InCombo = share > 0f, Idle = g.Air,
             });
-            return true;
+        }
+
+        /// <summary>A person's punch is this (as it sets off, and again as more of it is seen).</summary>
+        static void Take(Fighter f, Glove g, PunchShape shape)
+        {
+            bool round = shape.Kind == PunchKind.Hook, up = shape.Kind == PunchKind.Uppercut;
+            g.AtBody = shape.Body || shape.Kind == PunchKind.BodyJab;
+            SetKind(f, g, round || up ? shape.Kind : g.AtBody ? PunchKind.BodyJab : PunchKind.Straight, g.Homing);
+            g.BendTo = round ? 1f : up ? 0f : Mathf.Clamp01(shape.Round) * RingRules.StraightBends;
+            g.Wide = Mathf.Lerp(RingRules.FreeHookOut, RingRules.FreeHookWidest, shape.Round);
+            g.LiftTo = up ? 1f : 0f;
+            g.LowTo = g.AtBody ? 1f : 0f;
         }
 
         /// <summary>A person's punch: on its own a straight, to the face or the body, counts half (the weaker hand's is a jab);
@@ -211,53 +249,63 @@ namespace MoveIt.Games.Ring
             g.Kind = kind == PunchKind.Straight && g.Lone && g.Side != f.Dominant ? PunchKind.Jab : kind;
         }
 
-        /// <summary>The hand while its punch is on its way: quicker (it hits harder), or, in the first half of it, seen to be
-        /// another punch after all (<paramref name="kind"/>: a camera sees an uppercut come up only ~60 ms after it set
-        /// off).</summary>
-        public void Press(int fighter, int side, float strength, PunchKind? kind = null)
+        /// <summary>The hand while its punch is on its way: quicker (it hits harder), and in the first part of it what it looks like
+        /// now (<paramref name="shape"/>: a camera sees an uppercut come up, or a punch go low, only ~60 ms after it set off). The
+        /// glove bends to it.</summary>
+        public void Press(int fighter, int side, float strength, PunchShape? shape = null)
         {
             var f = Fighters[fighter];
             var g = f.Glove(side);
+            if (g.Held)
+            {
+                g.HeldStrength = Mathf.Max(g.HeldStrength, strength);
+                if (shape.HasValue) g.HeldShape = shape.Value;
+            }
             if (g.State != PunchState.Out) return;
             g.Strength = Mathf.Clamp(Mathf.Max(g.Strength, strength), RingRules.MinStrength, 1f);
-            if (!kind.HasValue || g.Progress > 0.5f) return;
-            bool straight = g.Kind == PunchKind.Jab && kind == PunchKind.Straight;
-            if (kind != g.Kind && !straight) SetKind(f, g, kind.Value, g.Homing);
+            if (shape.HasValue && g.Progress <= RingRules.FreeListens) Take(f, g, shape.Value);
         }
 
         /// <summary>Where a free glove's punch is at <paramref name="u"/> (0..1) of its way. It starts where the hand is and ends
-        /// at the other, the way its kind goes: a straight ahead; a hook out beside the head, then in; an uppercut low, then
-        /// up under the chin; a body punch at the hand's own height. It follows a boxer a hit has thrown back.</summary>
+        /// at the other, head or body, the way its kind goes: a straight ahead; a swing out beside the other, then in; an uppercut
+        /// low, then up. In between as much of each as the glove bends and lifts just now. It follows a boxer a hit has thrown
+        /// back.</summary>
         static Vector3 FreeAt(Fighter f, Glove g, Fighter o, float u)
         {
             var hand = f.RestOf(g.Side);
             var thrown = o.HeadOff + o.BodyOff;
             float headX = g.HeadX - thrown.x, headY = g.HeadY + thrown.y, headZ = RingRules.Distance - RingRules.HeadZ - Mathf.Min(0f, thrown.z);
-            float from = Mathf.Min(g.From.z, RingRules.Reach);
+            float bodyZ = RingRules.Distance - Mathf.Min(0f, o.BodyOff.z);
+            float x = Mathf.Lerp(headX, g.BodyX - o.BodyOff.x, g.Low), from = Mathf.Min(g.From.z, RingRules.Reach);
             float draw = RingRules.FreeAssist * Mathf.Pow(u, RingRules.FreeDraw);
-            switch (g.Kind)
-            {
-                case PunchKind.Hook:
-                {
-                    float side = headX + g.Side * RingRules.FreeHookOut;
-                    float x = Mathf.Lerp(Mathf.Lerp(hand.x, side, Smooth(u / 0.5f)), headX, Smooth((u - 0.62f) / 0.38f));
-                    return new Vector3(x, Mathf.Lerp(hand.y, headY, Smooth(u / 0.6f)),
-                        Mathf.Lerp(from, headZ, Mathf.Pow(Mathf.Min(1f, u / 0.82f), 1.6f)));
-                }
-                case PunchKind.Uppercut:
-                {
-                    float low = Mathf.Min(hand.y, RingRules.TorsoLow + 0.02f);
-                    float under = headZ - RingRules.HeadRadius - RingRules.GloveRadius + 0.02f;
-                    return new Vector3(Mathf.Lerp(hand.x, headX, draw),
-                        Mathf.Lerp(Mathf.Lerp(hand.y, low, Smooth(u / 0.4f)), headY, Smooth((u - 0.5f) / 0.5f)),
-                        Mathf.Lerp(from, under, Mathf.Pow(Mathf.Min(1f, u / 0.75f), 1.5f)));
-                }
-            }
-            bool body = g.Kind == PunchKind.BodyJab;
-            float y = body ? Mathf.Clamp(hand.y, o.TorsoLow.y, o.TorsoHigh.y) : headY - 0.02f;
+
             float bow = g.Side * 0.05f * Mathf.Sin(Mathf.PI * u);  // out on its own side a little, as arms do
-            return new Vector3(Mathf.Lerp(hand.x, body ? g.BodyX - o.BodyOff.x : headX, draw) + bow, Mathf.Lerp(hand.y, y, draw),
+            var at = new Vector3(Mathf.Lerp(hand.x, x, draw) + bow,
+                Mathf.Lerp(hand.y, Mathf.Lerp(headY - 0.02f, Mathf.Clamp(hand.y, o.TorsoLow.y, o.TorsoHigh.y), g.Low), draw),
                 Mathf.Lerp(from, headZ - RingRules.Distance + RingRules.HeadZ + RingRules.Reach, Mathf.Pow(u, RingRules.FreeSnap)));
+            if (g.Bend > 0f)
+            {
+                float y = Mathf.Lerp(headY, o.TorsoLow.y + 0.16f, g.Low);
+                at = Vector3.Lerp(at, new Vector3(
+                    Mathf.Lerp(Mathf.Lerp(hand.x, x + g.Side * g.Wide, Smooth(u / 0.5f)), x, Smooth((u - 0.62f) / 0.38f)),
+                    Mathf.Lerp(hand.y, y, Smooth(u / 0.6f)),
+                    Mathf.Lerp(from, Mathf.Lerp(headZ, bodyZ - 0.02f, g.Low), Mathf.Pow(Mathf.Min(1f, u / 0.82f), 1.6f))), g.Bend);
+            }
+            if (g.Lift > 0f)
+            {
+                float low = Mathf.Min(hand.y, RingRules.TorsoLow + Mathf.Lerp(0.02f, -0.12f, g.Low));
+                // up close before the belly, then in under the chin (a head thrown back is further than the belly: straight at it,
+                // the glove ran into the belly on its way up)
+                float before = bodyZ - RingRules.TorsoRadius - RingRules.GloveRadius - 0.015f;
+                float chin = Mathf.Lerp(Mathf.Min(before, headZ - RingRules.HeadRadius - RingRules.GloveRadius + 0.02f),
+                    headZ - RingRules.HeadRadius - RingRules.GloveRadius + 0.02f, Smooth((u - 0.8f) / 0.2f));
+                float under = Mathf.Lerp(chin, before + 0.055f, g.Low);
+                at = Vector3.Lerp(at, new Vector3(Mathf.Lerp(hand.x, x, draw),
+                    Mathf.Lerp(Mathf.Lerp(hand.y, low, Smooth(u / 0.4f)), Mathf.Lerp(headY, o.TorsoLow.y + 0.2f, g.Low), Smooth((u - 0.5f) / 0.5f)),
+                    Mathf.Lerp(from, under, Mathf.Pow(Mathf.Min(1f, u / 0.75f), 1.5f))), g.Lift);
+            }
+            if (o.Boxing) at.z = Mathf.Lerp(at.z, Mathf.Lerp(from, at.z, RingRules.AirReach), g.Short);
+            return at;
         }
 
         static float Smooth(float t)
@@ -336,22 +384,19 @@ namespace MoveIt.Games.Ring
             }
             float dt = real * TimeScale;
             foreach (var f in Fighters) Body(f, dt, f.Free ? real : dt);
+            for (int k = 0; k < RingRules.SubSteps; k++)
+                foreach (var f in Fighters)
+                {
+                    float h = (f.Free ? real : dt) / RingRules.SubSteps;
+                    Fly(f, f.Left, h);
+                    Fly(f, f.Right, h);
+                }
 
             switch (Phase)
             {
                 case FightPhase.Boxing:
-                    for (int k = 0; k < RingRules.SubSteps && Phase == FightPhase.Boxing; k++)
-                        foreach (var f in Fighters)
-                        {
-                            float h = (f.Free ? real : dt) / RingRules.SubSteps;
-                            Fly(f, f.Left, h);
-                            Fly(f, f.Right, h);
-                        }
-                    if (Phase == FightPhase.Boxing)
-                    {
-                        RoundClock += dt;
-                        if (RoundClock >= RingRules.RoundSeconds) EndRound();
-                    }
+                    RoundClock += dt;
+                    if (RoundClock >= RingRules.RoundSeconds) EndRound();
                     break;
                 case FightPhase.Count:
                     CountFrame(dt);
@@ -381,10 +426,15 @@ namespace MoveIt.Games.Ring
             f.HeadOff = Vector3.Lerp(f.HeadOff, f.HeadTo, rise);
             f.BodyOff = Vector3.Lerp(f.BodyOff, f.BodyTo, rise * 0.7f);
             f.GlovesOff = Vector3.Lerp(f.GlovesOff, f.GlovesTo, rise);
+            f.GlovesApart = Mathf.Lerp(f.GlovesApart, f.ApartTo, rise);
             f.HeadTo *= Mathf.Exp(-dt / RingRules.HeadKnockFades);
             f.BodyTo *= Mathf.Exp(-dt / RingRules.BodyKnockFades);
             f.GlovesTo *= Mathf.Exp(-dt / RingRules.GlovesKnockFades);
-            f.StunLeft = Mathf.Max(0f, f.StunLeft - dt);
+            f.ApartTo *= Mathf.Exp(-dt / RingRules.GlovesKnockFades);
+            f.StunLeft = Mathf.Max(0f, f.StunLeft - own);  // (a person's hands don't slow down, nor does their wait)
+            if (f.StunLeft <= 0f || !OnNow)
+                foreach (var g in f.Gloves)
+                    if (g.Held) Launch(f, g, g.HeldShape, g.HeldStrength);
             if (f.Combo > 0)
             {
                 f.ComboLeft -= dt;
@@ -455,6 +505,8 @@ namespace MoveIt.Games.Ring
             if (g.State == PunchState.OnTarget)
             {
                 g.HoldLeft -= dt;
+                float left = g.HoldFull > 0f ? Mathf.Clamp01(g.HoldLeft / g.HoldFull) : 0f;
+                g.Position = g.EndedAt + g.Follow * (1f - left * left);
                 if (g.HoldLeft > 0f) return;
                 g.Return();
             }
@@ -479,7 +531,7 @@ namespace MoveIt.Games.Ring
         /// <summary>One sub-step of a punch on its way: along its path, then whatever it touches.</summary>
         void Fly(Fighter f, Glove g, float h)
         {
-            if (g.State != PunchState.Out || Phase != FightPhase.Boxing) return;
+            if (g.State != PunchState.Out || Phase != FightPhase.Boxing && !f.Free) return;
             var info = RingRules.Of(g.Kind);
             float speed = info.Out / RingRules.OutSeconds *
                           (RingRules.SpeedAtWeakest + (1f - RingRules.SpeedAtWeakest) * g.Strength);
@@ -488,13 +540,26 @@ namespace MoveIt.Games.Ring
                               (g.Kind == PunchKind.Hook || g.Kind == PunchKind.Uppercut ? RingRules.FreeRound : 1f));
             var before = g.Position;
             g.Progress = Mathf.Min(1f, g.Progress + speed * h);
+            if (f.Free)
+            {
+                float turn = 1f - Mathf.Exp(-RingRules.FreeTurns * h);
+                g.Bend = Mathf.Lerp(g.Bend, g.BendTo, turn);
+                g.Lift = Mathf.Lerp(g.Lift, g.LiftTo, turn);
+                g.Low = Mathf.Lerp(g.Low, g.LowTo, turn);
+                g.Short = Mathf.Lerp(g.Short, g.Air ? 1f : 0f, turn);
+            }
             g.Position = f.Free ? FreeAt(f, g, Other(f), g.Progress) : g.PathAt(g.Progress);
             g.Velocity = h > 0f ? (g.Position - before) / h : Vector3.zero;
 
             var o = Other(f);
-            if (o.Boxing && Touch(f, g, o)) return;
+            if (!g.Air && o.Boxing && Touch(f, g, o)) return;
             if (g.Progress >= 1f)
             {
+                if (g.Air)
+                {
+                    g.EndFree(0f, true);
+                    return;
+                }
                 Stop(f, g, RingRules.MissHoldFrames, RingRules.BackMissed);
                 g.Wasted = true;
                 f.EndCombo();
@@ -503,9 +568,9 @@ namespace MoveIt.Games.Ring
             }
         }
 
-        static void Stop(Fighter f, Glove g, float holdFrames, float back, float damage = 0f)
+        static void Stop(Fighter f, Glove g, float holdFrames, float back, float damage = 0f, bool goesOn = true)
         {
-            if (f.Free) g.EndFree(damage);
+            if (f.Free) g.EndFree(damage, goesOn);
             else g.End(holdFrames, back);
         }
 
@@ -553,13 +618,13 @@ namespace MoveIt.Games.Ring
         {
             var dir = g.Velocity.sqrMagnitude > 1e-6f ? g.Velocity.normalized : Vector3.forward;
             float damage = g.Damage * g.Strength * ShareOf(g.Kind == PunchKind.Hook ? 1f : RingRules.BlockSquare);
-            Stop(f, g, RingRules.HoldFramesPerDamage * damage, RingRules.BackBlocked);
+            Stop(f, g, RingRules.HoldFramesPerDamage * damage, RingRules.BackBlocked, goesOn: false);
             g.Progress = Mathf.Max(g.Progress, RingRules.BlockedAt);
             g.Wasted = true;
             f.EndCombo();
             og.Position += new Vector3(-dir.x, dir.y, -dir.z) * RingRules.BlockKnock;  // in the blocker's frame
             og.KnockLeft = RingRules.BlockKnockSeconds;
-            if (f.Free) g.Position -= dir * 0.1f;  // it bounces off
+            if (f.Free) g.Follow = dir * -0.1f;  // it bounces off
             // both are pushed back a little
             o.BodyTo += new Vector3(0f, 0f, -RingRules.BlockPush * (0.4f + 0.6f * g.Strength));
             f.BodyTo += new Vector3(0f, 0f, -RingRules.BlockPush * 0.6f);
@@ -567,7 +632,7 @@ namespace MoveIt.Games.Ring
             o.Blocks++;
             Emit(new FightEvent
             {
-                Kind = FightEventKind.Blocked, Fighter = f.Index, Side = g.Side, Punch = g.Kind, Body = g.To.y < BodyBelow,
+                Kind = FightEventKind.Blocked, Fighter = f.Index, Side = g.Side, Punch = g.Kind, Body = f.Free ? g.AtBody : g.To.y < BodyBelow,
                 Strength = g.Strength,
             });
         }
@@ -638,7 +703,7 @@ namespace MoveIt.Games.Ring
                     if (og.State == PunchState.Out && !o.Free) StopPunch(o, og);  // (a person's hand is on its way all the same)
                 o.EndCombo();
                 if (o.StunLeft <= 0f)
-                    o.StunLeft = o.Free ? RingRules.FreeHitSeconds : f.Free ? RingRules.HitByFreeSeconds[(int)size] : RingRules.HitSeconds;
+                    o.StunLeft = o.Free ? RingRules.FreeHitSeconds : f.Free ? RingRules.HitByFreeSeconds[(int)size] * o.Shaken : RingRules.HitSeconds;
             }
 
             if ((size == HitClass.Counter || size == HitClass.Big) && Time - _slowAt > RingRules.SlowEvery)
@@ -660,7 +725,7 @@ namespace MoveIt.Games.Ring
             o.LostInRound[Round - 1] += lost;
             if (o.Health <= 1e-6f)
             {
-                o.FallWay = WayOf(g);
+                o.FallWay = WayOf(g.Kind, g.Side);
                 o.FallForce = 1f + 4f * o.Stagger;
                 Knockdown(o);
             }
@@ -669,11 +734,11 @@ namespace MoveIt.Games.Ring
 
         /// <summary>The way a landed punch pushes, in the frame of the boxer it hit: a straight back, a hook across to its far
         /// side, an uppercut up.</summary>
-        static Vector3 WayOf(Glove g) => g.Kind switch
+        public static Vector3 WayOf(PunchKind kind, int side) => kind switch
         {
-            PunchKind.Hook => new Vector3(g.Side, 0.06f, -0.4f),
-            PunchKind.Uppercut => new Vector3(g.Side * 0.12f, 0.6f, -0.7f),
-            _ => new Vector3(g.Side * 0.22f, 0.04f, -1f),
+            PunchKind.Hook => new Vector3(side, 0.06f, -0.4f),
+            PunchKind.Uppercut => new Vector3(side * 0.12f, 0.6f, -0.7f),
+            _ => new Vector3(side * 0.22f, 0.04f, -1f),
         };
 
         /// <summary>A hit throws the boxer it meets: the head along the punch (one on the body bends it forward over the glove),
@@ -681,16 +746,20 @@ namespace MoveIt.Games.Ring
         static void Knock(Glove g, Fighter o, float damage, bool body)
         {
             float d = Mathf.Min(damage, RingRules.KnockDamageMost);
-            var way = WayOf(g);
+            var way = WayOf(g.Kind, g.Side);
             var flat = new Vector3(way.x, 0f, way.z);
             float head = RingRules.HeadKnock + RingRules.HeadKnockPer * d, push = RingRules.BodyKnock + RingRules.BodyKnockPer * d;
             o.HeadTo = Vector3.ClampMagnitude(o.HeadTo + (body ? new Vector3(0f, -0.5f, 0.75f) * head * 0.6f : way * head), RingRules.MostHeadKnock);
             o.BodyTo = Vector3.ClampMagnitude(o.BodyTo + flat * (body ? push * 1.6f : push), RingRules.MostBodyKnock);
+            if (body && g.Kind == PunchKind.Uppercut && g.AtBody) o.BodyTo.y += push * 0.7f;  // lifted off its heels
             if (o.Free || o.Committed) return;
             float gloves = RingRules.GlovesKnock + RingRules.GlovesKnockPer * d;
-            var apart = g.Kind == PunchKind.Hook ? new Vector3(g.Side * 1.2f, 0.2f, -0.3f)
+            // (a hook drags them along and down, an uppercut bursts up between them)
+            var along = g.Kind == PunchKind.Hook ? new Vector3(g.Side * 0.7f, -0.9f, -0.1f)
+                : g.Kind == PunchKind.Uppercut ? new Vector3(0f, -0.3f, 0f)
                 : body ? new Vector3(0f, -0.7f, 0.1f) : new Vector3(0f, 1f, -0.9f);
-            o.GlovesTo = Vector3.ClampMagnitude(o.GlovesTo + apart * gloves, RingRules.MostGlovesKnock);
+            o.GlovesTo = Vector3.ClampMagnitude(o.GlovesTo + along * gloves, RingRules.MostGlovesKnock);
+            if (!body) o.ApartTo = Mathf.Min(RingRules.MostGlovesApart, o.ApartTo + gloves * (g.Kind == PunchKind.Uppercut ? 1f : 0.6f));
         }
 
         void Knockdown(Fighter o)
@@ -700,14 +769,23 @@ namespace MoveIt.Games.Ring
             o.Knockdowns++;
             Other(o).KnockdownsScored++;
             o.GetUpAt = 2f * (4f * o.Stagger + o.Knockdowns);
-            foreach (var f in Fighters)
-            foreach (var g in f.Gloves)
-                if (g.Punching) g.Return();
+            StopGloves();
             Slow(RingRules.SlowDown);
             Phase = FightPhase.Count;
             Count = 0;
             _countTimer = -RingRules.CountAfter;
             Emit(new FightEvent { Kind = FightEventKind.Knockdown, Fighter = o.Index });
+        }
+
+        /// <summary>The boxing stops: the computer's gloves come home; a person's finish what their hands are doing, for nothing.</summary>
+        void StopGloves()
+        {
+            foreach (var f in Fighters)
+            foreach (var g in f.Gloves)
+            {
+                if (!f.Free && g.Punching) g.Return();
+                if (f.Free && g.State == PunchState.Out) g.Air = true;
+            }
         }
 
         /// <summary>The referee's count: a number every 50 frames. The one down gets up as soon as the running count passes its
@@ -741,7 +819,7 @@ namespace MoveIt.Games.Ring
                     f.Health = f.MaxHealth;
                     f.LostInRound[Round - 1] += less;  // the judges count it as health lost too (Wii)
                     f.Stagger = 0f;
-                    f.ResetGloves();
+                    f.ResetGloves(false);
                     Emit(new FightEvent { Kind = FightEventKind.GotUp, Fighter = f.Index, Count = Count });
                 }
             }
@@ -753,9 +831,7 @@ namespace MoveIt.Games.Ring
         void EndRound()
         {
             Emit(new FightEvent { Kind = FightEventKind.RoundEnd, Count = Round, Fighter = -1 });
-            foreach (var f in Fighters)
-            foreach (var g in f.Gloves)
-                if (g.Punching) g.Return();
+            StopGloves();
             if (Round >= RingRules.Rounds)
             {
                 Decide();
@@ -774,7 +850,7 @@ namespace MoveIt.Games.Ring
             {
                 f.Health = Mathf.Min(1f, f.Health + RingRules.BetweenRoundsHealth);
                 f.Stagger = 0f;
-                f.ResetGloves();
+                f.ResetGloves(false);
             }
             Emit(new FightEvent { Kind = FightEventKind.RoundStart, Count = round, Fighter = -1 });
         }

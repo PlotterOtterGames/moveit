@@ -31,6 +31,15 @@ namespace MoveIt.Games.Ring
         public static Vector3 Mirror(Vector3 v) => new Vector3(-v.x, v.y, v.z);
     }
 
+    /// <summary>What a person's punch looks like (<see cref="RingReader.Now"/>): its kind, whether it goes at the body, and how far
+    /// round it comes (0 = straight ahead .. 1 = a full swing).</summary>
+    public struct PunchShape
+    {
+        public PunchKind Kind;
+        public bool Body;
+        public float Round;
+    }
+
     /// <summary>One glove: a sphere that rests where its hand is held and flies ahead when it punches.</summary>
     public sealed class Glove
     {
@@ -57,6 +66,24 @@ namespace MoveIt.Games.Ring
         /// <summary>A free glove's punch: where the other's head and body stood across as it was thrown (a lean after that is
         /// a dodge).</summary>
         public float HeadX, HeadY, BodyX;
+        /// <summary>A free glove's punch goes at the body.</summary>
+        public bool AtBody;
+        /// <summary>The way a free glove's punch goes, all of them easing to what the camera sees of it while it's on its way: how
+        /// far it bends round from its own side (and how wide), how much it comes up from below, how much it's at the body (0..1).</summary>
+        public float Bend, Wide, Lift, Low;
+        internal float BendTo, LiftTo, LowTo;
+        /// <summary>A person's punch asked for while they were being hit: thrown as soon as that's over (what it is and how hard it
+        /// is go on growing meanwhile).</summary>
+        public bool Held;
+        public PunchShape HeldShape { get; internal set; }
+        internal float HeldStrength;
+        /// <summary>A person's punch while nobody boxes (someone is down, between the rounds, the bout is over): the glove goes out as the
+        /// hand does, and it's nothing to the bout. Short: as much of the way it stops short of one who stands there.</summary>
+        public bool Air;
+        internal float Short;
+        /// <summary>Where a free glove's punch met something, and how far it goes on from there: a swing across, an uppercut up.</summary>
+        public Vector3 EndedAt, Follow;
+        internal float HoldFull;
         /// <summary>This punch landed; or it was blocked or dodged (not one stopped on its way by a hit or the other hand).</summary>
         public bool Landed, Wasted;
         public float BackProgress, BackSpeed;
@@ -103,11 +130,21 @@ namespace MoveIt.Games.Ring
             Velocity = Vector3.zero;
         }
 
-        /// <summary>A free glove's punch ends where it is: a moment there, then back to the hand.</summary>
-        internal void EndFree(float damage)
+        /// <summary>A free glove's punch ends where it is: it goes on a little the way it went (unless it was stopped), then back to
+        /// the hand.</summary>
+        internal void EndFree(float damage, bool goesOn)
         {
             State = PunchState.OnTarget;
             HoldLeft = RingRules.FreeHold + RingRules.FreeHoldPer * Mathf.Min(damage, RingRules.KnockDamageMost);
+            EndedAt = Position;
+            Follow = Vector3.zero;
+            if (goesOn)
+            {
+                float less = AtBody ? RingRules.FollowBody : 1f;
+                Follow = new Vector3(-Side * RingRules.FollowAcross * Bend * less, RingRules.FollowUp * Lift * less, RingRules.FollowAhead * (1f - Mathf.Max(Bend, Lift)));
+                HoldLeft += RingRules.FollowSeconds * Mathf.Max(Bend, Lift);
+            }
+            HoldFull = HoldLeft;
             HoldFrames = HoldLeft * RingRules.FrameRate;
             Velocity = Vector3.zero;
         }
@@ -154,11 +191,18 @@ namespace MoveIt.Games.Ring
         /// nothing. (The second of each pair is where it's being thrown to.)</summary>
         public Vector3 HeadOff, BodyOff, GlovesOff;
         internal Vector3 HeadTo, BodyTo, GlovesTo;
+        /// <summary>How far each glove is knocked out to its own side (metres): the face between them shows, and is open.</summary>
+        public float GlovesApart;
+        internal float ApartTo;
         /// <summary>How much it takes to wear it down, and how much its punches take (1 = Wii's rules; the ladder's climb).</summary>
         public float Tough = 1f, Hurts = 1f;
         /// <summary>Closed up behind its gloves: they go to whatever comes, only an uppercut gets through. Committed: its punch is
         /// drawn back or on its way, and only a big hit or a counter stops it. (Both ours, the computer's.)</summary>
         public bool Shell, Committed;
+        /// <summary>Its other glove goes on guarding while one punches, as a person's does (the last opponent; Wii's drop the whole
+        /// guard), and how long a hit keeps it from punching, a share of the others'.</summary>
+        public bool KeepsGuard;
+        public float Shaken = 1f;
         /// <summary>What last hit it, and how many have (the computer covers up against it).</summary>
         public PunchKind LastHit;
         public bool LastHitBody;
@@ -200,10 +244,11 @@ namespace MoveIt.Games.Ring
         public Vector3 RestOf(int side)
         {
             var h = Input.Held(side);
-            h.x = Mathf.Clamp(h.x, -0.42f, 0.42f);
+            float widest = Free ? 0.62f : 0.42f;  // (a person draws back for a swing: it shows)
+            h.x = Mathf.Clamp(h.x, -widest, widest);
             h.y = Mathf.Clamp(h.y, -0.6f, 0.42f);
             h.z = Mathf.Clamp(h.z, -0.2f, 0.42f);
-            return Shoulders + h + GlovesOff;
+            return Shoulders + h + GlovesOff + new Vector3(side * GlovesApart, 0f, 0f);
         }
 
         public bool Boxing => State == FighterState.Boxing;
@@ -214,7 +259,8 @@ namespace MoveIt.Games.Ring
 
         /// <summary>This glove stops what meets it: Wii's only with both at rest, a person's whenever it isn't punching itself. Gloves a hit has just knocked aside stop nothing.</summary>
         public bool Guards(Glove g) =>
-            Free ? g.State == PunchState.Ready || g.State == PunchState.Back : Guarding && StunLeft <= 0f;
+            Free ? g.State == PunchState.Ready || g.State == PunchState.Back :
+            (KeepsGuard ? g.State == PunchState.Ready : Guarding) && StunLeft <= 0f;
 
         /// <summary>The glove of its latest punch.</summary>
         public Glove Last => Left.Serial > Right.Serial ? Left : Right;
@@ -250,11 +296,16 @@ namespace MoveIt.Games.Ring
             ComboHand = 0;
         }
 
-        internal void ResetGloves()
+        /// <summary>Gloves and body at rest. <paramref name="all"/>: also a person's gloves that are on their way (at the bell they
+        /// finish what their hands are doing).</summary>
+        internal void ResetGloves(bool all = true)
         {
             HeadOff = BodyOff = GlovesOff = HeadTo = BodyTo = GlovesTo = Vector3.zero;
+            GlovesApart = ApartTo = 0f;
             foreach (var g in Gloves)
             {
+                g.Held = false;
+                if (Free && !all) continue;
                 g.State = PunchState.Ready;
                 g.Position = RestOf(g.Side);
                 g.Velocity = Vector3.zero;
