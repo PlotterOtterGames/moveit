@@ -11,6 +11,29 @@ namespace MoveIt.Games
         const int StreamMusic = 3;              // AudioManager.STREAM_MUSIC
         const int FlagActivityNewTask = 0x10000000;
 
+        const string ZoneKey = "clock.zone";
+
+        /// <summary>The box's time zone, set once: the makers set their own (the X98K Pro: London). Changed in Android's settings later, it stays as changed.</summary>
+        public static void SetTimeZoneOnce(string id)
+        {
+            if (PlayerPrefs.GetString(ZoneKey, "") == id) return;
+            PlayerPrefs.SetString(ZoneKey, id);
+            PlayerPrefs.Save();
+#if UNITY_ANDROID && !UNITY_EDITOR
+            try
+            {
+                using var player = new AndroidJavaClass("com.unity3d.player.UnityPlayer");
+                using var activity = player.GetStatic<AndroidJavaObject>("currentActivity");
+                using var clock = new AndroidJavaClass("al.moveit.motion.BoxClock");
+                clock.CallStatic("setZone", activity, id);
+            }
+            catch (System.Exception e)
+            {
+                Debug.LogWarning($"[AndroidDevice] Could not set the time zone: {e.Message}");
+            }
+#endif
+        }
+
         /// <summary>Connected to a network. Read at most once a second: on Android every read of
         /// <see cref="Application.internetReachability"/> goes to the system's connectivity service, and the home screen's
         /// status line asks every frame.</summary>

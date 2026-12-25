@@ -30,7 +30,7 @@ namespace MoveIt.Games.Paint
             _ => T("Me dy duar: njëra pikturon, tjetra rri lart", "Two hands: one paints while the other is up"),
         };
 
-        public static string MouseHelp => T("Kamera nuk është aktive: pikturo me mausin", "Camera service not running: paint with the mouse");
+        public static string MouseHelp => UnityEngine.Application.isMobilePlatform ? CommonStrings.NoMotionService : T("Kamera nuk është aktive: pikturo me mausin", "Camera service not running: paint with the mouse");
         public static string WaitingCamera => T("Duke pritur figurën e kamerës…", "Waiting for the camera picture…");
         public static string StepIn => T("Dil para kamerës", "Step in front of the camera");
         public static string NothingToUndo => T("Nuk ka më për të kthyer", "Nothing more to undo");

@@ -142,7 +142,7 @@ namespace MoveIt.Games.Iks
         void Update()
         {
             KeepPace();
-            if (GameNavigation.HandleCommonKeys()) return;
+            if (GameNavigation.HandleCommonKeys(_state == State.Playing)) return;
             Measured();
             float real = Mathf.Min(Time.deltaTime, 0.1f), dt = real * _speedUp;
             _time += real;

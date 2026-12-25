@@ -121,7 +121,7 @@ namespace MoveIt.Games.Runner
         void Update()
         {
             KeepPace();
-            if (GameNavigation.HandleCommonKeys()) return;
+            if (GameNavigation.HandleCommonKeys(_state is State.Countdown or State.Running or State.Down)) return;
             float dt = Mathf.Min(Time.deltaTime, 0.1f);
             _time += dt;
             Measured();

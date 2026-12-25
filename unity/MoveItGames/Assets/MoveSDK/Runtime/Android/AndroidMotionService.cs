@@ -246,6 +246,22 @@ namespace MoveIt.Motion
 #endif
         }
 
+        static bool _cameraGone;
+
+        /// <summary>As if the camera had been pulled out (PerfLab's camgone=1), or plugged in again: for trying it without a hand at the box.</summary>
+        public static void SetCameraGone(bool gone)
+        {
+            if (gone == _cameraGone) return;
+            _cameraGone = gone;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            using var service = new AndroidJavaClass("al.moveit.motion.MotionService");
+            service.CallStatic("setCameraGone", gone);
+#endif
+        }
+
+        /// <summary>The service says this now (tests; the editor has no service of its own).</summary>
+        public static void Pretend(string state) => Current = new Status { state = state };
+
         static bool _cameraOff;
 
         /// <summary>The camera and its pose AI off (true) or on again: PerfLab's camoff=1, for measuring what the always-on

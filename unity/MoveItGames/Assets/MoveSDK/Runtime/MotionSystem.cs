@@ -60,6 +60,9 @@ namespace MoveIt.Motion
         /// <summary>Raised on the main thread for every packet handled (after the tracker updated).</summary>
         public event Action<MotionPacket> PacketReceived;
 
+        /// <summary>Bodies come from this device only, whatever the scene says (a family's box: the app sets it before the first scene).</summary>
+        public static bool OwnBoxOnly;
+
         UdpClient _udp;
         Thread _thread;
         volatile bool _running;
@@ -106,7 +109,7 @@ namespace MoveIt.Motion
             {
                 _udp = new UdpClient();
                 _udp.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
-                _udp.Client.Bind(new IPEndPoint(listenOnAllInterfaces ? IPAddress.Any : IPAddress.Loopback, port));
+                _udp.Client.Bind(new IPEndPoint(listenOnAllInterfaces && !OwnBoxOnly ? IPAddress.Any : IPAddress.Loopback, port));
             }
             catch (Exception e)
             {

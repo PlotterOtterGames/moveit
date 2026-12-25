@@ -201,6 +201,76 @@ public final class MotionService implements LifecycleOwner {
         return t;
     });
 
+    // Which cameras there are, asked now and then: one plugged in later is opened, one pulled out is let go
+    private static final long LOOK_MS = 1000;
+    private final CameraPresence presence = new CameraPresence();
+    private static volatile boolean pretendGone;
+
+    /** PerfLab's camgone=1: as if the camera had been pulled out (for trying this without a hand at the box). */
+    public static void setCameraGone(boolean gone) {
+        pretendGone = gone;
+    }
+
+    private java.util.List<String> camerasThere() {
+        if (pretendGone) return java.util.Collections.emptyList();
+        try {
+            android.hardware.camera2.CameraManager m =
+                    (android.hardware.camera2.CameraManager) activity.getSystemService(android.content.Context.CAMERA_SERVICE);
+            return java.util.Arrays.asList(m.getCameraIdList());
+        } catch (Throwable e) {
+            return java.util.Collections.emptyList();   // (its service is being started again)
+        }
+    }
+
+    private void lookForCamera() {
+        try {
+            if (state.equals("paused")) return;
+            java.util.List<String> there = camerasThere();
+            switch (presence.look(there, SystemClock.elapsedRealtime())) {
+                case OPEN:
+                    Log.i(TAG, "Cameras now: " + there + ", opening one");
+                    presence.opening(there);
+                    activity.runOnUiThread(() -> camera.close(this::openCamera));
+                    break;
+                case CLOSE:
+                    Log.w(TAG, "The camera was pulled out");
+                    error = "no-camera";
+                    state = "no-camera";
+                    cameraName = "";
+                    lastFrameWall = 0;
+                    activity.runOnUiThread(() -> camera.close(() -> { }));
+                    break;
+                default:
+            }
+        } catch (Throwable e) {
+            Log.w(TAG, "Looking for the camera: " + e);
+        }
+    }
+
+    /** Main thread. */
+    private void openCamera() {
+        camera.start(activity, this, analysisThread, this::analyze, new CameraSource.Callback() {
+            @Override
+            public void onStarted(String description) {
+                presence.opened(camera.cameraId());
+                cameraName = description;
+                error = "";
+                lastFrameWall = 0;
+                if (!state.equals("paused")) state = "running";
+                Log.i(TAG, "Camera " + description + " started");
+                if ("USB".equals(description)) tuner.cameraStarted(camera.cameraId());
+            }
+
+            @Override
+            public void onError(String message) {
+                presence.failed(SystemClock.elapsedRealtime());
+                boolean paused = state.equals("paused");
+                fail(message);
+                if (paused) state = "paused";
+            }
+        });
+    }
+
     private void watchCamera() {
         try {
             long last = lastFrameWall, now = SystemClock.elapsedRealtime();
@@ -380,23 +450,12 @@ public final class MotionService implements LifecycleOwner {
                 lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_CREATE);
                 camera.request(sizeNow());   // not bound yet: only remembered for start()
                 camera.frames(yuvFrames());
-                camera.start(activity, this, analysisThread, this::analyze, new CameraSource.Callback() {
-                    @Override
-                    public void onStarted(String description) {
-                        cameraName = description;
-                        state = "running";
-                        Log.i(TAG, "Camera " + description + " started");
-                        if ("USB".equals(description)) tuner.cameraStarted(camera.cameraId());
-                    }
-
-                    @Override
-                    public void onError(String message) {
-                        fail(message);
-                    }
-                });
+                presence.opening(camerasThere());
+                openCamera();
                 lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_RESUME);  // camera on
             });
             watch.scheduleWithFixedDelay(this::watchCamera, 3000, WATCH_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+            watch.scheduleWithFixedDelay(this::lookForCamera, 3000, LOOK_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
         });
     }
 
@@ -404,7 +463,7 @@ public final class MotionService implements LifecycleOwner {
         activity.runOnUiThread(() -> {
             lastFrameWall = 0;   // the camera starts again: nothing has stopped
             lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_RESUME);
-            if (state.equals("paused")) state = "running";
+            if (state.equals("paused")) state = presence.isOpen() ? "running" : error.startsWith("no-camera") ? "no-camera" : "starting";
         });
     }
 

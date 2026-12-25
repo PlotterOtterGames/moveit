@@ -249,7 +249,7 @@ namespace MoveIt.Shell.Tests
             yield return Press(Key.LeftArrow);
             Assert.IsTrue(CommonStrings.Albanian, "and ← back");
 
-            for (int i = 0; i < 3; i++) yield return Press(Key.DownArrow);
+            for (int i = 0; i < 4; i++) yield return Press(Key.DownArrow);
             Assert.AreEqual(MainMenu.SettingsItem.Device, _menu.SettingsFocus);
             Assert.IsFalse(_menu.AdminUnlocked, "Android settings stay hidden by default");
             for (int i = 0; i < 7; i++) yield return Press(Key.Enter);

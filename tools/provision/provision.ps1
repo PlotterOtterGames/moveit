@@ -161,7 +161,7 @@ foreach ($pkg in ($toDisable | Sort-Object -Unique)) {
     Add-Content $disabledLog $pkg
 }
 
-Step "Box settings (no screensaver, never sleep, device name)"
+Step "Box settings (no screensaver, never sleep, device name, time zone)"
 Shell "settings put secure screensaver_enabled 0" | Out-Null
 Shell "settings put secure screensaver_activate_on_sleep 0" | Out-Null
 Shell "settings put secure screensaver_activate_on_dock 0" | Out-Null
@@ -169,6 +169,9 @@ Shell "settings put system screen_off_timeout 2147483647" | Out-Null
 Shell "settings put global stay_on_while_plugged_in 7" | Out-Null
 Shell "settings put global device_name '$($Brand.name)'" | Out-Null
 Shell "settings put global auto_time 1" | Out-Null
+# Boxes come with the maker's own zone (the X98K Pro: London). The app sets it too, the first time it starts.
+Shell "cmd alarm set-timezone Europe/Tirane || su 0 cmd alarm set-timezone Europe/Tirane" | Out-Null
+Write-Host "  time zone: $(Shell 'getprop persist.sys.timezone')"
 Write-Host "  done"
 
 # ---------- boot animation (optional, needs root adb) ----------

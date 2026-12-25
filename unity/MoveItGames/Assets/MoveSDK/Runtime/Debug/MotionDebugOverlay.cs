@@ -153,7 +153,7 @@ namespace MoveIt.Motion
 
             if (system != null && !system.IsConnected)
                 GUI.Label(new Rect(view.x + 10, view.y + view.height / 2 - 20, view.width - 20, 40),
-                    fullScreen ? "Waiting for motion service on UDP 5005...  (python main.py --preview)" : "no motion service", _label);
+                    fullScreen ? "Waiting for motion service on UDP 5005...  (python main.py --preview)" : Application.isMobilePlatform ? "" : "no motion service", _label);
 
             if (fullScreen && showStats) DrawStats(system);
         }

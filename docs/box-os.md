@@ -81,7 +81,8 @@ Send the ODM `logo.bmp`, `bootanimation.zip`, the release APK and this list. Ask
 4. **Removed**: Google apps/Play Store, IPTV/streaming apps, vendor app store, **vendor OTA updater**, demo apps.
 5. **Clean firmware**: no preinstalled malware (cheap boxes have shipped with BadBox). Ask for the firmware's package
    list and test the network traffic of a sample box before ordering.
-6. **Device name** "MoveIt", time zone **Europe/Tirane**, default language our choice, no setup wizard.
+6. **Device name** "MoveIt", time zone **Europe/Tirane**, default language our choice, no setup wizard. (Since 2026-12-25 the app sets the
+   zone itself the first time it starts, where it is the device's owner or has root, and asks the language itself: `BoxClock.java`, `FirstStart`.)
 7. **USB camera works through Android's camera API** (external camera HAL enabled), and survives reboot and replug,
    **with its fast modes**: the HAL's `FpsList` (`/vendor/etc/external_camera_config.xml`) must let our camera's 640x480
    at 60+ fps through. The X98K Pro's list bounds each size by the first entry at least as tall and drops faster rates,

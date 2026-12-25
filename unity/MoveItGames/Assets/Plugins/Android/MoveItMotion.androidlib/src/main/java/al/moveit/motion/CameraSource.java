@@ -109,9 +109,37 @@ final class CameraSource {
         return frameMs;
     }
 
+    /**
+     * Lets the camera go and forgets which cameras there were: CameraX looks once, as it starts, so it has to be stopped and
+     * started for one that was plugged in later. Main thread; then runs there too, whether it worked or not.
+     */
+    @SuppressWarnings("RestrictedApi")
+    void close(Runnable then) {
+        ListenableFuture<Void> done;
+        try {
+            if (provider != null) {
+                provider.unbindAll();
+                done = provider.shutdownAsync();
+            } else done = ProcessCameraProvider.shutdown();   // (it failed to start: that answer is kept until then)
+        } catch (Throwable e) {
+            Log.w(TAG, "Camera didn't close: " + e);
+            done = null;
+        }
+        provider = null;
+        info = null;
+        cameraId = "";
+        frameMs = 0f;
+        fastRefused = false;
+        if (done == null) then.run();
+        else done.addListener(then, activityExecutor);
+    }
+
+    private Executor activityExecutor = Runnable::run;
+
     /** Must be called on the main thread. */
     void start(Activity activity, LifecycleOwner owner, Executor analysisExecutor, ImageAnalysis.Analyzer analyzer,
                Callback callback) {
+        activityExecutor = ContextCompat.getMainExecutor(activity);
         ListenableFuture<ProcessCameraProvider> future = ProcessCameraProvider.getInstance(activity);
         future.addListener(() -> {
             try {

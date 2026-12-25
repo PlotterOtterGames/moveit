@@ -71,6 +71,9 @@ namespace MoveIt.Games
         public static void Sfx(string name, float volume = 1f, float pitch = 1f, float vary = 0.04f) =>
             Rig.Sfx(name, volume, pitch * (1f + Random.Range(-vary, vary)));
 
+        /// <summary>A sound of the system's own screens: it is heard while the game stands still and all its sounds with it (<see cref="GamePause"/>).</summary>
+        public static void Ui(string name, float volume = 1f, float pitch = 1f) => Rig.Ui(name, volume, pitch);
+
         /// <summary>
         /// Nobody there for a while (<see cref="BoxGraphics"/>'s rest): the music fades out over a few seconds, then on
         /// Android the audio output stops, so neither Unity's mixer nor the box's audio service keeps working for silence
@@ -91,7 +94,7 @@ namespace MoveIt.Games
         readonly Dictionary<string, AudioClip> _clips = new Dictionary<string, AudioClip>();
         readonly HashSet<string> _missing = new HashSet<string>();
         AudioSource[] _music;
-        AudioSource _jingle;
+        AudioSource _jingle, _ui;
         AudioSource[] _sfx;
         int _active, _nextVoice;
         string _track;
@@ -121,6 +124,8 @@ namespace MoveIt.Games
         {
             _music = new[] { NewSource(true), NewSource(true) };
             _jingle = NewSource(false);
+            _ui = NewSource(false);
+            _ui.ignoreListenerPause = true;
             _sfx = new AudioSource[SfxVoices];
             for (int i = 0; i < SfxVoices; i++) _sfx[i] = NewSource(false);
         }
@@ -181,9 +186,18 @@ namespace MoveIt.Games
             voice.PlayOneShot(clip, volume * GameAudio.SfxVolume);
         }
 
+        public void Ui(string name, float volume, float pitch)
+        {
+            var clip = Clip("Sfx", name);
+            if (clip == null) return;
+            Wake();
+            _ui.pitch = pitch;
+            _ui.PlayOneShot(clip, volume * GameAudio.SfxVolume);
+        }
+
         void Update()
         {
-            if (_outputStopped) return;
+            if (_outputStopped || AudioListener.pause) return;
             float dt = Time.unscaledDeltaTime;
             _fade = Mathf.MoveTowards(_fade, 1f, _fadeSpeed * dt);
             if (!_jingle.isPlaying) _duck = Mathf.MoveTowards(_duck, 1f, dt * 1.5f);

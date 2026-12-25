@@ -334,19 +334,14 @@ namespace MoveIt.Games.Ring
             if (Application.targetFrameRate != fps) Application.targetFrameRate = fps;
         }
 
+        System.Action _toTitle;
         int _late, _frames;
         bool _halfPace;
 
         void Update()
         {
             KeepPace();
-            GameNavigation.HandleCommonKeys();
-            if (RemoteInput.BackNotBackspace)
-            {
-                // out of a bout to the title, out of the title home
-                if (Now != Shot.Title && !_lab) { GameAudio.Sfx("ui_back", 0.6f); Title(People); }
-                else if (UnityEngine.SceneManagement.SceneManager.GetActiveScene().name != "Menu") { GameNavigation.BackToMenu(); return; }
-            }
+            if (GameNavigation.HandleCommonKeys(Now != Shot.Title && !_lab, _toTitle ??= () => Title(People))) return;
             var kb = Keyboard.current;
             if (kb != null)
             {
@@ -415,7 +410,7 @@ namespace MoveIt.Games.Ring
                 GoOn();
             }
             // how far ahead the gloves are drawn, to compare on the TV (without a camera the arrows lean)
-            if ((Application.isMobilePlatform || Players[0].ByCamera) && RemoteInput.Up)
+            if (BuildKind.IsAdmin && (Application.isMobilePlatform || Players[0].ByCamera) && RemoteInput.Up)
             {
                 HandAhead.Next();
                 RingLog.Add($"{Fight.Time,8:0.00} the gloves look {HandAhead.Milliseconds} ms ahead");

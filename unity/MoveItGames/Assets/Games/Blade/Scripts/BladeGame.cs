@@ -168,16 +168,12 @@ namespace MoveIt.Games.Blade
             if (Application.targetFrameRate != fps) Application.targetFrameRate = fps;
         }
 
+        System.Action _toMenu;
+
         void Update()
         {
             KeepPace();
-            if (GameNavigation.HandleCommonKeys()) return;
-            if (RemoteInput.BackNotBackspace)
-            {
-                // out of a game into the menu, out of the menu home
-                if (Kind != BladeModeKind.Menu && !_lab) { BladeSounds.Play("pick", 0.5f, 0.8f); Open(BladeModeKind.Menu); }
-                else if (UnityEngine.SceneManagement.SceneManager.GetActiveScene().name != "Menu") { GameNavigation.BackToMenu(); return; }
-            }
+            if (GameNavigation.HandleCommonKeys(Kind != BladeModeKind.Menu && !_lab, _toMenu ??= () => Open(BladeModeKind.Menu))) return;
             var kb = Keyboard.current;
             if (kb != null)
             {
@@ -187,7 +183,7 @@ namespace MoveIt.Games.Blade
                 if (kb.hKey.wasPressedThisFrame) _details = !_details;
             }
             // how far ahead the sword is drawn, to compare on the TV (without a camera the arrow turns the guard)
-            if (Kind != BladeModeKind.Menu && (Application.isMobilePlatform || Players[0].Source == "camera") && RemoteInput.Up) HandAhead.Next();
+            if (BuildKind.IsAdmin && Kind != BladeModeKind.Menu && (Application.isMobilePlatform || Players[0].Source == "camera") && RemoteInput.Up) HandAhead.Next();
 
             float dt = Mathf.Min(Time.deltaTime, 0.1f);
             Clock += dt;

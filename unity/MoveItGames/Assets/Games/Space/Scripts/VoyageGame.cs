@@ -280,7 +280,6 @@ namespace MoveIt.Games.Space
         {
             KeepPace();
             if (GameNavigation.HandleCommonKeys()) return;
-            if (RemoteInput.BackNotBackspace) { GameNavigation.BackToMenu(); return; }
             float dt = Mathf.Min(Time.deltaTime, 0.05f);
             _time += dt;
             var motion = MotionSystem.Instance;

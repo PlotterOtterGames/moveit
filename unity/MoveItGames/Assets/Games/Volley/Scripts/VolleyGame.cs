@@ -256,7 +256,7 @@ namespace MoveIt.Games.Volley
         void Update()
         {
             KeepPace();
-            if (GameNavigation.HandleCommonKeys()) return;
+            if (GameNavigation.HandleCommonKeys(Current is not (Phase.Waiting or Phase.Results))) return;
             float dt = Mathf.Min(Time.deltaTime, 0.1f);
             _phaseTime += dt;
             var tracker = MotionSystem.Instance != null ? MotionSystem.Instance.Tracker : null;

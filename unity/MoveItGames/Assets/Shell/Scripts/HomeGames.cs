@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.IO;
 using MoveIt.Games;
 using UnityEngine;
 using static MoveIt.Games.CommonStrings;
@@ -97,35 +96,23 @@ namespace MoveIt.Shell
         }
     }
 
-    /// <summary>
-    /// Whether whoever holds the remote is the developer: in the editor and in every ordinary build (BoxBuild writes Resources/Home/build.txt: "admin"; a release build "family"). On a
-    /// family's box the shelf doesn't exist, unless a file "admin.on" lies beside the app's saves (put there over adb).
-    /// </summary>
+    /// <summary>Whether whoever holds the remote is the developer (<see cref="BuildKind"/>): on a family's box the shelf doesn't exist.</summary>
     public static class HomeAdmin
     {
         const string FamilyKey = "home.as_family";
-        static bool? _admin;
 
         public static bool IsAdmin
         {
-            get
-            {
-                if (_admin == null)
-                {
-                    var build = Resources.Load<TextAsset>("Home/build");
-                    _admin = Application.isEditor || build != null && build.text.Trim() == "admin" || File.Exists(Path.Combine(Application.persistentDataPath, "admin.on"));
-                }
-                return _admin.Value;
-            }
+            get => BuildKind.IsAdmin;
             set      // (tests see the screen as a family does)
             {
-                _admin = value;
+                BuildKind.IsAdmin = value;
                 HomeGames.LookAgain();
             }
         }
 
         /// <summary>Asks again what the build says.</summary>
-        public static void Forget() => _admin = null;
+        public static void Forget() => BuildKind.Forget();
 
         /// <summary>Game Pass games are locked for the developer too, to see what a family sees.</summary>
         public static bool AsFamily

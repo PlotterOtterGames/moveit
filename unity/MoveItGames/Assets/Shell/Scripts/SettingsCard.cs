@@ -12,17 +12,19 @@ namespace MoveIt.Shell
     /// </summary>
     public sealed class SettingsCard
     {
-        public enum Did { Nothing, Closed, OpenPass, Install, TestCamera }
+        public enum Did { Nothing, Closed, OpenPass, Install, TestCamera, OpenPhotos }
         public const string CameraTestScene = "MotionDebug";
         const int TapsNeeded = 7;
-        const float Wide = 1180f, RowHigh = 92f;
+        const float Wide = 1180f;
+        float RowHigh => AndroidShown ? 88f : 92f;
 
         public bool Open { get; private set; }
         public Item Focus { get; private set; }
         public bool AndroidShown { get; private set; }
         int _taps;
         float _age, _light = -1f;
-        int Count => AndroidShown ? 8 : 7;
+        int Count => AndroidShown ? 9 : 8;
+        int _photos;
 
         public void Show(Item focus)
         {
@@ -32,6 +34,7 @@ namespace MoveIt.Shell
             _taps = 0;
             _age = 0f;
             _light = -1f;
+            _photos = PhotosPanel.HowMany();
         }
 
         public void Close()
@@ -70,6 +73,8 @@ namespace MoveIt.Shell
                     if (!AndroidMotionService.NeedsPermission) return Did.TestCamera;
                     AndroidMotionService.RequestPermission();
                     break;
+                case Item.Photos:
+                    return Did.OpenPhotos;
                 case Item.Version:
                     if (TunduCloud.Update.state == "ready" && TunduCloud.InstallNow()) return Did.Install;
                     TunduCloud.CheckNow();
@@ -91,6 +96,7 @@ namespace MoveIt.Shell
             Item.Volume => T("Zëri", "Sound"),
             Item.Language => T("Gjuha", "Language"),
             Item.Camera => T("Kamera", "Camera"),
+            Item.Photos => T("Fotot", "Photos"),
             Item.Version => T("Versioni", "Version"),
             Item.Device => T("Pajisja", "Device"),
             _ => T("Cilësimet e Android-it", "Android settings"),
@@ -103,13 +109,14 @@ namespace MoveIt.Shell
             Item.Volume => HomeSheet.Volume,
             Item.Language => HomeSheet.Language,
             Item.Camera => HomeSheet.Camera,
+            Item.Photos => HomeSheet.Photo,
             Item.Version => HomeSheet.Version,
             Item.Device => HomeSheet.Device,
             _ => HomeSheet.Android,
         };
 
         /// <summary>What a row says on its right, and whether something is wrong with it.</summary>
-        static string Value(Item item, out bool wrong)
+        string Value(Item item, out bool wrong)
         {
             wrong = false;
             switch (item)
@@ -121,6 +128,8 @@ namespace MoveIt.Shell
                     return GamePassPanel.StatusText();
                 case Item.Camera:
                     return CameraValue(out wrong);
+                case Item.Photos:
+                    return _photos == 0 ? T("Asnjë", "None") : _photos.ToString();
                 case Item.Version:
                     return VersionValue(out wrong);
                 case Item.Device:
@@ -151,7 +160,7 @@ namespace MoveIt.Shell
             wrong = true;
             if (AndroidMotionService.NeedsPermission) return T("Lejo kamerën", "Allow the camera");
             if (android.state == "no-camera") return T("Lidhe kamerën në USB", "Plug the camera into USB");
-            if (motion == null || !motion.IsConnected) return android.state == "error" ? T("Nuk punon: fike dhe ndize kutinë", "Not working: switch the box off and on") : T("Nuk u gjet", "Not found");
+            if (motion == null || !motion.IsConnected) return android.state == "error" ? T("Nuk punon: lidhe përsëri", "Not working: plug it in again") : T("Nuk u gjet", "Not found");
             wrong = false;
             return HomeAdmin.IsAdmin ? $"{motion.Model}, {motion.ServiceFps:0} fps, {motion.InferenceMs:0} ms" : T("Punon", "Working");
         }
@@ -186,7 +195,7 @@ namespace MoveIt.Shell
                 {
                     string value = Value(item, out bool wrong);
                     float end = right;
-                    if (item is Item.Wifi or Item.GamePass or Item.Camera or Item.Version or Item.AndroidSettings)
+                    if (item is Item.Wifi or Item.GamePass or Item.Camera or Item.Photos or Item.Version or Item.AndroidSettings)
                     {
                         p.Pic(HomeSheet.Right, right - 12f, cy, on ? HomePaint.Night : HomePaint.A(HomePaint.Quiet, 0.55f), 0.36f);
                         end = right - 46f;

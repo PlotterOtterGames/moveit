@@ -49,7 +49,7 @@ namespace MoveIt.Games
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Init()
         {
-            if (Application.isEditor) return;
+            if (Application.isEditor || !BuildKind.IsAdmin) return;
             var go = new GameObject("PerfLab") { hideFlags = HideFlags.HideInHierarchy };
             UnityEngine.Object.DontDestroyOnLoad(go);
             go.AddComponent<Switcher>().Path = Path.Combine(Application.persistentDataPath, FileName);
@@ -196,6 +196,7 @@ namespace MoveIt.Games
                 BoxGraphics.CollectAfterMs = Number("collect", BoxGraphics.CollectAfterDefault);
                 BoxGraphics.ApplyCollect();
                 MoveIt.Motion.AndroidMotionService.SetCameraFrames(Text("yuv"));    // yuv=1 the camera's YUV, yuv=0 RGBA
+                MoveIt.Motion.AndroidMotionService.SetCameraGone(Flag("camgone", false));  // camgone=1: as if it had been pulled out
                 MoveIt.Motion.AndroidMotionService.SetCameraOff(Flag("camoff", false));  // camoff=1: no camera, no pose AI
                 MoveIt.Motion.CameraFeed.WidthOverride = (int)Number("video", 0f);  // the camera picture's width for the game
                 MoveIt.Motion.CameraFeed.CopyFrames = Text("feed") == "copy";        // the picture copied through the game

@@ -91,7 +91,7 @@ if [ -n "$GPU_MHZ" ]; then
     trap '$ADB shell "su 0 sh -c \"echo 200000000 > $GPU/min_freq; echo 700000000 > $GPU/max_freq; echo simple_ondemand > $GPU/governor\""' EXIT
     echo "GPU pinned: $($ADB shell cat $GPU/cur_freq)" >&2
 fi
-$ADB shell am start -n al.tundu.games/com.unity3d.player.UnityPlayerActivity > /dev/null
+$ADB shell am start -a android.intent.action.MAIN -c android.intent.category.HOME -n al.tundu.games/com.unity3d.player.UnityPlayerActivity > /dev/null
 [ "$WARMUP" -gt 0 ] && measure warmup "$WARMUP"
 for c in $CONFIGS; do measure "$c" "$SECONDS_EACH"; done
 $ADB shell "rm -f $F"

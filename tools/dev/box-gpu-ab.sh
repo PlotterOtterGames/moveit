@@ -45,7 +45,7 @@ if [ -n "$GPU_MHZ" ]; then
     $ADB shell "su 0 sh -c 'echo userspace > $GPU/governor; echo ${GPU_MHZ}000000 > $GPU/userspace/set_freq'"
     trap '$ADB shell "su 0 sh -c \"echo simple_ondemand > $GPU/governor\""; $ADB shell "rm -f $F"' EXIT
 fi
-$ADB shell am start -n al.tundu.games/com.unity3d.player.UnityPlayerActivity > /dev/null
+$ADB shell am start -a android.intent.action.MAIN -c android.intent.category.HOME -n al.tundu.games/com.unity3d.player.UnityPlayerActivity > /dev/null
 first=${1#*|}
 [ "$WARMUP" -gt 0 ] && measure warmup "$first" "$WARMUP"
 names=()

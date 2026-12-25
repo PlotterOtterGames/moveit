@@ -70,6 +70,12 @@ namespace MoveIt.EditorTools
                 worlds.GetArrayElementAtIndex(i).objectReferenceValue = all[i];
             }
             m.ApplyModifiedPropertiesWithoutUndo();
+            // the same sheet and letters for what the box shows over a game (SystemScreen)
+            const string systemPath = "Assets/Shell/Resources/Home/SystemKit.asset";
+            var system = AssetDatabase.LoadAssetAtPath<SystemKit>(systemPath);
+            if (system == null) AssetDatabase.CreateAsset(system = ScriptableObject.CreateInstance<SystemKit>(), systemPath);
+            system.kit = new HomeKit { sheet = Picture("home_ui"), shelf = Picture("home_ui"), font = AssetDatabase.LoadAssetAtPath<Font>("Assets/Shell/Resources/Home/TunduRounded.ttf") };
+            EditorUtility.SetDirty(system);
             EditorSceneManager.SaveScene(scene, MoveItSceneBuilder.MenuScenePath);
             AssetDatabase.SaveAssets();
             Debug.Log("[Home] scene built");

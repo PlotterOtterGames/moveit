@@ -243,7 +243,7 @@ namespace MoveIt.Games.Arcade
         void Update()
         {
             KeepPace();
-            if (GameNavigation.HandleCommonKeys()) return;
+            if (GameNavigation.HandleCommonKeys(Current == Phase.Riding)) return;
             float dt = Mathf.Min(Time.deltaTime, 0.1f);
             _phaseTime += dt;
             var tracker = MotionSystem.Instance != null ? MotionSystem.Instance.Tracker : null;

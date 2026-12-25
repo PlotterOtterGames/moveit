@@ -39,6 +39,7 @@ unity/MoveItGames/Assets/Plugins/Android/MoveItMotion.androidlib/src/main/assets
 unity/MoveItGames/Assets/Plugins/Android/MoveItMotion.androidlib/src/main/assets/*.rknn
 # tools/npu/build_native.py: the box shell test tool
 tools/npu/out/
+tools/motion-java-tests/out/
 
 # Blender art (art/): sources and scripts are committed; renders and backups are not
 art/**/previews/

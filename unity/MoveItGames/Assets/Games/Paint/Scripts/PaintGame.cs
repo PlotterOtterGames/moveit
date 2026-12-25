@@ -465,7 +465,7 @@ namespace MoveIt.Games.Paint
 
         void Update()
         {
-            if (GameNavigation.HandleCommonKeys()) return;
+            if (GameNavigation.HandleCommonKeys(StrokeCount > 0, counts: false)) return;
             float dt = Time.deltaTime;
             _guiWidth = Screen.width / (Screen.height / GameHud.Height);
             var body = MotionSystem.Instance != null ? MotionSystem.Instance.ActiveBody : null;

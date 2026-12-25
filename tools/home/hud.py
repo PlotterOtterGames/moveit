@@ -141,6 +141,20 @@ def signs():
     # a plug: the camera isn't in
     i = Ink(96).box(26, 34, 70, 62, 10).line([(38, 18), (38, 36)], T).line([(58, 18), (58, 36)], T).line([(48, 60), (48, 82)], T)
     o["Plug"] = i
+    # the pause card, the photos
+    o["Play"] = Ink(96).shape([(34, 24), (74, 48), (34, 72)], 255, 7)
+    i = Ink(96).arc(48, 49, 27, -8, 282, T + 1.5)                     # round clockwise, the arrow's head where it began
+    c, s = math.cos(math.radians(-72)), math.sin(math.radians(-72))
+    x, y = 48 + 27 * c, 49 + 27 * s
+    i.shape([(x - s * 21, y + c * 21), (x + c * 16, y + s * 16), (x - c * 16, y - s * 16)], 255, 2.5)
+    o["Again"] = i
+    i = Ink(96).shape([(48, 18), (82, 48), (14, 48)], 255, 5).box(23, 44, 73, 82, 7).box(40, 58, 56, 84, 5, 0)
+    o["House"] = i
+    i = Ink(96).frame(13, 21, 83, 75, 9, T).dot(33, 40, 6.5).shape([(24, 66), (43, 48), (52, 57), (61, 44), (74, 66)], 255, 2)
+    o["Photo"] = i
+    i = Ink(96).line([(20, 28), (76, 28)], T).line([(39, 18), (57, 18)], T).shape([(28, 38), (68, 38), (64, 82), (32, 82)], 255, 4)
+    i.line([(41, 48), (42, 72)], 6, 0).line([(55, 48), (54, 72)], 6, 0)
+    o["Trash"] = i
     return {k: v.done() for k, v in o.items()}
 
 

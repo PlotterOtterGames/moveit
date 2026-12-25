@@ -20,12 +20,15 @@ namespace MoveIt.Games
 
         public static string T(string sq, string en) => Albanian ? sq : en;
 
+        /// <summary>On a box there is a remote, no keyboard and no mouse.</summary>
+        static bool Remote => UnityEngine.Application.isMobilePlatform;
+
         public static string StepIn => T("Dil para kamerës, që të të shihet i gjithë trupi", "Step in front of the camera so your whole body is visible");
         public static string HoldStill => T("Qëndro drejt dhe mos lëviz…", "Stand straight and keep still…");
         public static string RaiseHands => T("Ngri të dy duart lart për të filluar", "Raise both hands to start");
-        public static string OrPressEnter => T("ose shtyp ENTER", "or press ENTER");
-        public static string PressEnter => T("Shtyp ENTER për të filluar", "Press ENTER to start");
-        public static string NoMotionService => T("Kamera nuk është aktive: luaj me tastierë", "Camera service not running: play with keyboard");
+        public static string OrPressEnter => Remote ? T("ose shtyp OK", "or press OK") : T("ose shtyp ENTER", "or press ENTER");
+        public static string PressEnter => Remote ? T("Shtyp OK për të filluar", "Press OK to start") : T("Shtyp ENTER për të filluar", "Press ENTER to start");
+        public static string NoMotionService => Remote ? T("Kamera nuk është gati", "The camera isn't ready") : T("Kamera nuk është aktive: luaj me tastierë", "Camera service not running: play with keyboard");
         public static string ComeBack => T("Kthehu para kamerës", "Come back in front of the camera");
         public static string StepBack => T("Bëj një hap pas", "Take a step back");
         public static string MoveLeft => T("Lëviz pak majtas", "Move a little to the left");

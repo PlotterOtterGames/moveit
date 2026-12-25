@@ -285,7 +285,7 @@ namespace MoveIt.Games.Dress
 
         void Update()
         {
-            if (GameNavigation.HandleCommonKeys()) return;
+            if (GameNavigation.HandleCommonKeys(CurrentMode != Mode.Mirror)) return;
             // the doll posing for nobody rests when nobody's there (BoxGraphics.MayRest)
             if (_doll && CurrentMode == Mode.Mirror) BoxGraphics.MayRest();
             float dt = Time.unscaledDeltaTime;

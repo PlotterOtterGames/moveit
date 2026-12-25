@@ -39,7 +39,7 @@ Write-Host "Installing $Apk ..." -ForegroundColor Cyan
 & $Adb -s $Device install -r -g $Apk | Out-Host   # -g: grant the camera permission up front
 & $Adb -s $Device shell am force-stop $Brand.androidPackage | Out-Null
 & $Adb -s $Device logcat -c | Out-Null
-& $Adb -s $Device shell am start -n $Activity | Out-Host
+& $Adb -s $Device shell am start -a android.intent.action.MAIN -c android.intent.category.HOME -n $Activity | Out-Host   # as the home screen, like a family's box
 
 if (-not $NoLogs) {
     Write-Host "Logs (Ctrl+C to stop): motion service + Unity" -ForegroundColor Cyan

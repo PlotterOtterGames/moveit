@@ -18,7 +18,7 @@ namespace MoveIt.Shell
     /// </summary>
     public sealed class MainMenu : MonoBehaviour
     {
-        public enum SettingsItem { Wifi, GamePass, Volume, Language, Camera, Version, Device, AndroidSettings }
+        public enum SettingsItem { Wifi, GamePass, Volume, Language, Camera, Photos, Version, Device, AndroidSettings }
         /// <summary>Where the remote is: on the row, or on one of the signs at the top.</summary>
         public enum Sign { None, Camera, Shelf, Settings }
 
@@ -31,6 +31,8 @@ namespace MoveIt.Shell
         const float IdleBeforeInstall = 600f;
         /// <summary>Into a game: the card comes at us so long, then the scene changes.</summary>
         const float PushSeconds = 0.55f;
+        /// <summary>Albania's, Kosovo's and North Macedonia's clock.</summary>
+        const string HomeZone = "Europe/Tirane";
 
         BodyInput _input;
         MotionDebugOverlay _mirror;
@@ -41,6 +43,10 @@ namespace MoveIt.Shell
         readonly SettingsCard _settings = new SettingsCard();
         readonly GamePassPanel _pass = new GamePassPanel();
         readonly ShelfPanel _shelf = new ShelfPanel();
+        readonly FirstStart _start = new FirstStart();
+        readonly PhotosPanel _photos = new PhotosPanel();
+        HomePaint _over;
+        bool _asksFirst;
         readonly List<HomeGame> _shown = new List<HomeGame>(HomeGames.Row);
         float _lastActivity;
         bool _installing;
@@ -50,7 +56,7 @@ namespace MoveIt.Shell
         /// <summary>Until when (unscaled time) the "just started" install moment lasts; once per app start, not after each game.</summary>
         static float _startupInstallUntil = -1f;
         static bool _appStarted;
-        /// <summary>The box starts without its film (tests, measuring).</summary>
+        /// <summary>The box starts without its film and its first questions (tests, measuring).</summary>
         public static bool NoIntro;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
@@ -77,6 +83,8 @@ namespace MoveIt.Shell
         /// <summary>The Game Pass code screen (tests read its focus and code).</summary>
         public GamePassPanel GamePass => _pass;
         public ShelfPanel Shelf => _shelf;
+        public FirstStart First => _start;
+        public PhotosPanel Photos => _photos;
         public bool Launching => _launching != null;
         /// <summary>What the pill under the row says (tests).</summary>
         public string PillText => _pillText;
@@ -84,7 +92,7 @@ namespace MoveIt.Shell
         /// <summary>How white the logo in its corner is (below 0: not drawn yet; tests).</summary>
         public float LogoWhite => _white[0];
 
-        bool PanelOpen => _settings.Open || _pass.Open || _shelf.Open;
+        bool PanelOpen => _settings.Open || _pass.Open || _shelf.Open || _start.Open || _photos.Open;
 
         void Start()
         {
@@ -103,6 +111,7 @@ namespace MoveIt.Shell
             _stage = new HomeStage(kit, cam);
             _back = new HomePaint(kit);
             _front = new HomePaint(kit);
+            _over = new HomePaint(kit);
             TunduCloud.SetBusy(false);
             TunduCloud.MarkHealthy();
             _lastActivity = Time.unscaledTime;
@@ -115,6 +124,8 @@ namespace MoveIt.Shell
             {
                 _appStarted = true;
                 _startupInstallUntil = Time.unscaledTime + 60f;
+                AndroidDevice.SetTimeZoneOnce(HomeZone);
+                _asksFirst = !NoIntro && FirstStart.Needed;
                 if (!NoIntro) _intro.Start(_stage);
             }
             if (_intro.Running) GameAudio.StopMusic(0.05f);
@@ -128,6 +139,9 @@ namespace MoveIt.Shell
         void OnDestroy()
         {
             _pass.Close();
+            _start.Close();
+            _photos.Dispose();
+            _over?.Dispose();
             _stage?.Dispose();
             _back?.Dispose();
             _front?.Dispose();
@@ -162,6 +176,24 @@ namespace MoveIt.Shell
                 return;
             }
             if (_launching != null) return;
+            if (_asksFirst)
+            {
+                _asksFirst = false;
+                _start.Show(_input);
+            }
+            if (HomeButton.Take()) CloseAll();
+            if (_start.Open)
+            {
+                _start.Update(dt);
+                if (!_start.Open) ForgetLane();
+                return;
+            }
+            if (_photos.Open)
+            {
+                _photos.Update();
+                if (!_photos.Open) _settings.Show(SettingsItem.Photos);
+                return;
+            }
             if (_pass.Open)
             {
                 _pass.Update();
@@ -172,6 +204,21 @@ namespace MoveIt.Shell
             if (_settings.Open) UpdateSettings();
             else if (_shelf.Open) UpdateShelf();
             else UpdateHome();
+        }
+
+        /// <summary>The remote's Home on the home screen: the row again, whatever was open (not the first questions: they have a "later").</summary>
+        void CloseAll()
+        {
+            if (!PanelOpen && Top == Sign.None) return;
+            if (_start.Open && FirstStart.Needed) return;
+            GameAudio.Sfx("ui_back", vary: 0f);
+            _pass.Close();
+            _settings.Close();
+            _shelf.Close();
+            _start.Close();
+            _photos.Close();
+            Top = Sign.None;
+            ForgetLane();
         }
 
         // ---------- Game Pass and updates ----------
@@ -356,7 +403,13 @@ namespace MoveIt.Shell
                     break;
                 case SettingsCard.Did.TestCamera:
                     _settings.Close();
-                    Launch(SettingsCard.CameraTestScene);
+                    // (a family sees where the camera goes and its picture, the developer the pose AI's numbers)
+                    if (HomeAdmin.IsAdmin) Launch(SettingsCard.CameraTestScene);
+                    else _start.ShowCamera(_input);
+                    break;
+                case SettingsCard.Did.OpenPhotos:
+                    _settings.Close();
+                    _photos.Show();
                     break;
                 case SettingsCard.Did.Closed:
                     ForgetLane();
@@ -416,7 +469,15 @@ namespace MoveIt.Shell
             else if (_pass.Open) _pass.Draw(_front, w, dt);
             else if (_settings.Open) _settings.Draw(_front, w, dt);
             else if (_shelf.Open) _shelf.Draw(_front, w, dt);
+            else if (_start.Open) _start.Draw(_front, w, dt);
+            else if (_photos.Open) _photos.Draw(_front, w, dt);
             _front.End();
+            if (_installing || _pass.Open || _settings.Open || _shelf.Open || !_start.Open && !_photos.Open) return;
+            // what isn't on the sheet: the camera's picture, the photos
+            _over.Begin();
+            if (_start.Open) _start.DrawPicture(_over);
+            else _photos.DrawPictures(w);
+            _over.End();
         }
 
         /// <summary>How white each thing at the top is (the logo, the clock, the signs): dark on a bright world, white on a dark one; it changes as the next world's window comes over it.</summary>
@@ -448,13 +509,18 @@ namespace MoveIt.Shell
         }
 
         string _clock;
-        float _clockAt = -10f, _cameraPulse;
+        float _clockAt = -10f, _zoneAt = -20f;
 
         /// <summary>The time, and the signs one can go to; what is wrong shows only while it is wrong.</summary>
         void DrawSigns(float w, float dt)
         {
             if (_clock == null || Time.unscaledTime - _clockAt >= 1f || Time.unscaledTime < _clockAt)
             {
+                if (Time.unscaledTime - _zoneAt > 30f)
+                {
+                    _zoneAt = Time.unscaledTime;
+                    TimeZoneInfo.ClearCachedData();      // (the zone may have been set since)
+                }
                 _clock = DateTime.Now.ToString("HH:mm");
                 _clockAt = Time.unscaledTime;
             }

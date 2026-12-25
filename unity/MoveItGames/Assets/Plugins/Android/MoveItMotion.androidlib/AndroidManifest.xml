@@ -5,4 +5,8 @@
     <!-- Boxes use an external USB camera; phones and emulators any camera. None is strictly required to install. -->
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-feature android:name="android.hardware.camera.external" android:required="false" />
+    <application>
+        <!-- Never two Unity engines in one process (OneEngine.java). -->
+        <provider android:name="al.moveit.motion.OneEngine" android:authorities="${applicationId}.oneengine" android:exported="false" />
+    </application>
 </manifest>
