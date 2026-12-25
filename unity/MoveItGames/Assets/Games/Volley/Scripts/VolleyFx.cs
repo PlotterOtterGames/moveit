@@ -1,299 +1,276 @@
 using System.Collections.Generic;
-using MoveIt.Games.Tennis;
 using UnityEngine;
 using UnityEngine.Rendering;
 
 namespace MoveIt.Games.Volley
 {
     /// <summary>
-    /// Volejboll!'s shadows and effects, Tenis!'s (<see cref="TennisFx"/>: next to nothing for the TV box's GPU, no
-    /// real-time shadows) on sand:
-    /// <list type="bullet">
-    /// <item><b>Sun shadows</b>: every toy's, stretched away from the sun as tall as it stands (a jump lifts it off its
-    /// shadow), a darker one where its feet touch the sand, and <b>the ball's</b>, bigger and fainter the higher it flies:
-    /// on the sand it shows where the ball will come down. One mesh rebuilt every frame (one draw call), the shadow atlas
-    /// drawn in code (<see cref="TennisArt.ShadowAtlas"/>).</item>
-    /// <item><b>Particles</b> (one system each): stars at a touch (more, bigger and orange for a spike), a splash of sand
-    /// and a scuff ring where the ball comes down, sand kicked up by a toy setting off, landing from a jump or diving,
-    /// confetti for a won match.</item>
-    /// <item><b>The ball's glow</b>, a soft additive halo, warm after a spike.</item>
-    /// </list>
+    /// What flies about: sand under running feet and where the ball comes down (it leaves its mark), a short white burst where a hand meets the ball, the streak behind a
+    /// smash, paper for whoever wins; and the ball's own shade on the sand right under it, which is how one sees where it is. All of it coloured triangles in one mesh made
+    /// anew every frame: one draw. Its clock is the match's: a slow moment holds it in the air.
     /// </summary>
-    public sealed class VolleyFx : MonoBehaviour
+    public sealed class VolleyFx
     {
-        Vector3 _sun = new Vector3(-0.321f, -0.766f, 0.557f);
-        Vector2 _slant;
-        Mesh _mesh;
-        readonly List<Vector3> _v = new List<Vector3>();
-        readonly List<Vector2> _uv = new List<Vector2>();
-        readonly List<Color> _c = new List<Color>();
-        readonly List<int> _t = new List<int>();
-        ParticleSystem _stars, _sand, _rings, _confetti;
-        Transform _glow;
-        MaterialPropertyBlock _glowBlock;
+        enum Shape { Puff, Grain, Ring, Ray, Paper, Mark }
 
-        /// <summary>A shadow on warm sand: a deep warm brown.</summary>
-        static readonly Color ShadowColour = new Color(0.28f, 0.17f, 0.07f, 1f);
-
-        public static VolleyFx Create(Material shadow, Material spark, Material dot, Material additiveDot, Vector3 sunDirection)
+        struct Bit
         {
-            var go = new GameObject("Volley fx");
-            var fx = go.AddComponent<VolleyFx>();
-            fx.Build(shadow, spark, dot, additiveDot, sunDirection);
-            return fx;
+            public Shape Shape;
+            public Vector3 At, Go;
+            public float Age, Life, Size, Angle, Pull;
+            public Color Colour;
+            public int Seed;
         }
 
-        void Build(Material shadow, Material spark, Material dot, Material additiveDot, Vector3 sunDirection)
-        {
-            _sun = sunDirection;
-            float down = Mathf.Max(0.2f, -_sun.y);
-            _slant = new Vector2(_sun.x, _sun.z) / down;
+        readonly Mesh _mesh;
+        readonly Renderer _renderer;
+        readonly List<Vector3> _at = new List<Vector3>(2048);
+        readonly List<Color32> _colours = new List<Color32>(2048);
+        readonly List<Vector2> _glow = new List<Vector2>(2048);
+        readonly List<ushort> _corners = new List<ushort>(4096);
+        readonly List<Bit> _bits = new List<Bit>(256);
+        readonly List<(Vector3 at, float age)> _way = new List<(Vector3, float)>(24);
+        float _streak, _streakTo;
+        Color _streakColour = Color.white;
+        int _seed;
+        Vector3 _right, _up, _eye;
 
-            _mesh = new Mesh { name = "Volley shadows" };
+        static readonly Color Sand = new Color(0.98f, 0.86f, 0.64f), SandDark = new Color(0.80f, 0.62f, 0.42f);
+
+        public VolleyFx(Transform parent, Material material)
+        {
+            _mesh = new Mesh { name = "Effects", indexFormat = IndexFormat.UInt16 };
             _mesh.MarkDynamic();
-            var shadows = new GameObject("Shadows");
-            shadows.transform.SetParent(transform, false);
-            shadows.AddComponent<MeshFilter>().sharedMesh = _mesh;
-            var r = shadows.AddComponent<MeshRenderer>();
-            r.sharedMaterial = shadow;
-            r.shadowCastingMode = ShadowCastingMode.Off;
-            r.receiveShadows = false;
-            r.lightProbeUsage = LightProbeUsage.Off;
-            r.reflectionProbeUsage = ReflectionProbeUsage.Off;
-
-            _stars = Particles("Touch stars", spark, 64, gravity: 0f, drag: 3.5f);
-            _sand = Particles("Sand", dot, 140, gravity: 7f, drag: 0.5f);
-            _rings = Particles("Scuff rings", dot, 12, gravity: 0f, drag: 0f, flat: true);
-            _confetti = Particles("Confetti", spark, 180, gravity: 2.2f, drag: 1.2f);
-
-            _glowBlock = new MaterialPropertyBlock();
-            var glow = new GameObject("Ball glow");
-            glow.transform.SetParent(transform, false);
-            glow.AddComponent<MeshFilter>().sharedMesh = PartMesh.Primitive(PrimitiveType.Quad);
-            var gr = glow.AddComponent<MeshRenderer>();
-            gr.sharedMaterial = additiveDot;
-            gr.shadowCastingMode = ShadowCastingMode.Off;
-            gr.receiveShadows = false;
-            _glow = glow.transform;
+            var go = new GameObject("Effects");
+            go.transform.SetParent(parent, false);
+            go.AddComponent<MeshFilter>().sharedMesh = _mesh;
+            _renderer = go.AddComponent<MeshRenderer>();
+            _renderer.sharedMaterial = material;
+            VolleyKit.Plain(_renderer);
         }
 
-        ParticleSystem Particles(string name, Material material, int max, float gravity, float drag, bool flat = false)
+        public void Destroy() => Object.Destroy(_mesh);
+        public void Clear() { _bits.Clear(); _way.Clear(); _streak = _streakTo = 0f; }
+        public int Flying => _bits.Count;
+
+        static float R(float a, float b) => Random.Range(a, b);
+        void Add(Shape shape, Vector3 at, Vector3 go, float life, float size, Color colour, float angle = 0f, float pull = 0f, float wait = 0f) =>
+            _bits.Add(new Bit { Shape = shape, At = at, Go = go, Life = life, Size = size, Colour = colour, Angle = angle, Pull = pull, Age = -wait, Seed = ++_seed });
+
+        // ---- what happens (places as drawn)
+
+        /// <summary>A hand meets the ball: a few short rays, more of it for a hard one.</summary>
+        public void Touch(Vector3 at, float hard)
         {
-            var go = new GameObject(name);
-            go.transform.SetParent(transform, false);
-            var ps = go.AddComponent<ParticleSystem>();
-            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
-            var main = ps.main;
-            main.playOnAwake = false;
-            main.loop = true;
-            main.maxParticles = max;
-            main.simulationSpace = ParticleSystemSimulationSpace.World;
-            main.gravityModifier = gravity / 9.81f;
-            main.startLifetime = 0.5f;
-            main.startSpeed = 0f;
-            main.startSize = 0.2f;
-            main.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
-            var emission = ps.emission;
-            emission.enabled = false;
-            var shape = ps.shape;
-            shape.enabled = false;
-            var limit = ps.limitVelocityOverLifetime;
-            if (drag > 0f)
-            {
-                limit.enabled = true;
-                limit.drag = drag;
-                limit.limit = 1000f;
-            }
-            var colour = ps.colorOverLifetime;
-            colour.enabled = true;
-            var fade = new Gradient();
-            fade.SetKeys(new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
-                         new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(1f, 0.55f), new GradientAlphaKey(0f, 1f) });
-            colour.color = fade;
-            var size = ps.sizeOverLifetime;
-            size.enabled = true;
-            size.size = new ParticleSystem.MinMaxCurve(1f, flat ? AnimationCurve.Linear(0f, 0.5f, 1f, 1.7f) : AnimationCurve.Linear(0f, 1f, 1f, 0.4f));
-            var rotation = ps.rotationOverLifetime;
-            rotation.enabled = !flat;
-            rotation.z = new ParticleSystem.MinMaxCurve(-6f, 6f);
-            var r = ps.GetComponent<ParticleSystemRenderer>();
-            r.sharedMaterial = material;
-            r.renderMode = flat ? ParticleSystemRenderMode.HorizontalBillboard : ParticleSystemRenderMode.Billboard;
-            r.shadowCastingMode = ShadowCastingMode.Off;
-            r.receiveShadows = false;
-            r.sortMode = ParticleSystemSortMode.None;
-            ps.Play();
-            return ps;
+            if (hard < 0.3f) return;
+            Add(Shape.Ring, at, Vector3.zero, 0.18f + 0.08f * hard, 0.30f + 0.34f * hard, Color.white);
+            int n = 7;
+            for (int i = 0; i < n; i++) Add(Shape.Ray, at, Vector3.zero, 0.13f + 0.07f * hard, 0.24f + 0.26f * hard, Color.white, 360f / n * i + R(-14f, 14f));
         }
 
-        // ------------------------------------------------------------------------------------------------ shadows
-
-        /// <summary>This frame's moving shadows: each toy's (feet, body) and the ball's.</summary>
-        public void UpdateShadows(IReadOnlyList<VolleyPlayerView> views, Vector3? ball, float ballSize)
+        /// <summary>The ball comes down in the sand.</summary>
+        public void Land(Vector3 at, Vector3 velocity)
         {
-            _v.Clear();
-            _uv.Clear();
-            _c.Clear();
-            _t.Clear();
-            foreach (var view in views)
-            {
-                if (view == null || !view.isActiveAndEnabled) continue;
-                var feet = view.FeetWorld;
-                var head = view.HeadWorld;
-                float lift = Mathf.Clamp01(Mathf.Max(0f, feet.y) * 1.6f);
-                var ground = new Vector2(feet.x, feet.z);
-                var top = Fall(head);
-                var along = top - Fall(new Vector3(feet.x, Mathf.Max(0f, feet.y), feet.z));
-                float length = along.magnitude;
-                var dir = length > 1e-3f ? along / length : _slant.normalized;
-                var start = Fall(new Vector3(feet.x, Mathf.Max(0f, feet.y), feet.z));
-                const float width = 0.62f;
-                Quad(start - dir * (width * 0.35f), top + dir * (width * 0.45f), width, Atlas.Body, 0.5f * (1f - 0.45f * lift));
-                Quad(ground - dir * 0.2f, ground + dir * 0.24f, 0.55f, Atlas.Blob, 0.42f * (1f - lift));
-            }
-            if (ball.HasValue)
-            {
-                var b = ball.Value;
-                float h = Mathf.Max(0f, b.y);
-                // straight below the ball (where it will come down), and the sun's slanted one, softer
-                var below = new Vector2(b.x, b.z);
-                float size = ballSize * 1.3f + h * 0.06f;
-                Quad(below - Vector2.up * size * 0.5f, below + Vector2.up * size * 0.5f, size, Atlas.Blob, Mathf.Lerp(0.5f, 0.22f, h / 5f));
-                var at = Fall(b);
-                var d = _slant.normalized;
-                Quad(at - d * size * 0.6f, at + d * size * 0.6f, size, Atlas.Blob, Mathf.Lerp(0.3f, 0.08f, h / 5f));
-            }
-            _mesh.Clear();
-            _mesh.SetVertices(_v);
-            _mesh.SetUVs(0, _uv);
-            _mesh.SetColors(_c);
-            _mesh.SetTriangles(_t, 0, false);
-            _mesh.bounds = new Bounds(Vector3.zero, new Vector3(80f, 2f, 80f));
-        }
-
-        Vector2 Fall(Vector3 p)
-        {
-            float h = Mathf.Max(0f, p.y);
-            return new Vector2(p.x + _slant.x * h, p.z + _slant.y * h);
-        }
-
-        enum Atlas { Solid, Blob, Body }
-
-        static Vector2 Cell(Atlas cell) => cell switch
-        {
-            Atlas.Solid => new Vector2(0f, 1f / 3f),
-            Atlas.Blob => new Vector2(1f / 3f, 2f / 3f),
-            _ => new Vector2(2f / 3f, 1f),
-        };
-
-        void Quad(Vector2 a, Vector2 b, float width, Atlas cell, float alpha)
-        {
-            if (alpha <= 0.01f) return;
-            var d = b - a;
-            float len = d.magnitude;
-            if (len < 1e-4f) return;
-            var side = new Vector2(-d.y, d.x) / len * (width * 0.5f);
-            int i = _v.Count;
-            const float y = 0.025f;
-            _v.Add(new Vector3(a.x - side.x, y, a.y - side.y));
-            _v.Add(new Vector3(a.x + side.x, y, a.y + side.y));
-            _v.Add(new Vector3(b.x + side.x, y, b.y + side.y));
-            _v.Add(new Vector3(b.x - side.x, y, b.y - side.y));
-            var u = Cell(cell);
-            _uv.Add(new Vector2(u.x, 0f));
-            _uv.Add(new Vector2(u.y, 0f));
-            _uv.Add(new Vector2(u.y, 1f));
-            _uv.Add(new Vector2(u.x, 1f));
-            var c = ShadowColour;
-            c.a = alpha;
-            for (int k = 0; k < 4; k++) _c.Add(c);
-            _t.Add(i);
-            _t.Add(i + 2);
-            _t.Add(i + 1);
-            _t.Add(i);
-            _t.Add(i + 3);
-            _t.Add(i + 2);
-        }
-
-        // ------------------------------------------------------------------------------------------------ the glow
-
-        public void UpdateGlow(Vector3? ball, Camera cam, float ballSize, Color colour, float strength)
-        {
-            bool show = ball.HasValue && cam != null && strength > 0.01f;
-            if (_glow.gameObject.activeSelf != show) _glow.gameObject.SetActive(show);
-            if (!show) return;
-            _glow.SetPositionAndRotation(ball.Value, cam.transform.rotation);
-            _glow.localScale = Vector3.one * (ballSize * (2.2f + 1.2f * strength));
-            colour.a = 0.28f + 0.32f * strength;
-            _glowBlock.SetColor("_BaseColor", colour);
-            _glow.GetComponent<Renderer>().SetPropertyBlock(_glowBlock);
-        }
-
-        // ------------------------------------------------------------------------------------------------ bursts
-
-        /// <summary>A touch: stars from the ball (a spike: more, bigger, warmer).</summary>
-        public void Touch(Vector3 at, bool power, Color colour)
-        {
-            int n = power ? 16 : 7;
+            at.y = 0f;
+            float hard = Mathf.InverseLerp(2f, 16f, velocity.magnitude);
+            var on = new Vector3(velocity.x, 0f, velocity.z) * 0.10f;
+            Add(Shape.Mark, at + Vector3.up * 0.018f, Vector3.zero, 14f, 0.20f + 0.08f * hard, SandDark);
+            int n = 8 + Mathf.RoundToInt(14f * hard);
             for (int i = 0; i < n; i++)
             {
-                var v = Random.onUnitSphere * Random.Range(2.5f, power ? 6.5f : 4f);
-                Emit(_stars, at, v, Random.Range(0.12f, power ? 0.32f : 0.2f), Color.Lerp(colour, Color.white, Random.value * 0.4f), Random.Range(0.25f, 0.45f));
+                float a = 6.283f * i / n + R(-0.2f, 0.2f), s = R(0.5f, 1.3f) * (0.7f + 1.1f * hard);
+                Add(Shape.Grain, at + Vector3.up * 0.04f, new Vector3(Mathf.Cos(a) * s, R(1.3f, 3.0f) * (0.6f + 0.7f * hard), Mathf.Sin(a) * s) + on, R(0.35f, 0.6f), R(0.014f, 0.030f), i % 3 == 0 ? SandDark : Sand, pull: 9f);
             }
-        }
-
-        /// <summary>The ball came down: a scuff ring and a splash of sand (red-tinged ring when it's out), as big as it was
-        /// fast.</summary>
-        public void Land(Vector3 at, bool inside, float speed)
-        {
-            var ground = new Vector3(at.x, 0.03f, at.z);
-            Emit(_rings, ground, Vector3.zero, 0.7f + speed * 0.02f, inside ? new Color(1f, 0.95f, 0.85f, 0.6f) : new Color(1f, 0.45f, 0.38f, 0.85f), 0.5f);
-            int n = Mathf.Clamp(Mathf.RoundToInt(6f + speed * 0.6f), 6, 16);
-            for (int i = 0; i < n; i++)
+            for (int i = 0; i < 6; i++)
             {
-                var v = new Vector3(Random.Range(-1.6f, 1.6f), Random.Range(1.8f, 3.6f), Random.Range(-1.6f, 1.6f));
-                Emit(_sand, ground, v, Random.Range(0.06f, 0.13f), Sand(), Random.Range(0.4f, 0.65f));
+                float a = 6.283f * i / 6 + R(-0.4f, 0.4f);
+                Add(Shape.Puff, at + Vector3.up * 0.05f, new Vector3(Mathf.Cos(a), R(0.35f, 0.8f), Mathf.Sin(a)) * R(0.4f, 0.9f) + on * 0.6f, R(0.35f, 0.6f), R(0.09f, 0.16f) * (0.7f + 0.6f * hard), Sand);
             }
         }
 
-        /// <summary>Sand kicked up at a toy's feet: setting off, landing from a jump, a dive (<paramref name="amount"/>).</summary>
-        public void Kick(Vector3 feet, Vector3 velocity, float amount = 1f)
+        /// <summary>Feet dig in, a jump lands, a dive slides.</summary>
+        public void Kick(Vector3 at, Vector3 way, float much)
         {
-            var back = velocity.sqrMagnitude > 1e-4f ? -velocity.normalized : Vector3.zero;
-            int n = Mathf.RoundToInt(3f + 5f * amount);
+            at.y = 0.02f;
+            int n = 3 + Mathf.RoundToInt(6f * much);
             for (int i = 0; i < n; i++)
-            {
-                var v = back * Random.Range(0.5f, 1.5f) + new Vector3(Random.Range(-0.7f, 0.7f), Random.Range(0.9f, 1.9f) * Mathf.Max(0.6f, amount), Random.Range(-0.7f, 0.7f));
-                Emit(_sand, new Vector3(feet.x, 0.05f, feet.z), v, Random.Range(0.05f, 0.1f), Sand(), Random.Range(0.3f, 0.5f));
-            }
+                Add(Shape.Grain, at + new Vector3(R(-0.1f, 0.1f), 0f, R(-0.1f, 0.1f)), way * R(0.3f, 0.9f) + new Vector3(R(-0.7f, 0.7f), R(0.7f, 1.7f), R(-0.7f, 0.7f)) * (0.5f + 0.6f * much), R(0.25f, 0.5f), R(0.011f, 0.022f), i % 2 == 0 ? SandDark : Sand, pull: 9f);
+            for (int i = 0; i < 1 + n / 3; i++)
+                Add(Shape.Puff, at + new Vector3(R(-0.12f, 0.12f), 0.03f, R(-0.12f, 0.12f)), way * R(0.1f, 0.4f) + new Vector3(R(-0.4f, 0.4f), R(0.15f, 0.4f), R(-0.4f, 0.4f)), R(0.3f, 0.5f), R(0.05f, 0.10f) * (0.7f + 0.5f * much), Sand);
         }
 
-        /// <summary>A won match (or the tournament): confetti in the brand's colours over <paramref name="over"/>.</summary>
-        public void Confetti(Vector3 over, int count = 90)
+        static readonly Color[] Papers = { new Color(0.95f, 0.34f, 0.29f), new Color(1f, 0.76f, 0.20f), new Color(0.20f, 0.52f, 0.92f), new Color(0.20f, 0.72f, 0.66f), Color.white };
+        public void Confetti(Vector3 middle, float wide, int count)
         {
-            Color[] colours = { SportHud.Sun, SportHud.Coral, SportHud.Sky, SportHud.Grape, SportHud.Leaf, Color.white };
             for (int i = 0; i < count; i++)
+                Add(Shape.Paper, middle + new Vector3(R(-wide, wide), R(0f, 2.2f), R(-wide, wide) * 0.6f), new Vector3(R(-0.4f, 0.4f), R(-0.95f, -0.5f), R(-0.4f, 0.4f)), R(3f, 5f), R(0.028f, 0.050f), Papers[i % Papers.Length], R(0f, 360f));
+        }
+
+        /// <summary>From here on the ball leaves a streak (a smash 1, nothing 0).</summary>
+        public void Streak(float much, Color colour) { _streakTo = much; _streakColour = colour; }
+
+        // ---- drawn
+
+        public void Step(float dt, Vector3? ball, Camera camera)
+        {
+            var t = camera.transform;
+            _eye = t.position; _right = t.right; _up = t.up;
+            _streak = Mathf.MoveTowards(_streak, _streakTo, dt * (_streakTo > _streak ? 20f : 4f));
+            for (int i = _bits.Count - 1; i >= 0; i--)
             {
-                var p = over + new Vector3(Random.Range(-5f, 5f), Random.Range(3f, 6f), Random.Range(-3f, 3f));
-                var v = new Vector3(Random.Range(-1.5f, 1.5f), Random.Range(-0.5f, 2.5f), Random.Range(-1.5f, 1.5f));
-                Emit(_confetti, p, v, Random.Range(0.12f, 0.22f), colours[Random.Range(0, colours.Length)], Random.Range(2.2f, 3.4f));
+                var b = _bits[i];
+                b.Age += dt;
+                if (b.Age >= b.Life) { _bits.RemoveAt(i); continue; }
+                if (b.Age > 0f)
+                {
+                    b.Go.y -= b.Pull * dt;
+                    if (b.Shape == Shape.Puff) b.Go *= Mathf.Exp(-dt * 3.2f);
+                    b.At += b.Go * dt;
+                    if (b.Shape == Shape.Grain && b.At.y < 0.012f) { b.At.y = 0.012f; b.Go = Vector3.zero; b.Pull = 0f; }
+                    if (b.Shape == Shape.Paper && b.At.y < 0.02f) { b.At.y = 0.02f; b.Go = Vector3.zero; }
+                }
+                _bits[i] = b;
+            }
+            for (int i = _way.Count - 1; i >= 0; i--)
+            {
+                var w = _way[i];
+                w.age += dt;
+                if (w.age > StreakSeconds) _way.RemoveAt(i); else _way[i] = w;
+            }
+            if (ball.HasValue && (_way.Count == 0 || (ball.Value - _way[_way.Count - 1].at).sqrMagnitude > 0.0004f))
+            {
+                if (_way.Count > 0 && (ball.Value - _way[_way.Count - 1].at).sqrMagnitude > 9f) _way.Clear();
+                _way.Add((ball.Value, 0f));
+            }
+            _at.Clear(); _colours.Clear(); _glow.Clear(); _corners.Clear();
+            if (ball.HasValue) Shade(ball.Value);
+            foreach (var b in _bits) if (b.Shape == Shape.Mark) Draw(b);
+            if (_streak > 0.02f) Ribbon();
+            foreach (var b in _bits) if (b.Shape != Shape.Mark && b.Age >= 0f && _at.Count < 60000) Draw(b);
+            bool any = _corners.Count > 0;
+            if (_renderer.enabled != any) _renderer.enabled = any;
+            if (!any) return;
+            _mesh.Clear();
+            _mesh.SetVertices(_at);
+            _mesh.SetColors(_colours);
+            _mesh.SetUVs(0, _glow);
+            _mesh.SetTriangles(_corners, 0, false);
+            _mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 2000f);
+        }
+        const float StreakSeconds = 0.16f;
+
+        int Corner(Vector3 at, Color c, float alpha, float glow = 0f)
+        {
+            c.a = Mathf.Clamp01(alpha);
+            _at.Add(at); _colours.Add(c); _glow.Add(new Vector2(glow, 0f));
+            return _at.Count - 1;
+        }
+        void Tri(int a, int b, int c) { _corners.Add((ushort)a); _corners.Add((ushort)b); _corners.Add((ushort)c); }
+        void Quad(int a, int b, int c, int d) { Tri(a, b, c); Tri(a, c, d); }
+
+        /// <summary>Right under the ball: small and dark when it's low, wide and faint when it's high.</summary>
+        void Shade(Vector3 ball)
+        {
+            if (ball.y < 0f || Mathf.Abs(ball.z) > 14f) return;
+            float high = Mathf.Clamp01(ball.y / 4.5f), r = VolleyBall.Radius * Mathf.Lerp(1.05f, 1.9f, high), a = Mathf.Lerp(0.62f, 0.30f, high);
+            Disc(new Vector3(ball.x, 0.024f, ball.z), Vector3.right, Vector3.forward, r, new Color(0.30f, 0.20f, 0.26f), a, 0.62f, 20);
+        }
+
+        void Disc(Vector3 at, Vector3 x, Vector3 y, float r, Color c, float a, float solid, int n)
+        {
+            int m = Corner(at, c, a), first = _at.Count;
+            for (int i = 0; i < n; i++)
+            {
+                float q = 6.2832f * i / n;
+                var d = (x * Mathf.Cos(q) + y * Mathf.Sin(q)) * r;
+                Corner(at + d * solid, c, a); Corner(at + d, c, 0f);
+            }
+            for (int i = 0; i < n; i++)
+            {
+                int p = first + 2 * i, q = first + 2 * ((i + 1) % n);
+                Tri(m, p, q); Quad(p, p + 1, q + 1, q);
             }
         }
 
-        static Color Sand() => Color.Lerp(new Color(0.86f, 0.74f, 0.52f), new Color(0.98f, 0.9f, 0.72f), Random.value);
-
-        static void Emit(ParticleSystem ps, Vector3 at, Vector3 velocity, float size, Color colour, float life)
+        void Ribbon()
         {
-            var e = new ParticleSystem.EmitParams
+            int last = -1;
+            for (int i = 0; i < _way.Count; i++)
             {
-                position = at, velocity = velocity, startSize = size, startColor = colour, startLifetime = life, applyShapeToPosition = false,
-            };
-            ps.Emit(e, 1);
+                var (at, age) = _way[i];
+                var d = i + 1 < _way.Count ? _way[i + 1].at - at : i > 0 ? at - _way[i - 1].at : Vector3.right;
+                var side = Vector3.Cross(d, _eye - at).normalized;
+                float left = 1f - age / StreakSeconds, w = VolleyBall.Radius * 0.92f * (0.35f + 0.65f * left), a = 0.62f * left * _streak;
+                int row = Corner(at + side * w, _streakColour, 0f, 0.3f);
+                Corner(at + side * w * 0.55f, _streakColour, a, 0.3f); Corner(at - side * w * 0.55f, _streakColour, a, 0.3f); Corner(at - side * w, _streakColour, 0f, 0.3f);
+                if (last >= 0) for (int q = 0; q < 3; q++) Quad(last + q, last + q + 1, row + q + 1, row + q);
+                last = row;
+            }
         }
 
-        void OnDestroy()
+        static float H(int seed, int k) => Mathf.Repeat(Mathf.Sin(seed * 12.9898f + k * 78.233f) * 43758.5453f, 1f);
+
+        void Draw(in Bit b)
         {
-            if (_mesh != null) Destroy(_mesh);
+            float t = Mathf.Clamp01(b.Age / b.Life), left = 1f - t;
+            switch (b.Shape)
+            {
+                case Shape.Puff:
+                    Disc(b.At, _right, _up, b.Size * (0.6f + 0.9f * Mathf.Sqrt(t)), b.Colour, 0.55f * Mathf.Min(1f, left * 1.6f), 0.35f, 10);
+                    break;
+                case Shape.Grain:
+                {
+                    float r = b.Size, a = Mathf.Min(1f, left * 3f);
+                    Quad(Corner(b.At + _right * r, b.Colour, a), Corner(b.At + _up * r, b.Colour, a), Corner(b.At - _right * r, b.Colour, a), Corner(b.At - _up * r, b.Colour, a));
+                    break;
+                }
+                case Shape.Mark:
+                    // a dent: its near rim in shade, its far one in the sun
+                    Disc(b.At, Vector3.right, Vector3.forward, b.Size, b.Colour, 0.42f * Mathf.Min(1f, left * 4f), 0.45f, 16);
+                    Disc(b.At + new Vector3(0.05f, 0.002f, 0.06f), Vector3.right, Vector3.forward, b.Size * 0.62f, new Color(1f, 0.92f, 0.74f), 0.40f * Mathf.Min(1f, left * 4f), 0.30f, 12);
+                    break;
+                case Shape.Ring:
+                {
+                    float r = b.Size * (0.45f + 0.55f * (1f - left * left)), w = b.Size * 0.13f * left;
+                    int first = _at.Count;
+                    const int n = 22;
+                    for (int i = 0; i < n; i++)
+                    {
+                        float q = 6.2832f * i / n;
+                        var d = _right * Mathf.Cos(q) + _up * Mathf.Sin(q);
+                        Corner(b.At + d * (r - w), b.Colour, 0f, 0.2f); Corner(b.At + d * r, b.Colour, 0.85f * left, 0.2f); Corner(b.At + d * (r + w * 0.4f), b.Colour, 0f, 0.2f);
+                    }
+                    for (int i = 0; i < n; i++)
+                    {
+                        int p = first + i * 3, q = first + (i + 1) % n * 3;
+                        Quad(p, p + 1, q + 1, q); Quad(p + 1, p + 2, q + 2, q + 1);
+                    }
+                    break;
+                }
+                case Shape.Ray:
+                {
+                    float a = b.Angle * Mathf.Deg2Rad, r0 = b.Size * (0.7f + 0.8f * t), r1 = r0 + b.Size * (0.75f - 0.4f * t) * (0.6f + 0.6f * H(b.Seed, 1));
+                    var d = _right * Mathf.Cos(a) + _up * Mathf.Sin(a);
+                    var s = (_up * Mathf.Cos(a) - _right * Mathf.Sin(a)) * (b.Size * 0.085f * left);
+                    int p = Corner(b.At + d * Mathf.Lerp(r0, r1, 0.35f) + s, b.Colour, left, 0.2f), q = Corner(b.At + d * Mathf.Lerp(r0, r1, 0.35f) - s, b.Colour, left, 0.2f);
+                    int near = Corner(b.At + d * r0, b.Colour, left, 0.2f), tip = Corner(b.At + d * r1, b.Colour, left, 0.2f);
+                    Tri(p, tip, q); Tri(p, q, near);
+                    break;
+                }
+                case Shape.Paper:
+                {
+                    bool lies = b.At.y <= 0.021f;
+                    float spin = lies ? b.Seed * 40f : b.Angle + b.Age * (200f + 260f * H(b.Seed, 1));
+                    var q = lies ? Quaternion.Euler(90f, spin, 0f) : Quaternion.Euler(spin, spin * 0.7f, spin * 0.3f);
+                    var x = q * Vector3.right * b.Size;
+                    var y = q * Vector3.up * (b.Size * 0.62f);
+                    float a = Mathf.Min(1f, left * 4f), l = lies ? 0.92f : 0.74f + 0.26f * Mathf.Abs((q * Vector3.forward).y);
+                    var c = b.Colour * l;
+                    var at = b.At + (lies ? Vector3.zero : _right * (0.12f * Mathf.Sin(b.Age * 3f + b.Seed)));
+                    Quad(Corner(at - x - y, c, a), Corner(at + x - y, c, a), Corner(at + x + y, c, a), Corner(at - x + y, c, a));
+                    break;
+                }
+            }
         }
     }
 }

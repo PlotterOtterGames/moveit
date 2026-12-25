@@ -26,6 +26,10 @@ namespace MoveIt.Games.Dress.Tests
         [UnitySetUp]
         public IEnumerator SetUp()
         {
+#if UNITY_EDITOR
+            UnityEditor.PlayModeWindow.SetCustomRenderingResolution(1920, 1080, "TV");   // the screenshots as on the TV, whatever the editor's window is
+            yield return null;
+#endif
             foreach (var key in new[] { "dress.look", "dress.progress", "dress.rightHand" }) PlayerPrefs.DeleteKey(key);
             CameraFeed.VideoPort = VideoPort;
             CameraFeed.ControlPort = ControlPort;
@@ -65,7 +69,7 @@ namespace MoveIt.Games.Dress.Tests
         {
             Assert.AreEqual(0, _game.Look.Count, "a fresh start");
             Start("dress", once: true);
-            bool shotWings = false, shotArms = false;
+            bool shotWings = false, shotArms = false, doll = true;
             float deadline = Time.realtimeSinceStartup + 60f;
             Vector2 crownBefore = default;
             float start = Time.realtimeSinceStartup;
@@ -81,6 +85,7 @@ namespace MoveIt.Games.Dress.Tests
                 if (shotWings && !shotArms && t > 31.6f)   // the script's "arms up and out" (30.4 .. 32.8 s)
                 {
                     shotArms = true;
+                    doll = _game.ShowingDoll;       // (asked while the player is there: on a busy computer the script's end is noticed after they are gone)
                     yield return Screenshot("dress_arms_up.png");
                 }
                 yield return null;
@@ -91,7 +96,7 @@ namespace MoveIt.Games.Dress.Tests
             var feed = _game.Feed;
             Assert.IsNotNull(feed);
             Assert.Greater(feed.FramesReceived, 100, "the camera picture arrives");
-            Assert.IsFalse(_game.ShowingDoll, "the player is dressed, not the doll");
+            Assert.IsFalse(doll, "the player is dressed, not the doll");
             UnityEngine.Debug.Log($"[Test] look {_game.Look.Save()}, crop {_game.Crop}, torso {_game.Pose.T:0} px");
             Assert.AreEqual("bottom_ballgown", _game.Look.Worn(Slot.Bottom)?.Id, "left hand on Skirts, right hand on the first one");
             Assert.AreEqual("top_princess", _game.Look.Worn(Slot.Top)?.Id);
@@ -109,7 +114,7 @@ namespace MoveIt.Games.Dress.Tests
             Assert.Greater(outfit.SlotCenter[(int)Slot.Head].y, _game.Pose.ShoulderC.y + 0.5f * _game.Pose.T);
             Assert.Less(outfit.SlotCenter[(int)Slot.Bottom].y, _game.Pose.ShoulderC.y - 0.8f * _game.Pose.T);
             Assert.AreNotEqual(crownBefore, outfit.SlotCenter[(int)Slot.Head], "the crown moved with the player");
-            Assert.Greater(outfit.Glints.Count, 5, "gems and sequins to twinkle");
+            Assert.Greater(outfit.Glints.Count, 0, "the crown's points catch the light");
         }
 
         /// <summary>
@@ -345,6 +350,39 @@ namespace MoveIt.Games.Dress.Tests
         }
 
         /// <summary>Every item on the doll, six looks (item k of every slot), for a visual check (dress_items_k.png).</summary>
+        /// <summary>Every pose of her routine in her own clothes, and her face: glad about something new.</summary>
+        [UnityTest, Timeout(60000)]
+        public IEnumerator Doll_HerRoutine_AndHerFace()
+        {
+            yield return WaitFor(() => _game.ShowingDoll && _game.Pose.Valid, 5f, "the doll");
+            string Showing(string part)
+            {
+                string on = null;
+                foreach (Transform t in _game.transform.Find("Outfit"))
+                    if (t.name.StartsWith("doll." + part) && t.gameObject.activeSelf)
+                    {
+                        Assert.IsNull(on, $"one pair of eyes and one mouth at a time ({on}, {t.name})");
+                        on = t.name;
+                    }
+                return on;
+            }
+            for (int i = 0; i < DollPoses.Count; i++)
+            {
+                _game.DollClock = DollPoses.Middle(i);
+                for (float until = Time.realtimeSinceStartup + 0.8f; Time.realtimeSinceStartup < until;) yield return null;
+                Assert.IsNotNull(Showing("eyes"), $"her eyes in pose {i}");
+                Assert.IsNotNull(Showing("mouth"), $"her mouth in pose {i}");
+                yield return Screenshot($"dress_routine_{i:00}.png");
+            }
+            _game.DollClock = DollPoses.Middle(0);
+            _game.Wear(Slot.Top, 0);
+            yield return WaitFor(() => Showing("mouth") == "doll.mouth oh", 1f, "her \"oh!\" about something new");
+            yield return Screenshot("dress_face_oh.png");
+            yield return WaitFor(() => Showing("mouth") == "doll.mouth grin" && Showing("eyes") == "doll.eyes happy", 2f, "her laugh");
+            yield return Screenshot("dress_face_happy.png");
+            yield return WaitFor(() => Showing("mouth") == "doll.mouth smile", 4f, "her smile again");
+        }
+
         [UnityTest, Timeout(60000)]
         public IEnumerator AllItems_OnTheDoll()
         {
@@ -370,16 +408,64 @@ namespace MoveIt.Games.Dress.Tests
             yield return Screenshot("dress_items_nofx.png");
         }
 
-        void Start(string script, bool once)
+        /// <summary>The magic fabrics on the doll, one after another, for a visual check (dress_fabric_*.png): their stars and glitter are small round
+        /// specks, never blocks.</summary>
+        [UnityTest, Timeout(60000)]
+        public IEnumerator MagicFabrics_OnTheDoll()
         {
-            string serviceDir = Path.GetFullPath(Path.Combine(Application.dataPath, "../../../motion-service-py"));
-            string python = Path.Combine(serviceDir, ".venv/Scripts/python.exe");
-            Assume.That(File.Exists(python), $"Python venv not found at {python}");
-            _sender = Process.Start(new ProcessStartInfo(python,
-                $"fake_sender.py --script {script} --port {MotionPort} --video-control-port {ControlPort}{(once ? " --once" : "")}")
+            _game.Look.Clear();
+            foreach (var slot in new[] { Slot.Top, Slot.Bottom, Slot.Hair }) _game.Wear(slot, 0);
+            foreach (Finish f in new[] { Finish.Rainbow, Finish.Glitter, Finish.Gold, Finish.Galaxy })
             {
-                WorkingDirectory = serviceDir, UseShellExecute = false, CreateNoWindow = true,
-            });
+                foreach (var slot in new[] { Slot.Top, Slot.Bottom, Slot.Hair })
+                    _game.Look.Shade[(int)slot] = _game.Look.Worn(slot).Colors.Length + (int)f - 1;
+                _game.Look.Effect = Effect.None;
+                yield return new WaitForSecondsRealtime(0.8f);
+                Assert.AreEqual(f, _game.Look.FinishOf(Slot.Bottom));
+                yield return Screenshot($"dress_fabric_{f.ToString().ToLowerInvariant()}.png");
+            }
+        }
+
+        /// <summary>
+        /// A real person: a recording of the box's camera with its own poses (tools/motion/clip_replay.py), one look after another, a picture of each
+        /// (dress_real_*.png) to judge how the clothes sit. Recordings aren't in git: skipped where there is none (VISHU_CLIP = another one).
+        /// </summary>
+        [UnityTest, Timeout(120000)]
+        public IEnumerator ARealPerson_WearsTheClothes()
+        {
+            string clip = Environment.GetEnvironmentVariable("VISHU_CLIP") ?? Path.Combine(Repo, "motion-service-py/sessions/clips/routine-20261101.mjpg");
+            if (!File.Exists(clip)) Assert.Ignore("no recording at " + clip);
+            string from = Environment.GetEnvironmentVariable("VISHU_FROM") ?? "6";
+            int[][] looks =     // the item in each slot (top, bottom, hair, head, face, back, hand; -1 nothing)
+            {
+                new[] { 0, 0, -1, 0, -1, 0, 0 }, new[] { 1, 1, 0, 2, -1, 1, -1 }, new[] { 2, 2, 5, -1, -1, -1, -1 }, new[] { 3, 3, -1, -1, 4, 3, -1 },
+                new[] { 4, 5, 2, 1, -1, 4, 1 }, new[] { 5, 4, 1, 3, 0, 2, 5 }, new[] { 1, 3, 3, 5, 2, -1, 2 }, new[] { 3, 4, 4, 4, -1, 5, 3 },
+            };
+            Run($"\"{Path.Combine(Repo, "tools/motion/clip_replay.py")}\" \"{clip}\" --from {from} --port {MotionPort} --video-control-port {ControlPort}");
+            var doll = typeof(DressGame).GetField("_doll", BindingFlags.NonPublic | BindingFlags.Instance);
+            yield return WaitFor(() => !(bool)doll.GetValue(_game), 25f, "the person in the recording to be seen");
+            yield return new WaitForSeconds(1.5f);
+            for (int k = 0; k < looks.Length; k++)
+            {
+                for (int s = 0; s < looks[k].Length; s++)
+                    if (_game.Look.Item[s] != looks[k][s]) _game.Wear((Slot)s, looks[k][s]);
+                yield return new WaitForSeconds(1.6f);
+                yield return Screenshot($"dress_real_{k}a.png");
+                yield return new WaitForSeconds(1.1f);
+                yield return Screenshot($"dress_real_{k}b.png");
+            }
+        }
+
+        static string Repo => Path.GetFullPath(Path.Combine(Application.dataPath, "../../.."));
+
+        void Start(string script, bool once) =>
+            Run($"fake_sender.py --script {script} --port {MotionPort} --video-control-port {ControlPort}{(once ? " --once" : "")}");
+
+        void Run(string arguments)
+        {
+            string serviceDir = Path.Combine(Repo, "motion-service-py"), python = Path.Combine(serviceDir, ".venv/Scripts/python.exe");
+            Assume.That(File.Exists(python), $"Python venv not found at {python}");
+            _sender = Process.Start(new ProcessStartInfo(python, arguments) { WorkingDirectory = serviceDir, UseShellExecute = false, CreateNoWindow = true });
         }
 
         static IEnumerator WaitFor(Func<bool> condition, float seconds, string what)

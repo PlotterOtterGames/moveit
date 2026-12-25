@@ -1,4 +1,4 @@
-"""Pikturo!'s art as code (2026-11-20, the stroke mode's rework): the brush strokes' textures, and the paper.
+"""Pikturo!'s brush strokes as a texture (2026-11-20). Everything else on its screen: art/paint and hud_art.py.
 
     motion-service-py/.venv/Scripts/python tools/paint/art.py [--preview]
 
@@ -14,7 +14,6 @@ Writes into unity/MoveItGames/Assets/Games/Paint/Art/:
                             row 1  soft    a soft band (the neon's glow, the eraser)
                             row 2  felt    a felt-tip marker: flat, ink a little darker at its edges, round ends
                             row 3  crayon  wax on paper: the paper's grain shows through
-    paper.png           512 x 512, seamless: drawing paper's grain and fibres (multiplied over the sheet's colour)
 
 --preview writes tools/paint/out/strokes.png: each row as a stroke on paper, in a few colours.
 """
@@ -22,14 +21,11 @@ import argparse
 import math
 import os
 
-import sys
-
 import cv2
 import numpy as np
 from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 ART = os.path.join(REPO, "unity", "MoveItGames", "Assets", "Games", "Paint", "Art")
 OUT = os.path.join(HERE, "out")
@@ -170,28 +166,6 @@ def row_crayon():
     return np.full_like(v, 0.97), alpha
 
 
-def paper(size=512, seed=7):
-    """Drawing paper: soft mottling, fine grain, a few long fibres. Seamless. Around 1 (multiplied over a colour)."""
-    rng = np.random.default_rng(seed)
-    mottle = blur_wrap(rng.normal(0, 1, (size, size)), 18)
-    mottle /= np.abs(mottle).max()
-    grain = blur_wrap(rng.normal(0, 1, (size, size)), 0.8)
-    grain /= np.abs(grain).max()
-    fibres = np.zeros((size, size))
-    for _ in range(140):
-        x0, y0 = rng.uniform(0, size, 2)
-        a = rng.uniform(0, math.pi)
-        length = rng.uniform(10, 40)
-        for t in np.linspace(0, 1, int(length * 2)):
-            xi = int(x0 + math.cos(a) * length * t) % size
-            yi = int(y0 + math.sin(a) * length * t) % size
-            fibres[yi, xi] += 1
-    fibres = blur_wrap(fibres, 0.6)
-    fibres /= max(fibres.max(), 1e-6)
-    tone = 1 - 0.035 * mottle - 0.045 * grain - 0.05 * fibres
-    return np.clip(tone, 0, 1)
-
-
 def save_rgba(path, rgb, alpha):
     img = np.dstack([rgb, rgb, rgb, alpha]) if rgb.ndim == 2 else np.dstack([rgb, alpha])
     Image.fromarray((np.clip(img, 0, 1) * 255 + 0.5).astype(np.uint8), "RGBA").save(path, optimize=True)
@@ -209,7 +183,7 @@ def build_strokes():
     return rgb, alpha
 
 
-def preview(rgb, alpha, paper_tone):
+def preview(rgb, alpha):
     """Each row as a 12-width stroke on paper, the shader's mapping: head, the body repeated, tail."""
     os.makedirs(OUT, exist_ok=True)
     colours = [(0.18, 0.42, 1.0), (1.0, 0.35, 0.3), (0.16, 0.66, 0.31), (0.48, 0.38, 1.0)]
@@ -217,10 +191,6 @@ def preview(rgb, alpha, paper_tone):
     k = 0.5        # preview scale: 64 px a width
     h = int(ROW * k)
     canvas = np.ones((4 * (h + 40) + 40, int(length * ROW * k) + 80, 3)) * np.array([1.0, 0.973, 0.933])
-    tile = paper_tone[: canvas.shape[0] % 512 or 512]
-    py = np.arange(canvas.shape[0]) % paper_tone.shape[0]
-    px = np.arange(canvas.shape[1]) % paper_tone.shape[1]
-    canvas *= paper_tone[np.ix_(py, px)][..., None]
     for r in range(4):
         top = (3 - r) * ROW
         xs = np.arange(int(length * ROW * k))
@@ -241,44 +211,15 @@ def preview(rgb, alpha, paper_tone):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Pikturo!'s art as code")
+    ap = argparse.ArgumentParser(description="Pikturo!'s brush strokes as code")
     ap.add_argument("--preview", action="store_true")
-    ap.add_argument("--strokes", action="store_true", help="only the strokes' texture and the paper")
     args = ap.parse_args()
     os.makedirs(ART, exist_ok=True)
     rgb, alpha = build_strokes()
     save_rgba(os.path.join(ART, "paint_strokes.png"), rgb, alpha)
-    tone = paper()
-    grey = (tone * 255 + 0.5).astype(np.uint8)
-    Image.fromarray(np.dstack([grey, grey, grey]), "RGB").save(os.path.join(ART, "paper.png"), optimize=True)
-    print("wrote paint_strokes.png and paper.png")
+    print("wrote paint_strokes.png")
     if args.preview:
-        preview(rgb, alpha, tone)
-    if args.strokes:
-        return
-
-    import hud_art
-    import json
-    cells = hud_art.sheet_cells()
-    images = {c.name: c.image()[0] for c in cells}
-    rects, height = hud_art.pack(images, width=2048)
-    sheet = np.zeros((height, 2048, 4), np.uint8)
-    for name, (x, y, w, h) in rects.items():
-        sheet[y:y + h, x:x + w] = images[name]
-    Image.fromarray(sheet, "RGBA").save(os.path.join(ART, "paint_ui.png"), optimize=True)
-    with open(os.path.join(ART, "paint_ui.json"), "w", encoding="utf-8") as f:
-        json.dump({"size": [2048, height], "sprites": [{"name": n, "rect": list(r)} for n, r in sorted(rects.items())]}, f, indent=1)
-    print(f"  {len(rects)} pictures -> paint_ui.png (2048 x {height})")
-    Image.fromarray(hud_art.board().image()[0], "RGBA").save(os.path.join(ART, "board.png"), optimize=True)
-    room = hud_art.studio()
-    Image.fromarray(room, "RGB").save(os.path.join(ART, "studio.png"), optimize=True)
-    print("  board.png, studio.png")
-    if args.preview:
-        os.makedirs(OUT, exist_ok=True)
-        a = sheet[..., 3:4].astype(np.float32) / 255
-        bg = np.zeros((height, 2048, 3), np.float32) + np.array(hud_art.hexc("#5B6B8C"), np.float32) * 255
-        Image.fromarray((sheet[..., :3] * a + bg * (1 - a)).astype(np.uint8)).save(os.path.join(OUT, "sheet.png"))
-        print("   ", os.path.join(OUT, "sheet.png"))
+        preview(rgb, alpha)
 
 
 if __name__ == "__main__":

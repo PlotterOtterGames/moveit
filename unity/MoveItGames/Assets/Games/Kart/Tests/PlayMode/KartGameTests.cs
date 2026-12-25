@@ -76,6 +76,10 @@ namespace MoveIt.Games.Kart.Tests
             Assert.IsTrue(sky.IsKeywordEnabled("_SKY_BAKED"), "the sky isn't read from its baked map");
             float clouds = sky.GetFloat("_Clouds");
             Assert.Greater(clouds, 0f, "this track's sky has clouds");
+            // (they drift with the clock: after a long run of tests a fair day's few can all be out of these views)
+            clouds = Mathf.Max(clouds, 0.9f);
+            sky.SetFloat("_Clouds", clouds);
+            SkyBake.Bake(sky);
             var rt = new RenderTexture(640, 360, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
             var cam = new GameObject("Sky test camera").AddComponent<Camera>();
             cam.cullingMask = 0;

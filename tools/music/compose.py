@@ -856,7 +856,7 @@ SONGS = {f.__name__: f for f in (menu, runner, dress, runway, bowling, paint, sw
 
 def one_shot(name):
     """Jingles and Yjet!'s songs play once (no loop); everything else loops."""
-    return name.startswith("jingle_") or name.startswith("space_")
+    return name.startswith("jingle_") or name.startswith("space_") or name == "zana_won"
 
 
 def main():
@@ -866,8 +866,18 @@ def main():
     import space_songs                     # Yjet!'s songs (tools/music/space_songs.py), one per planet
     import sword_songs                     # Shpata!'s songs (tools/music/sword_songs.py, 2026-11-24: they replace sword() here)
     import boxing_songs                    # Superboks!'s map (tools/music/boxing_songs.py, 2026-12-07)
+    import blade_songs                     # Dueli!'s menu (tools/music/blade_songs.py, 2026-12-22)
     songs = {**SONGS, **space_songs.SONGS, **fairy_songs.SONGS, **runner_songs.SONGS, **dress_songs.SONGS, **sword_songs.SONGS}
     songs.update(boxing_songs.SONGS)
+    songs.update(blade_songs.SONGS)
+    import zana_songs                      # Zana!'s hours (tools/music/zana_songs.py, 2026-12-24)
+    songs.update(zana_songs.SONGS)
+    import ride_songs                      # Lunapark!'s ride (tools/music/ride_songs.py, 2026-12-25)
+    songs.update(ride_songs.SONGS)
+    import iks_songs                       # Iks!'s song (tools/music/iks_songs.py, 2026-12-25)
+    songs.update(iks_songs.SONGS)
+    import ring_songs                      # Boks!'s title and its two jingles (tools/music/ring_songs.py, 2026-12-25)
+    songs.update(ring_songs.SONGS)
     ap = argparse.ArgumentParser(description="Write Tundu's soundtrack as MIDI files")
     ap.add_argument("songs", nargs="*", help=f"which ones (default: all): {', '.join(songs)}")
     ap.add_argument("--force", action="store_true", help="overwrite existing .mid files (your edits are lost)")

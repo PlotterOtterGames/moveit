@@ -664,6 +664,11 @@ namespace MoveIt.Games.Tennis.Tests
             // a forehand
             StepUntil(m, () => m.LastHitter == 0, 2f);   // the early swing's hit waited for the ball
             back = m.Human.Swings;
+            // (the arm on its way back right after the hit is that hit's: the toy doesn't swing again; since 2026-12-25)
+            double hit = m.Time;
+            Assert.AreEqual(SwingResult.NoBall, m.Swing(hit + 0.1, 6f, new Vector2(1f, 0.1f)));
+            Assert.AreEqual(back, m.Human.Swings);
+            StepUntil(m, () => m.Time > hit + m.SameStroke + 0.05, 2f);
             Assert.AreEqual(SwingResult.NoBall, m.Swing(m.Time, 4f, new Vector2(-1f, 0.1f)));
             Assert.AreEqual(back + 1, m.Human.Swings);
             Assert.AreEqual(Stroke.Forehand, m.Human.SwingStroke);

@@ -1,5 +1,5 @@
-// Only depth: drawn before the person's see-through boxer, so that of all its parts only the nearest shows (Wii's: one clear
-// shape, no parts seen through each other).
+// Only depth: drawn before one's own see-through boxer, so that of all its parts only the nearest shows (one clear shape, no
+// parts seen through each other).
 Shader "Tundu/RingDepth"
 {
     SubShader
@@ -15,10 +15,8 @@ Shader "Tundu/RingDepth"
             #pragma vertex vert
             #pragma fragment frag
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
-            CBUFFER_START(UnityPerMaterial)
-                half4 _None;
-            CBUFFER_END
-            float4 vert(float4 at : POSITION) : SV_POSITION { return TransformObjectToHClip(at.xyz); }
+            #include "RingBones.hlsl"
+            float4 vert(float4 at : POSITION, float2 bone : TEXCOORD1) : SV_POSITION { return TransformWorldToHClip(Posed(at.xyz, bone.x)); }
             half4 frag() : SV_Target { return 0; }
             ENDHLSL
         }

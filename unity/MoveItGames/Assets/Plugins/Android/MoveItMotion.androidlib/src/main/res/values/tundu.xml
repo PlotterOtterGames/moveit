@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app's window before Unity's first picture: the boot animation's last one, the ball at rest in the night blue; the app's film begins with it. -->
+<resources>
+    <color name="tundu_night">#141938</color>
+    <style name="TunduTheme" parent="android:Theme.Material.Light.NoActionBar.Fullscreen">
+        <item name="android:windowBackground">@drawable/tundu_window</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+</resources>

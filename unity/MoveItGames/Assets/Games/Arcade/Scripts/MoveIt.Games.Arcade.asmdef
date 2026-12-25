@@ -4,6 +4,7 @@
     "references": [
         "MoveIt.Motion",
         "MoveIt.Games.Common",
+        "MoveIt.Games.Volley",
         "Unity.InputSystem"
     ],
     "includePlatforms": [],

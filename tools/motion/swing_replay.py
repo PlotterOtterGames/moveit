@@ -3,7 +3,8 @@ SwingDetector.cs (raw wrists through a median of three, a swing measured from wh
 while its fastest moment is looked for: far enough, not all in one step, not straight back; gentle below 3 torso
 lengths a second) and of the detector before it (the low-lag track, 3 torso lengths a second), to see on real
 recordings and simulated arms what each one reads as a swing. The C# replayed the same recordings to the same counts
-(2026-11-06), so numbers found here hold for the game; keep the two in step when changing either.
+(2026-11-06), so numbers found here hold for the game; keep the two in step when changing either. Since 2026-12-25 Tenis!
+itself tells clear strokes sooner (SwingDetector.Quick, not mirrored here): tools/motion/tennis_bench runs the C#.
 
     motion-service-py/.venv/Scripts/python tools/motion/swing_replay.py recordings <recording.jsonl ...> [--list]
     motion-service-py/.venv/Scripts/python tools/motion/swing_replay.py agree <a.jsonl> <b.jsonl>

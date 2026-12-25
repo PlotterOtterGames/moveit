@@ -39,6 +39,9 @@ namespace MoveIt.Games.Tennis
         /// <summary>How fast the racket arm turns (degrees per second) outside the hit: quicker looks like a jump (at 60 fps
         /// the racket's head would move more than ~0.15 m a frame).</summary>
         const float MaxTurn = 600f;
+        /// <summary>A stroke across to a ball on the toy's other side (<see cref="_across"/>) with the ball there already: its racket goes
+        /// over this much quicker, or the hit would be drawn a third of a second late.</summary>
+        const float AcrossTurn = 1200f;
         /// <summary>The hit itself (backswing to the ball) takes from the first to the second for a gentle to a full-power
         /// swing (<see cref="CourtPlayer.SwingPower"/>; at most <see cref="LateHitSeconds"/> when the ball is there
         /// already: a player's swing reaches the game after the camera saw it); the backswing before it as long as
@@ -140,6 +143,9 @@ namespace MoveIt.Games.Tennis
         Pose _swingFrom, _pose;
         float _swingTwistFrom;
         Stroke _stroke;
+        // the player swung the other way than the toy stands to the ball (left to right with the ball on its right): the racket sweeps
+        // the player's way all the same, across the front into the ball (2026-12-25)
+        bool _across;
         // a hit reaches into the ball: where it is met (world)
         bool _reach;
         Vector3 _reachWorld;
@@ -234,7 +240,7 @@ namespace MoveIt.Games.Tennis
             {
                 // every swing the rules show: the computer's, and the player's (their hits timed to the ball, the rest at
                 // once)
-                if (_lastSwings >= 0) StartSwing(now, p, side);
+                if (_lastSwings >= 0) StartSwing(now, p, side, racketArm);
                 _lastSwings = p.Swings;
             }
 
@@ -365,7 +371,7 @@ namespace MoveIt.Games.Tennis
         /// is drawn a little after the rules' (an on-time swing reaches the game ~0.1 s late through the camera anyway, so
         /// its hit is drawn quick), never a jump.
         /// </summary>
-        void StartSwing(double now, CourtPlayer p, float side)
+        void StartSwing(double now, CourtPlayer p, float side, int racketArm)
         {
             _swingFrom = _pose;
             _swingTwistFrom = _twist;
@@ -377,7 +383,11 @@ namespace MoveIt.Games.Tennis
             float power = Mathf.Clamp01(p.SwingPower);
             _hitSeconds = Mathf.Lerp(SlowHitSeconds, FastHitSeconds, power);
             _followSeconds = Mathf.Lerp(SlowFollowSeconds, FastFollowSeconds, power);
-            double windUp = _quick ? 0.0 : Pose.Degrees(_pose, Stroke3(_stroke, side).back) / WindUpTurn;
+            float ball = _reach ? transform.InverseTransformPoint(_reachWorld).x : 0f;
+            _across = _reach && Mathf.Abs(ball) > 0.05f && _stroke is Stroke.Forehand or Stroke.Backhand && ball * SweepFrom(side) < 0f;
+            double turn = _quick ? 0.0 : Pose.Degrees(_pose, _across ? AcrossBack(ReachPose(racketArm, side, out _), side) : Stroke3(_stroke, side).back);
+            double windUp = turn / WindUpTurn;
+            if (_across && p.SwingHits) windUp = System.Math.Max(turn / AcrossTurn, System.Math.Min(windUp, p.SwingContact - now - _hitSeconds));
             if (p.SwingHits && p.SwingContact <= now + windUp) _hitSeconds = Mathf.Min(_hitSeconds, LateHitSeconds);   // the ball is there
             _contact = System.Math.Max(p.SwingContact, now + windUp + _hitSeconds);
             _windUpEnd = _contact - _hitSeconds;
@@ -399,6 +409,12 @@ namespace MoveIt.Games.Tennis
             float x = Mathf.Clamp01((float)(now - _contact) / _followSeconds);
             return 1f - (1f - x) * (1f - x);
         }
+
+        /// <summary>The side a stroke comes from: the racket's (a forehand) or the other (a backhand).</summary>
+        float SweepFrom(float side) => _stroke == Stroke.Backhand ? -side : side;
+
+        /// <summary>Where a reach across starts its hit: in front, toward the side the stroke comes from.</summary>
+        Pose AcrossBack(Pose contact, float side) => Yaw(contact, SweepFrom(side) * 90f, -0.1f);
 
         /// <summary>The body's turn along the swing (degrees about the vertical).</summary>
         float SwingTwist(double now, float side)
@@ -424,7 +440,13 @@ namespace MoveIt.Games.Tennis
             if (_reach)
             {
                 contact = ReachPose(racketArm, side, out float ballSide);
-                if (_stroke != Stroke.Overhead)
+                if (_across)
+                {
+                    // from in front on the side it comes from, out into the ball and a little on
+                    back = AcrossBack(contact, side);
+                    follow = Yaw(contact, -SweepFrom(side) * 65f, 0.75f);
+                }
+                else if (_stroke != Stroke.Overhead)
                 {
                     back = Yaw(contact, ballSide * 65f, -0.15f);
                     follow = Yaw(contact, -ballSide * 100f, 0.45f);

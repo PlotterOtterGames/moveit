@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- the ball at rest, as big as the screen (tools/branding/make_branding.py draws it) -->
+<bitmap xmlns:android="http://schemas.android.com/apk/res/android" android:src="@drawable/tundu_rest" android:gravity="fill" />

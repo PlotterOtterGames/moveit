@@ -20,7 +20,8 @@ namespace MoveIt.Motion
     /// <list type="bullet">
     /// <item>The hand cursors (<see cref="BodyHands"/>, Pikturo's and Vishu!'s camera cursors): Margin 0.5, glide 80 ms,
     /// filter 1 / 4 / 2 (tuned for Fruta's slashes, the game Vishu! replaced).</item>
-    /// <item>Pikturo's brush: Margin 1, no glide, <see cref="FitWindow"/> 0.25 s, filter 2 / 4 / 2: a parabola through
+    /// <item>Pikturo's free brush (its brush strokes are made of the samples themselves since 2026-12-24, and the brush shown there is quicker:
+    /// PaintGame.Hand): Margin 1, no glide, <see cref="FitWindow"/> 0.25 s, filter 2 / 4 / 2: a parabola through
     /// the last quarter second of samples, drawn one camera frame back, so it never glides past the point where the hand
     /// stopped (2026-10-19: as smooth as the old brush, which filtered the low-lag track and then again here, with
     /// 20-25 ms less lag). On the user's painting recording (2026-10-20) it scored jerkier than the old brush (3.45 vs
@@ -101,6 +102,9 @@ namespace MoveIt.Motion
         }
 
         public bool HasSample => _count > 0;
+
+        /// <summary>When a picture taken at <paramref name="captureTime"/> reaches the game, on the local clock (the pipeline's usual delay added).</summary>
+        public double LocalTime(double captureTime) => captureTime + _offset;
 
         /// <summary>The hand's speed from the last samples (units per second).</summary>
         public Vector3 Velocity => _velocity;

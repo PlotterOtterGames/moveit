@@ -64,6 +64,14 @@ namespace MoveIt.Games.Tennis
     /// routine recorded with the box camera, where two pose models on the same frames tell real moves from glitches:
     /// 122 real swings and 1 glitch (the old: 63 and 2). In torso lengths, so the same numbers fit a child and an adult
     /// at any distance. Pure logic: tests feed it samples.
+    /// <para><b>Quick</b> (<see cref="Quick"/>, 2026-12-25; Tenis! only, the user: "some shots are not triggered ... it
+    /// should be faster"): a clear, fast swing is told the moment two camera pictures in a row carry it one way
+    /// (<see cref="QuickSpeed"/>, <see cref="QuickTravel"/>), from the raw samples, without the median's picture of delay and
+    /// without waiting for its fastest moment to pass; one so fast that a single step holds most of it, once the hand has
+    /// stayed out there for <see cref="JumpSeconds"/>. On the user's own arms (tools/motion/tennis_bench) the slow way took
+    /// a quarter of the real strikes for glitches, the fastest ones: over in two or three pictures, all in one step. Since
+    /// 2026-11-10 the pose engine itself holds back and marks (visibility) the glitches that rule was made for. Everything
+    /// slower goes the old way.</para>
     /// </summary>
     public sealed class SwingDetector
     {
@@ -120,6 +128,27 @@ namespace MoveIt.Games.Tennis
         /// <summary>A swing is reported once its speed stops growing, or after this many more samples (or 0.1 s).</summary>
         public int PeakSamples = 3;
 
+        /// <summary>Tell clear, fast swings at once (see the class's summary).</summary>
+        public bool Quick;
+        /// <summary>Quick: over two steps at least this fast (torso lengths a second) and this far (torso lengths), each step at
+        /// least <see cref="QuickShare"/> of the way, the pose model at least this sure of the last two samples.</summary>
+        public float QuickSpeed = 5f, QuickTravel = 0.4f, QuickShare = 0.22f, QuickVisibility = 0.6f;
+        /// <summary>Quick: a swing in one step: at least this far, the hand still out there (<see cref="JumpStays"/> of it) this
+        /// long (s) after it, the pose model this sure of it, and no jump the other way less than <see cref="JumpHome"/> (s) before
+        /// (a glitch's way home).</summary>
+        public float JumpTravel = 0.55f, JumpStays = 0.75f, JumpSeconds = 0.06f, JumpVisibility = 0.75f, JumpHome = 0.25f;
+        /// <summary>Quick: told before its fastest moment has passed, a swing's speed is this much more than seen so far.</summary>
+        public float QuickGain = 1.1f;
+        /// <summary>Quick: after a swing the same hand's next one is told once it goes another way (at least this long (s) after it was
+        /// told: the stroke after a backswing) or this long after, whichever way.</summary>
+        public float QuickTurned = 0.08f, QuickAgain = 0.45f;
+        /// <summary>A hand unseen this long (s) starts over (two players are seen 10-20 times a second each: longer).</summary>
+        public float MaxGap = 0.25f;
+
+        /// <summary>Every swing with a <see cref="SwingEvent.Time"/> up to this capture time has been told: the newest sample
+        /// decided, or the start of a move still being looked at (the rules wait for it before a ball counts as missed).</summary>
+        public double SettledUntil { get; private set; } = double.NegativeInfinity;
+
         /// <summary>How many moves were taken for glitches and ignored (for the log).</summary>
         public int Ignored { get; private set; }
 
@@ -172,12 +201,24 @@ namespace MoveIt.Games.Tennis
         sealed class Hand
         {
             public const int History = 16;
+            const int RawKept = 10;
             public readonly double[] Times = new double[History];
             public readonly Vector2[] Points = new Vector2[History];
             public readonly float[] Visibility = new float[History];
             /// <summary>Trusted: not part of a move taken for a glitch.</summary>
             public readonly bool[] Ok = new bool[History];
             public readonly Median3 Median = new Median3();
+            /// <summary>The newest raw samples (<see cref="Quick"/>), the oldest first.</summary>
+            public readonly double[] RawTimes = new double[RawKept];
+            public readonly Vector2[] RawPoints = new Vector2[RawKept];
+            public readonly float[] RawVisibility = new float[RawKept];
+            public int RawCount;
+            public double RawFoundAt;
+            /// <summary>Told quickly: nothing before this sample time arms the hand again (the median's samples run a picture
+            /// behind and still show the way it came from).</summary>
+            public double ToldAt = double.NegativeInfinity;
+            /// <summary>This sample's swing was told quickly.</summary>
+            public bool ToldNow;
             public int Count;
             public double FoundAt, SwungAt = -10;
             public bool Armed = true, Pending;
@@ -232,6 +273,27 @@ namespace MoveIt.Games.Tennis
                 PeakVelocity = Vector2.zero;
                 Slow = Back = 0;
             }
+
+            public void PushRaw(double time, Vector2 p, float visibility, float maxGap)
+            {
+                if (RawCount > 0 && time - RawTimes[RawCount - 1] > maxGap) RawCount = 0;
+                if (RawCount > 0 && time - RawTimes[RawCount - 1] < 0.012) return;   // a burst after a stall
+                if (RawCount == 0) RawFoundAt = time;
+                if (RawCount == RawTimes.Length)
+                {
+                    for (int i = 1; i < RawCount; i++)
+                    {
+                        RawTimes[i - 1] = RawTimes[i];
+                        RawPoints[i - 1] = RawPoints[i];
+                        RawVisibility[i - 1] = RawVisibility[i];
+                    }
+                    RawCount--;
+                }
+                RawTimes[RawCount] = time;
+                RawPoints[RawCount] = p;
+                RawVisibility[RawCount] = visibility;
+                RawCount++;
+            }
         }
 
         readonly Hand _left = new Hand(), _right = new Hand();
@@ -251,7 +313,10 @@ namespace MoveIt.Games.Tennis
             _right.Reset();
             _left.Median.Reset();
             _right.Median.Reset();
+            _left.RawCount = _right.RawCount = 0;
+            _left.ToldAt = _right.ToldAt = double.NegativeInfinity;
             _lastSwing = -10;
+            SettledUntil = double.NegativeInfinity;
         }
 
         /// <summary>
@@ -264,12 +329,24 @@ namespace MoveIt.Games.Tennis
         {
             swing = default;
             if (torso < 1e-4f) return false;
-            bool lm = _left.Median.Push(time, (leftWrist - shoulders) / torso, leftVisibility, out double lt, out var lp, out float lv);
-            bool rm = _right.Median.Push(time, (rightWrist - shoulders) / torso, rightVisibility, out _, out var rp, out float rv);
-            if (!lm || !rm) return false;
-            time = lt;
-            bool l = Sample(_left, time, lp, lv);
-            bool r = Sample(_right, time, rp, rv);
+            var leftAt = (leftWrist - shoulders) / torso;
+            var rightAt = (rightWrist - shoulders) / torso;
+            bool lm = _left.Median.Push(time, leftAt, leftVisibility, out double lt, out var lp, out float lv);
+            bool rm = _right.Median.Push(time, rightAt, rightVisibility, out _, out var rp, out float rv);
+            bool l = false, r = false;
+            _left.ToldNow = _right.ToldNow = false;
+            if (Quick)
+            {
+                l = QuickSwing(_left, time, leftAt, leftVisibility);
+                r = QuickSwing(_right, time, rightAt, rightVisibility);
+            }
+            if (lm && rm)
+            {
+                time = lt;
+                l |= Sample(_left, time, lp, lv);
+                r |= Sample(_right, time, rp, rv);
+                SettledUntil = System.Math.Min(time, PendingSince);
+            }
             // the free hand: up or down is never a swing (and doesn't use up the racket hand's), and while the racket
             // hand's swing is under way that one is the swing
             var racket = RightHanded ? _right : _left;
@@ -282,18 +359,73 @@ namespace MoveIt.Games.Tennis
             if (!l && !r) return false;
             bool right = r && (!l || RightHanded);   // both at once: the racket hand
             var h = right ? _right : _left;
+            SettledUntil = System.Math.Max(SettledUntil, h.SwungAt);
             // one racket: a swing spends the other hand too (both arms swing together, or one hand's blur)
             var other = right ? _left : _right;
             other.Armed = false;
             other.Pending = false;
             other.SwungAt = time;
-            if (h.SwungAt - _lastSwing < Cooldown) return false;
+            if (!h.ToldNow && h.SwungAt - _lastSwing < Cooldown) return false;
             _lastSwing = h.SwungAt;
             swing = new SwingEvent
             {
                 Time = h.SwungAt + ContactLead, RightHand = right, Speed = h.PeakSpeed, Direction = Direction(h),
                 Gentle = h.PeakSpeed < StrongSpeed,
             };
+            return true;
+        }
+
+        /// <summary>
+        /// A clear, fast swing in the raw samples (<see cref="Quick"/>): the last two steps both carry it one way, or one step
+        /// did and the hand has stayed out there. A glitch flips the hand somewhere in one step and holds it there or comes
+        /// back: its second step goes nowhere, and the pose model isn't sure of it.
+        /// </summary>
+        bool QuickSwing(Hand h, double time, Vector2 at, float visibility)
+        {
+            if (visibility < MinVisibility) return false;
+            h.PushRaw(time, at, visibility, MaxGap);
+            int n = h.RawCount - 1;
+            if (n < 2 || time - h.RawFoundAt < SettleSeconds) return false;
+            // the move just told going on is the same swing (a move the slow way is still looking at may be told now)
+            double since = h.Pending ? 99.0 : time - System.Math.Max(h.ToldAt, h.SwungAt);
+            var told = h.PeakVelocity;
+            bool New(Vector2 velocity) => since >= QuickAgain || (since >= QuickTurned && Vector2.Dot(velocity, told) < 0.2f * velocity.magnitude * told.magnitude);
+            var way = h.RawPoints[n] - h.RawPoints[n - 2];
+            float far = way.magnitude, seconds = (float)(h.RawTimes[n] - h.RawTimes[n - 2]);
+            var last = h.RawPoints[n] - h.RawPoints[n - 1];
+            var before = h.RawPoints[n - 1] - h.RawPoints[n - 2];
+            if (far >= QuickTravel && far / seconds >= QuickSpeed && Mathf.Min(h.RawVisibility[n], h.RawVisibility[n - 1]) >= QuickVisibility &&
+                Vector2.Dot(last, way) >= QuickShare * far * far && Vector2.Dot(before, way) >= QuickShare * far * far && New(way))
+                // (its speed: the newest step's if that is quicker, the hand is mostly still speeding up)
+                return Told(h, h.RawTimes[n - 1], way.normalized * Mathf.Max(far / seconds, last.magnitude / (float)(h.RawTimes[n] - h.RawTimes[n - 1])), time);
+            // one step held most of it: from the sample before the jump to the ones after it
+            for (int i = n - 1; i >= 1 && h.RawTimes[n] - h.RawTimes[i] < JumpSeconds + 0.1f; i--)
+            {
+                var jump = h.RawPoints[i] - h.RawPoints[i - 1];
+                float length = jump.magnitude, took = (float)(h.RawTimes[i] - h.RawTimes[i - 1]);
+                if (length < JumpTravel || length / took < QuickSpeed || h.RawTimes[n] - h.RawTimes[i] < JumpSeconds || !New(jump)) continue;
+                bool stayed = true;
+                for (int k = i; k <= n && stayed; k++)
+                    stayed = h.RawVisibility[k] >= JumpVisibility && Vector2.Dot(h.RawPoints[k] - h.RawPoints[i - 1], jump) >= JumpStays * length * length;
+                // it had jumped the other way a moment ago: a glitch's way home, not a swing (a backswing takes several steps)
+                for (int k = i - 2; k >= 0 && stayed && h.RawTimes[i] - h.RawTimes[k] < JumpHome; k--)
+                    stayed = Vector2.Dot(h.RawPoints[k] - h.RawPoints[i - 1], jump) < 0.6f * length * length ||
+                             (h.RawPoints[k + 1] - h.RawPoints[k]).magnitude < 0.5f * length;
+                if (stayed) return Told(h, h.RawTimes[i], jump / took, time);
+            }
+            return false;
+        }
+
+        bool Told(Hand h, double swungAt, Vector2 velocity, double time)
+        {
+            bool same = h.Pending && Vector2.Dot(h.Direction, velocity) > 0f;   // the slow way's move: it began then
+            h.Armed = h.Pending = false;
+            if (!same) h.SwungAt = System.Math.Max(swungAt - ContactLead, h.SwungAt + 1e-3);
+            h.PeakVelocity = velocity * QuickGain;
+            h.PeakSpeed = h.PeakVelocity.magnitude;
+            h.Slow = h.Back = 0;
+            h.ToldAt = time;
+            h.ToldNow = true;
             return true;
         }
 
@@ -319,7 +451,7 @@ namespace MoveIt.Games.Tennis
                 if (since < 0.012) return false;     // a burst after a stall: wait for a real interval
                 int last = h.LastTrusted();
                 // a long gap says nothing about speed, nor does a hand that hasn't been trustable for a while
-                if (since > 0.25 || (last >= 0 && time - h.Times[last] > 0.3) || (last < 0 && h.Count > 4)) h.Reset();
+                if (since > MaxGap || (last >= 0 && time - h.Times[last] > 0.3) || (last < 0 && h.Count > 4)) h.Reset();
             }
             if (h.Count == 0) h.FoundAt = time;
             h.Push(time, p, visibility);
@@ -385,7 +517,7 @@ namespace MoveIt.Games.Tennis
             var peak = h.PeakVelocity.sqrMagnitude > 1e-8f ? h.PeakVelocity.normalized : Vector2.zero;
             float along = Vector2.Dot(velocity, peak);
             bool turned = along < -SwingSpeed * ReArmShare || (speed >= SwingSpeed && along < 0f);
-            if (!h.Armed && (h.Slow >= 2 || turned || time - h.SwungAt >= RepeatAfter)) h.Armed = true;
+            if (!h.Armed && time > h.ToldAt && (h.Slow >= 2 || turned || time - h.SwungAt >= RepeatAfter)) h.Armed = true;
             if (!h.Armed || time - h.SwungAt < Cooldown || speed < SwingSpeed) return false;
             int anchor = h.TrustedBefore(AnchorAge);
             if (anchor < 0) return false;

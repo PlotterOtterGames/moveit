@@ -33,11 +33,12 @@
     <Compile Include="$(UnityAssets)/Games/Common/Activities/Medals.cs" Link="Rules/%(Filename)%(Extension)" />
     <Compile Include="$(UnityAssets)/Games/Dress/Scripts/DressCatalog.cs" Link="Rules/%(Filename)%(Extension)" />
     <Compile Include="$(UnityAssets)/Games/Dress/Scripts/DressLook.cs" Link="Rules/%(Filename)%(Extension)" />
-    <Compile Include="$(UnityAssets)/Games/Dress/Scripts/OutfitRig.cs" Link="Rules/%(Filename)%(Extension)" />
+    <Compile Include="$(UnityAssets)/Games/Dress/Scripts/OutfitPose.cs" Link="Rules/%(Filename)%(Extension)" />
     <Compile Include="$(UnityAssets)/Games/Dress/Scripts/PoseTimeline.cs" Link="Rules/%(Filename)%(Extension)" />
     <Compile Include="$(UnityAssets)/Games/Dress/Scripts/OutfitTracker.cs" Link="Rules/%(Filename)%(Extension)" />
     <Compile Include="$(UnityAssets)/Games/Dress/Scripts/ShowRules.cs" Link="Rules/%(Filename)%(Extension)" />
     <Compile Include="$(UnityAssets)/Games/Common/Cloud/GiftCode.cs" Link="Rules/%(Filename)%(Extension)" />
+    <Compile Include="$(UnityAssets)/Games/Common/PaceClock.cs" Link="Rules/%(Filename)%(Extension)" />
     <Compile Include="$(UnityAssets)/Games/Fly/Scripts/FlyRoute.cs" Link="Rules/%(Filename)%(Extension)" />
     <Compile Include="$(UnityAssets)/Games/Fly/Scripts/FlyRun.cs" Link="Rules/%(Filename)%(Extension)" />
     <Compile Include="$(UnityAssets)/Games/Fly/Scripts/FlyProgress.cs" Link="Rules/%(Filename)%(Extension)" />
@@ -46,6 +47,7 @@
     <Compile Include="$(UnityAssets)/Games/Sports/Scripts/TrackRules.cs" Link="Rules/%(Filename)%(Extension)" />
     <Compile Include="$(UnityAssets)/Games/Sword/Scripts/SwordMoves.cs" Link="Rules/%(Filename)%(Extension)" />
     <Compile Include="$(UnityAssets)/Games/Tennis/Scripts/SwingDetector.cs" Link="Rules/%(Filename)%(Extension)" />
+    <Compile Include="$(UnityAssets)/Games/Tennis/Scripts/HandSide.cs" Link="Rules/%(Filename)%(Extension)" />
     <Compile Include="$(UnityAssets)/Games/Tennis/Scripts/TennisBall.cs" Link="Rules/%(Filename)%(Extension)" />
     <Compile Include="$(UnityAssets)/Games/Tennis/Scripts/TennisLevel.cs" Link="Rules/%(Filename)%(Extension)" />
     <Compile Include="$(UnityAssets)/Games/Tennis/Scripts/TennisMatch.cs" Link="Rules/%(Filename)%(Extension)" />
@@ -64,6 +66,11 @@
     <Compile Include="$(UnityAssets)/Games/Kart/Scripts/KartMoves.cs" Link="Rules/%(Filename)%(Extension)" />
     <Compile Include="$(UnityAssets)/Games/Paint/Scripts/PaintPen.cs" Link="Rules/%(Filename)%(Extension)" />
     <Compile Include="$(UnityAssets)/Games/Paint/Scripts/PageRegions.cs" Link="Rules/%(Filename)%(Extension)" />
+    <Compile Include="$(UnityAssets)/Games/Iks/Scripts/IksBody.cs" Link="Rules/%(Filename)%(Extension)" />
+    <Compile Include="$(UnityAssets)/Games/Iks/Scripts/IksPage.cs" Link="Rules/%(Filename)%(Extension)" />
+    <Compile Include="$(UnityAssets)/Games/Iks/Scripts/IksRun.cs" Link="Rules/%(Filename)%(Extension)" />
+    <Compile Include="$(UnityAssets)/Games/Iks/Scripts/IksPilot.cs" Link="Rules/%(Filename)%(Extension)" />
+    <Compile Include="$(UnityAssets)/Games/Iks/Scripts/PoseTrack.cs" Link="Rules/%(Filename)%(Extension)" />
     <Compile Include="$(UnityAssets)/MoveSDK/Runtime/Body.cs" Link="Rules/%(Filename)%(Extension)" />
     <Compile Include="$(UnityAssets)/MoveSDK/Runtime/BodyTracker.cs" Link="Rules/%(Filename)%(Extension)" />
     <Compile Include="$(UnityAssets)/MoveSDK/Runtime/MotionPacket.cs" Link="Rules/%(Filename)%(Extension)" />
@@ -79,9 +86,11 @@
   </ItemGroup>
 
   <ItemGroup Label="EditMode tests (linked from the Unity project)">
+    <Compile Include="$(UnityAssets)/Games/Iks/Tests/Editor/IksTests.cs" Link="Tests/%(Filename)%(Extension)" />
     <Compile Include="$(UnityAssets)/Games/Bowling/Tests/Editor/BowlingScoreTests.cs" Link="Tests/%(Filename)%(Extension)" />
     <Compile Include="$(UnityAssets)/Games/Common/Tests/Editor/GameAccessTests.cs" Link="Tests/%(Filename)%(Extension)" />
     <Compile Include="$(UnityAssets)/Games/Common/Tests/Editor/GiftCodeTests.cs" Link="Tests/%(Filename)%(Extension)" />
+    <Compile Include="$(UnityAssets)/Games/Common/Tests/Editor/PaceClockTests.cs" Link="Tests/%(Filename)%(Extension)" />
     <Compile Include="$(UnityAssets)/Games/Dress/Tests/Editor/DressRulesTests.cs" Link="Tests/%(Filename)%(Extension)" />
     <Compile Include="$(UnityAssets)/Games/Dress/Tests/Editor/OutfitTrackerTests.cs" Link="Tests/%(Filename)%(Extension)" />
     <Compile Include="$(UnityAssets)/Games/Fly/Tests/Editor/FlyRouteTests.cs" Link="Tests/%(Filename)%(Extension)" />
@@ -93,6 +102,7 @@
     <Compile Include="$(UnityAssets)/Games/Tennis/Tests/Editor/TennisBallTests.cs" Link="Tests/%(Filename)%(Extension)" />
     <Compile Include="$(UnityAssets)/Games/Tennis/Tests/Editor/TennisMatchTests.cs" Link="Tests/%(Filename)%(Extension)" />
     <Compile Include="$(UnityAssets)/Games/Tennis/Tests/Editor/TennisScoreTests.cs" Link="Tests/%(Filename)%(Extension)" />
+    <Compile Include="$(UnityAssets)/Games/Tennis/Tests/Editor/TennisStrokeTests.cs" Link="Tests/%(Filename)%(Extension)" />
     <Compile Include="$(UnityAssets)/Games/Tennis/Tests/Editor/TennisTwoPlayerTests.cs" Link="Tests/%(Filename)%(Extension)" />
     <Compile Include="$(UnityAssets)/Games/Tennis/Tests/Editor/TennisTournamentTests.cs" Link="Tests/%(Filename)%(Extension)" />
     <Compile Include="$(UnityAssets)/Games/Volley/Tests/Editor/VolleySim.cs" Link="Tests/%(Filename)%(Extension)" />

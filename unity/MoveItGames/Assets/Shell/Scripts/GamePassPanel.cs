@@ -10,7 +10,7 @@ namespace MoveIt.Shell
     /// Game Pass screen on the home screen: shows whether Game Pass is active and lets a parent type the gift card
     /// code with the remote (an on-screen grid of the 32 code characters; a USB keyboard works too). The check
     /// character catches a typo at once, before anything is sent. Opened from Settings → Game Pass, or by choosing a
-    /// locked game. (IMGUI for now; the P3 UI Toolkit rewrite replaces the look, not the flow.)
+    /// locked game. On the home screen's white card (<see cref="HomePaint"/>).
     /// Later: read the QR code on the card with the box's camera instead of typing.
     /// </summary>
     public sealed class GamePassPanel
@@ -26,13 +26,11 @@ namespace MoveIt.Shell
         public int Focus { get; private set; }
 
         string _forGame;
-        GUIStyle _code;
-        GUIStyle CodeStyle => _code ??= new GUIStyle(GameHud.Big) { fontSize = 72, wordWrap = false };
-        GUIStyle _messageStyle;
-        GUIStyle MessageStyle => _messageStyle ??= new GUIStyle(GameHud.Medium) { fontSize = 38, wordWrap = true };
         string _message = "";
         bool _messageGood;
         bool _working;
+        float _age, _shake = 9f, _joy = 9f;
+        Vector2 _light = new Vector2(-1f, -1f);
 
         /// <param name="forGame">Title of the locked game the player chose, or null when opened from Settings.</param>
         public void Show(string forGame)
@@ -43,6 +41,9 @@ namespace MoveIt.Shell
             Focus = 0;
             _message = "";
             _working = false;
+            _age = 0f;
+            _shake = _joy = 9f;
+            _light = new Vector2(-1f, -1f);
             if (Keyboard.current != null) Keyboard.current.onTextInput += OnText;
         }
 
@@ -129,8 +130,7 @@ namespace MoveIt.Shell
             }
             GameAudio.Sfx("ui_select", vary: 0f);
             _working = true;
-            _message = T("Po kontrollohet…", "Checking…");
-            _messageGood = true;
+            _message = "";
             TunduCloud.Redeem(Code);
         }
 
@@ -138,7 +138,11 @@ namespace MoveIt.Shell
         {
             _working = false;
             bool ok = r.result == "ok";
-            if (ok) Code = "";
+            if (ok)
+            {
+                Code = "";
+                _joy = 0f;
+            }
             Say(Message(r), ok || r.result == "already_yours");
             GameAudio.Sfx(ok ? "ui_select" : "ui_back", vary: 0f);
         }
@@ -147,6 +151,7 @@ namespace MoveIt.Shell
         {
             _message = text;
             _messageGood = good;
+            if (!good) _shake = 0f;
         }
 
         static string Message(TunduCloud.RedeemResult r) => r.result switch
@@ -176,62 +181,82 @@ namespace MoveIt.Shell
             return T($"Aktive deri më {until:dd.MM.yyyy}", $"Active until {until:dd.MM.yyyy}");
         }
 
-        public void Draw(float w, Brand brand)
+        public void Draw(HomePaint p, float w, float dt)
         {
-            GameHud.Box(new Rect(0, 0, w, GameHud.Height), new Color(0f, 0f, 0f, 0.8f));
-            const float panelW = 1300f, panelH = 900f;
-            float x = (w - panelW) / 2f, y = (GameHud.Height - panelH) / 2f;
-            GameHud.Box(new Rect(x, y, panelW, panelH), brand.BackgroundColor);
-            GameHud.Box(new Rect(x, y, panelW, 6f), brand.PrimaryColor);
+            _age += dt;
+            _shake += dt;
+            _joy += dt;
+            float e = 1f - Mathf.Pow(1f - Mathf.Clamp01(_age / 0.28f), 3f);
+            p.Fade = Mathf.Clamp01(_age / 0.16f);
+            p.Down = (1f - e) * 90f;
+            const float wide = 1240f, high = 930f;
+            float x = (w - wide) / 2f, y = (1080f - high) / 2f;
+            var card = new Rect(x, y, wide, high);
+            p.Shade(card, 60f, 0.45f, 18f);
+            p.Round(card, 48f, HomePaint.Paper);
 
-            string title = _forGame == null ? "Game Pass" : T($"{_forGame} është në Game Pass", $"{_forGame} is in Game Pass");
-            GameHud.Text(new Rect(x + 50, y + 25, panelW - 100, 80), title, GameHud.Medium, TextAnchor.MiddleLeft);
-            GameHud.Text(new Rect(x + 50, y + 100, panelW - 100, 50),
-                StatusText() + "  ·  " + T("Fut kodin nga karta Tundu", "Enter the code from a Tundu card"),
-                GameHud.Small, TextAnchor.MiddleLeft, new Color(1f, 1f, 1f, 0.8f));
+            // whose card it is: the ticket, the game it is for, whether it runs
+            bool active = TunduCloud.Pass.active;
+            float hop = _joy < 0.9f ? Mathf.Abs(Mathf.Sin(_joy / 0.9f * Mathf.PI * 2f)) * (1f - _joy / 0.9f) * 26f : 0f;
+            p.Disc(x + 116f, y + 94f - hop, 52f, HomePaint.Grape);
+            p.Pic(HomeSheet.Ticket, x + 116f, y + 94f - hop, Color.white, 0.76f, _joy < 0.9f ? Mathf.Sin(_joy * 24f) * 10f * (1f - _joy / 0.9f) : 0f);
+            p.Text(new Rect(x + 194f, y + 32f, wide - 260f, 76f), _forGame == null ? "Game Pass" : T($"{_forGame} është në Game Pass", $"{_forGame} is in Game Pass"), 56, HomePaint.Night);
+            p.Text(new Rect(x + 194f, y + 100f, wide - 260f, 50f), active ? StatusText() : T("Shkruaj kodin nga karta Tundu", "Type the code from a Tundu card"), 34, active ? HomePaint.Leaf : HomePaint.Quiet);
 
-            // The code in 16 fixed places, in groups of four like on the card: typed characters bright, the next
-            // place underlined in the brand colour (characters don't shift while typing).
-            var codeBox = new Rect(x + 150, y + 170, panelW - 300, 110);
-            GameHud.Box(codeBox, new Color(1f, 1f, 1f, 0.08f));
-            const float slotW = 50f, slotGap = 6f, groupGap = 36f;
+            // The code in 16 fixed places, in groups of four like on the card (characters don't shift while typing).
+            const float slotW = 56f, slotH = 80f, slotGap = 8f, groupGap = 34f;
             float codeW = GiftCode.Length * slotW + (GiftCode.Length - 4) * slotGap + 3 * groupGap;
-            float sx = codeBox.x + (codeBox.width - codeW) / 2f;
+            float sx = x + (wide - codeW) / 2f, sy = y + 190f;
+            if (_shake < 0.4f) sx += Mathf.Sin(_shake * 55f) * 13f * (1f - _shake / 0.4f);
             for (int i = 0; i < GiftCode.Length; i++)
             {
                 if (i > 0) sx += i % 4 == 0 ? groupGap : slotGap;
-                var slot = new Rect(sx, codeBox.y + 8, slotW, codeBox.height - 16);
-                bool next = i == Code.Length && !_working;
-                GameHud.Box(new Rect(slot.x, slot.yMax - 8, slot.width, next ? 6f : 3f), next ? brand.PrimaryColor : new Color(1f, 1f, 1f, 0.3f));
-                if (i < Code.Length) GameHud.Text(slot, Code[i].ToString(), CodeStyle, TextAnchor.MiddleCenter, brand.PrimaryColor);
+                var slot = new Rect(sx, sy, slotW, slotH);
+                bool next = i == Code.Length && !_working, full = i < Code.Length;
+                if (next) p.Round(new Rect(slot.x - 5f, slot.y - 5f, slotW + 10f, slotH + 10f), 21f, HomePaint.Grape);
+                p.Round(slot, 16f, next ? HomePaint.Paper : full ? HomePaint.A(HomePaint.Grape, 0.16f) : HomePaint.Mist);
+                if (full) p.Text(slot, Code[i].ToString(), 48, HomePaint.Night, TextAnchor.MiddleCenter);
                 sx += slotW;
             }
 
-            const float keyW = 130f, keyH = 78f, gap = 12f;
+            const float keyW = 118f, keyH = 82f, gap = 12f;
             float gridW = Columns * keyW + (Columns - 1) * gap;
-            float gx = x + (panelW - gridW) / 2f, gy = y + 310;
+            float gx = x + (wide - gridW) / 2f, gy = y + 312f;
+            Rect At(int i)
+            {
+                var r = new Rect(gx + ColumnOf(i) * (keyW + gap), gy + RowOf(i) * (keyH + gap), keyW, keyH);
+                if (i >= DeleteKey) r.width = keyW * 2f + gap;
+                return r;
+            }
+            for (int i = 0; i < Keys; i++) p.Round(At(i), 24f, HomePaint.Mist);
+            if (!_working)
+            {
+                var to = At(Focus);
+                _light = _light.x < 0f ? to.position : Vector2.Lerp(_light, to.position, 1f - Mathf.Exp(-dt * 30f));
+                var lit = new Rect(_light.x - 4f, _light.y - 4f, to.width + 8f, to.height + 8f);
+                p.Shade(lit, 16f, 0.30f, 5f);
+                p.Round(lit, 27f, HomePaint.Sun);
+            }
             for (int i = 0; i < Keys; i++)
             {
-                int row = i / Columns, col = i % Columns;
-                var r = new Rect(gx + col * (keyW + gap), gy + row * (keyH + gap), keyW, keyH);
-                if (i == DeleteKey) r.width = keyW * 2 + gap;
-                if (i == OkKey) r = new Rect(gx + 2 * (keyW + gap), r.y, keyW * 2 + gap, keyH);
-                bool focused = i == Focus && !_working;
-                GameHud.Box(r, focused ? brand.PrimaryColor : new Color(1f, 1f, 1f, 0.1f));
-                string label = i == DeleteKey ? T("Fshi", "Delete") : i == OkKey ? "OK" : GiftCode.Alphabet[i].ToString();
-                GameHud.Text(r, label, GameHud.Medium, TextAnchor.MiddleCenter, focused ? brand.BackgroundColor : Color.white, shadow: !focused);
+                var r = At(i);
+                Color ink = _working ? HomePaint.A(HomePaint.Night, 0.35f) : HomePaint.Night;
+                if (i == DeleteKey) p.Pic(HomeSheet.Erase, r.center.x, r.center.y, ink, 0.62f);
+                else p.Text(r, i == OkKey ? "OK" : GiftCode.Alphabet[i].ToString(), i == OkKey ? 38 : 42, ink, TextAnchor.MiddleCenter);
             }
 
-            // below the keypad (its last row ends at y + 760); the longest messages (~50 characters) fit one line
-            if (!string.IsNullOrEmpty(_message))
+            var line = new Rect(gx + 4f * (keyW + gap), gy + LastRow * (keyH + gap), 4f * keyW + 3f * gap, keyH);
+            if (_working)
+                for (int i = 0; i < 3; i++) p.Disc(line.center.x + (i - 1) * 34f, line.center.y - 13f * Mathf.Max(0f, Mathf.Sin(Time.unscaledTime * 6.5f - i * 0.8f)), 9f, HomePaint.Grape);
+            if (!string.IsNullOrEmpty(_message) && !_working)
             {
-                GameHud.Text(new Rect(x + 40, y + 764, panelW - 80, 84), _message, MessageStyle, TextAnchor.MiddleCenter,
-                    _messageGood ? brand.LeafColor : brand.SecondaryColor);
+                var m = new Rect(x + 60f, y + high - 122f, wide - 120f, 74f);
+                p.Round(m, 26f, _messageGood ? new Color(0.88f, 0.96f, 0.88f) : new Color(1f, 0.90f, 0.88f));
+                p.Pic(_messageGood ? HomeSheet.Check : HomeSheet.Cross, m.x + 46f, m.center.y, _messageGood ? HomePaint.Leaf : new Color(0.80f, 0.20f, 0.16f), 0.44f);
+                p.Text(new Rect(m.x + 84f, m.y, m.width - 100f, m.height), _message, 34, HomePaint.Night);
             }
             string id = TunduCloud.DeviceId;   // empty until the box has registered with the cloud
-            GameHud.Text(new Rect(x + 50, y + 850, panelW - 100, 40),
-                T("Shigjetat lëviz   OK shkruaj   MBRAPA mbyll", "Arrows move   OK types   BACK closes") + (id.Length > 0 ? $"      ID: {id}" : ""),
-                GameHud.Small, TextAnchor.MiddleCenter, new Color(1f, 1f, 1f, 0.6f));
+            if (id.Length > 0) p.Text(new Rect(x + wide - 460f, y + high - 44f, 420f, 34f), id, 20, HomePaint.A(HomePaint.Quiet, 0.7f), TextAnchor.MiddleRight);
         }
     }
 }

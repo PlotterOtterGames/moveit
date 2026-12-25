@@ -55,6 +55,7 @@ namespace MoveIt.Games.Dress
         readonly Transform[] _body = new Transform[3];
         readonly Animator _dinoAnim;
         readonly float _dinoHeight = 1.4f;
+        readonly Transform _dinoHand;       // the hand on the paddle's side
         readonly float[] _scoreAt = { -1f, -1f, -1f }, _thinkAt = { -1f, -1f, -1f };
         readonly int[] _stars = new int[3];
         /// <summary>Every renderer of theirs, and their materials: their own (what the old way draws) and copies drawn last.</summary>
@@ -140,6 +141,8 @@ namespace MoveIt.Games.Dress
                 var b = new Bounds(dino.transform.position, Vector3.zero);
                 foreach (var r in dino.GetComponentsInChildren<Renderer>(true)) b.Encapsulate(r.bounds);
                 if (b.size.y > 0.1f) _dinoHeight = b.size.y;
+                foreach (var bone in dino.GetComponentsInChildren<Transform>(true))
+                    if (bone.name.StartsWith("Hand") && _body[2].InverseTransformPoint(bone.position).x > 0f) _dinoHand = bone;
             }
             foreach (var body in _body)
                 if (body != null) _renderers.AddRange(body.GetComponentsInChildren<Renderer>(true));
@@ -148,7 +151,7 @@ namespace MoveIt.Games.Dress
 
         /// <summary>Mimi: a pink-haired cat girl, cat ears and tail, heart glasses, a lilac polo (the theme judge).</summary>
         static ChibiLook MimiLook() => new ChibiLook { Name = "Mimi", Hair = "Long", Ears = "CatEars", Top = "Polo", Bottom = "Skirt",
-                                                        Accessory = "HeartGlasses", Back = "CatTail" }
+                                                        Shoes = null, Accessory = "HeartGlasses" }     // (the desk hides the rest)
             .Paint("hair", "#FF9AC8").Paint("hair_accent", "#FFFFFF").Paint("ears", "#FFB8D8").Paint("ears_inner", "#FF6FAE")
             .Paint("top", "#B08CFF").Paint("top_accent", "#FFFFFF").Paint("top_trim", "#7B4DDB").Paint("bottom", "#7B4DDB")
             .Paint("bottom_accent", "#B08CFF").Paint("acc", "#FF3D8B").Paint("acc_accent", "#FFFFFF").Paint("back", "#FFB8D8")
@@ -156,7 +159,7 @@ namespace MoveIt.Games.Dress
 
         /// <summary>Lumi: a silver-haired bunny girl, round glasses, a sky-blue polo (the colours judge).</summary>
         static ChibiLook LumiLook() => new ChibiLook { Name = "Lumi", Hair = "Buns", Ears = "BunnyEars", Top = "Polo", Bottom = "Skirt",
-                                                        Accessory = "RoundGlasses", Back = "BunnyTail" }
+                                                        Shoes = null, Accessory = "RoundGlasses" }
             .Paint("hair", "#ECE6FF").Paint("hair_accent", "#FF7EC8").Paint("ears", "#FFFFFF").Paint("ears_inner", "#FFC2E2")
             .Paint("top", "#6EC3FF").Paint("top_accent", "#FFFFFF").Paint("top_trim", "#3A6BFF").Paint("bottom", "#3A6BFF")
             .Paint("bottom_accent", "#6EC3FF").Paint("acc", "#7B4DDB").Paint("acc_accent", "#FFFFFF").Paint("back", "#FFFFFF")
@@ -307,7 +310,7 @@ namespace MoveIt.Games.Dress
                 else
                 {
                     _body[j].localScale = Vector3.one * (1.38f / _dinoHeight);
-                    _body[j].localPosition = waist - Vector3.up * 0.5f;
+                    _body[j].localPosition = waist - Vector3.up * 0.44f;
                 }
             }
         }
@@ -387,15 +390,15 @@ namespace MoveIt.Games.Dress
             if (_body[2] != null && _scoreAt[2] >= 0f && t - _scoreAt[2] > 3.5f) Play("Idle");
         }
 
-        /// <summary>Where judge <paramref name="j"/>'s paddle is held (HUD px, y down): the chibis' right mitten, beside the
-        /// dino's head; and how far it is raised (0..1).</summary>
+        /// <summary>Where judge <paramref name="j"/>'s paddle is held (HUD px, y down): the chibis' right mitten,
+        /// the dino's right hand; and how far it is raised (0..1).</summary>
         public Vector2 PaddleAt(int j, out float raised)
         {
             float since = _scoreAt[j] >= 0f ? Time.unscaledTime - _scoreAt[j] : -1f;
             raised = since < 0f ? 0f : Mathf.SmoothStep(0f, 1f, since / 0.3f);
             if (_body[j] == null) return new Vector2(_guiWidth * 0.5f + (j - 1) * Spacing + 90f, WaistY - 260f * raised);
             Vector3 world = j < 2 && _chibi[j] != null ? _chibi[j].HandCenter(1)
-                : _body[j].TransformPoint(new Vector3(0.55f, 1.15f + 0.35f * raised, 0f));
+                : _dinoHand != null ? _dinoHand.position : _body[j].TransformPoint(new Vector3(0.55f, 1.15f + 0.35f * raised, 0f));
             return Gui(world);
         }
 

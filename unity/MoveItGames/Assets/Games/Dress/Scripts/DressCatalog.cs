@@ -28,7 +28,7 @@ namespace MoveIt.Games.Dress
     }
 
     /// <summary>
-    /// Every item of Vishu! (art: tools/dress/outfits.py, ids must match), its colourways and themes. No engine
+    /// Every item of Vishu! (art: art/dress/wardrobe.blend, the ids are its collections), its colourways and themes. No engine
     /// types here, so the rules can be tested without Unity (tools/logic-tests).
     /// </summary>
     public static class DressCatalog
@@ -39,11 +39,11 @@ namespace MoveIt.Games.Dress
         /// <summary>Fabric and hair colours, "#RRGGBB".</summary>
         public static readonly string[] Palette =
         {
-            "#FF7EC8", "#FF4F8B", "#FF6B5A", "#E8304A", "#FF9F1C", "#FFD23F", "#63D6A6", "#3DBE6A", "#2EC9D0",
+            "#F09AB8", "#DB5C87", "#EE8370", "#CF434C", "#EC9C4C", "#F3CF6C", "#97D3B9", "#5DA577", "#5CB9BF",
             //  0 pink   1 rose     2 coral    3 red      4 orange   5 yellow   6 mint     7 green    8 aqua
-            "#6EC3FF", "#3A6BFF", "#B08CFF", "#7B4DDB", "#F8F5FF", "#2E2638", "#FFC94A", "#D9DEE8",
+            "#92C1E8", "#4B73C6", "#B9A0DE", "#7A5AAE", "#F5F0E9", "#35313D", "#DBAF59", "#C8CDD7",
             //  9 sky   10 blue    11 lilac   12 purple  13 white   14 black   15 gold    16 silver
-            "#F4C95D", "#9B6235", "#5B3A24", "#262030", "#E37B3B",
+            "#E3BF79", "#93643E", "#5B3E2F", "#2D272E", "#C66F3E",
             // 17 blonde 18 brown 19 dark brown 20 black hair 21 ginger
         };
 
@@ -101,11 +101,11 @@ namespace MoveIt.Games.Dress
             },
             new[]
             {
-                I("hair_long", Slot.Hair, "Flokë të gjata", "Long waves", Hair(Blonde), Theme.Princess),
-                I("hair_buns", Slot.Hair, "Dy topuza", "Space buns", Hair(Pink), Theme.Party),
-                I("hair_braid", Slot.Hair, "Gërshet", "Braid", Hair(Silver), Theme.Winter, Theme.Princess),
+                I("hair_long", Slot.Hair, "Flokë të gjata", "Long waves", Hair(Brown), Theme.Princess),
+                I("hair_buns", Slot.Hair, "Dy topuza", "Space buns", Hair(HairBlack), Theme.Party),
+                I("hair_braid", Slot.Hair, "Gërshet", "Braid", Hair(Blonde), Theme.Winter, Theme.Princess),
                 I("hair_curly", Slot.Hair, "Kaçurrela", "Curls", Hair(DarkBrown), Theme.Summer, Theme.Party),
-                I("hair_ponytail", Slot.Hair, "Bisht kali", "Ponytail", Hair(Brown), Theme.Hero),
+                I("hair_ponytail", Slot.Hair, "Bisht kali", "Ponytail", Hair(DarkBrown), Theme.Hero),
                 I("hair_mermaid", Slot.Hair, "Flokë sirene", "Mermaid hair", Hair(Ginger), Theme.Mermaid),
             },
             new[]

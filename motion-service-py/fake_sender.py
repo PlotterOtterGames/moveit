@@ -83,14 +83,16 @@ Scripts:
     box    Superboks!: calibrates, both hands up (the map's start), the fists up through the intro, then 20 s cycles of a
            boxer's moves: jabs (right, left), a held guard, a dodge to the left (a step), an uppercut, a punch at the body,
            a duck, a hook, a dodge to the right, a flurry (getting up when down), both arms up (the super punch)
+    box_duo  Boks! for two: both calibrate and raise their hands, then punch, guard and step aside by turns; --alternate as on the box
 
-    space  Yjet!: hands up (start), stands on the pad, jumps (the take-off), then 8 s cycles: the arms out as wings with a
-           step to the left, the wings tilted right (the left hand higher) with a step to the right, both arms up (a
-           rocket) back in the middle, a duck, standing up, a jump (a hop in flight). Every change of the arms eases from
-           the shape before (0.3 s): a slow raise to the rocket is no "arms thrown up"
-    space_duo  Yjet! for two: both calibrate and raise their hands, player 1 jumps off the pad while player 2 throws both
-           arms up (the sitting way to take off), then the same cycles with the steps mirrored (player 2 steps right while
-           player 1 steps left) and player 2's wings tilted left; --alternate as on the box
+    zana   Zana!: calibrates, both hands up (start), then cycles: the right hand stays up and swishes the six signs (dash, bar, vee, roof, ring, bolt), the
+           left hand the same, both arms up (the dandelion clock)
+    zana_duo  Zana! for two: both calibrate and raise their hands, then player 1's left and player 2's right hand swish the signs; --alternate as on the box
+
+    explore  Yjet!: hands up (start), then cycles: runs on the spot, stands, a jump, the arms out (the jetpack) leaning both ways, up and down, the arms down
+    space  Yjet!, the arms only: hands up (start), the arms out as wings, then 15 s cycles: level, over to the right (the left hand higher), level,
+           over to the left, level, both higher (up), both lower (down), hanging for 2 s
+    space_duo  Yjet! for two: the same, player 2 leaning the other way; --alternate as on the box
 
 While the game asks for camera frames (Pikturo's camera mode), it also sends a drawn "camera picture" of the room
 and the player, exactly where the joints are (video.py), so the camera mode can be checked without a camera.
@@ -184,6 +186,18 @@ DROPOUT = [
     ("back in view", 1.0, IDLE),
     ("step LEFT", 1.6, dict(IDLE, x=0.40)),
     ("back to center", 1.2, IDLE),
+]
+HOME = [  # the home screen: too close first, then stands there long enough to be shown what to do, a step to each side (a card each), both hands up
+    ("TOO CLOSE", 2.0, dict(IDLE, near=1.3)),
+    ("walks back", 0.8, IDLE),
+    ("idle (calibration)", 2.5, IDLE),
+    ("only stands there", 7.6, IDLE),
+    ("step RIGHT", 0.9, dict(IDLE, x=-0.40)),
+    ("back to center", 1.0, IDLE),
+    ("step LEFT", 0.9, dict(IDLE, x=0.40)),
+    ("back to center", 1.0, IDLE),
+    *START,
+    ("idle", 0.6, IDLE),
 ]
 JUMPS = [
     ("idle (calibration)", 2.5, IDLE),
@@ -456,68 +470,41 @@ KART_DUO = [  # Gara! for two: KartGameTests sets the mode (versus or together) 
     *[("both steer, player 2 half a cycle later", 8.0, (dict(IDLE, arm="kart_drive", hop=(0.1, 0.36)), dict(IDLE, arm="kart_drive_late")))
       for _ in range(5)],
 ]
-SPACE_CYCLE = [  # Yjet!'s moves, 8 s: (name, seconds, x, crouch, the arms from -> to, a jump)
-    ("WINGS out, a step to the left", 2.0, 0.32, 0, "space_rest_wings", False),
-    ("the wings TILTED RIGHT (left hand higher), a step to the right", 2.0, -0.32, 0, "space_wings_tilt_r", False),
-    ("ROCKET: both arms up, back in the middle", 1.4, 0.0, 0, "space_tilt_r_up", False),
-    ("DUCK, the arms down", 1.2, 0.0, 1, "space_up_rest", False),
-    ("stand up", 0.6, 0.0, 0, None, False),
-    ("a JUMP (a hop in flight; on a pad it takes off)", 0.8, 0.0, 0, None, True),
+SPACE_CYCLE = [  # Yjet!'s jetpack (2026-12-24): the arms are its wings. 15 s: (what, seconds, the arms from -> to)
+    ("the wings LEVEL", 1.6, "space_level_level"),
+    ("the left hand higher: over to the RIGHT", 2.2, "space_level_right"),
+    ("LEVEL", 1.0, "space_right_level"),
+    ("the right hand higher: over to the LEFT", 2.2, "space_level_left"),
+    ("LEVEL", 1.0, "space_left_level"),
+    ("both arms higher: UP", 1.6, "space_level_high"),
+    ("LEVEL", 0.8, "space_high_level"),
+    ("both arms lower: DOWN", 1.4, "space_level_low"),
+    ("LEVEL", 0.9, "space_low_level"),
+    ("the arms hang", 2.0, "space_level_rest"),
+    ("the arms out again", 0.6, "space_rest_level"),
 ]
-
-
-def space_segment(x, crouch, arm, jump):
-    target = dict(IDLE, x=x, crouch=crouch)
-    if arm:
-        target["arm"] = arm
-    if jump:
-        target["jump"] = True
-    return target
-
-
 SPACE = [
     ("idle (calibration)", 2.5, IDLE),
     *START,
-    ("on the pad, standing still", 1.5, IDLE),
-    ("a JUMP: take off", 1.2, dict(IDLE, jump=True)),
-    ("flying, the arms down", 1.3, IDLE),
-    *[(name, sec, space_segment(x, c, arm, jump)) for _ in range(13) for name, sec, x, c, arm, jump in SPACE_CYCLE],
+    ("the arms out", 1.0, dict(IDLE, arm="space_rest_level")),
+    *[(name, sec, dict(IDLE, arm=arm)) for _ in range(9) for name, sec, arm in SPACE_CYCLE],
 ]
-# player 2 in the same 8 s: steps mirrored, the wings tilted left, no jump at the end
-SPACE_CYCLE_2 = [(-0.32, 0, "space_rest_wings", False), (0.32, 0, "space_wings_tilt_l", False), (0.0, 0, "space_tilt_l_up", False),
-                 (0.0, 1, "space_up_rest", False), (0.0, 0, None, False), (0.0, 0, None, False)]
-SPACE_DUO = [  # Yjet! for two: SpaceGameTests sets the together mode before the hands go up
+EXPLORE_CYCLE = [  # Yjet!'s astronaut: on foot, a leap, the jetpack steered with the arms, down again
+    ("EXPLORE: runs on the spot", 4.0, dict(IDLE, arm="run_spot")),
+    ("stands", 1.2, IDLE),
+    ("JUMP", 1.6, dict(IDLE, hop=(0.12, 0.40))),
+    ("stands", 1.6, IDLE),
+    ("the arms OUT: the jetpack", 1.6, dict(IDLE, arm="space_rest_level")),
+    *[(name, sec, dict(IDLE, arm=arm)) for name, sec, arm in SPACE_CYCLE if "rest" not in arm.split("_")[-1]],
+    ("the arms DOWN: he lands", 4.0, IDLE),
+]
+EXPLORE = [("idle (calibration)", 2.5, IDLE), *START, ("hands down: he lands", 3.0, IDLE), *[s for _ in range(5) for s in EXPLORE_CYCLE]]
+SPACE_DUO = [  # two side by side: player 2 leans the other way
     ("both idle (calibration)", 3.0, (IDLE, IDLE)),
     ("both HANDS UP (start)", 1.4, (dict(IDLE, hands=1), dict(IDLE, hands=1))),
     ("hands down", 1.0, (IDLE, IDLE)),
-    ("on the pad", 1.5, (IDLE, IDLE)),
-    ("take off: player 1 jumps, player 2 throws both arms up", 1.2, (dict(IDLE, jump=True), dict(IDLE, arm="space_throw"))),
-    ("flying, the arms down", 1.3, (IDLE, dict(IDLE, arm="space_up_rest"))),
-    *[(name, sec, (space_segment(x, c, arm, jump), space_segment(*p2))) for _ in range(5)
-      for (name, sec, x, c, arm, jump), p2 in zip(SPACE_CYCLE, SPACE_CYCLE_2)],
-]
-# Yjet!'s exploration (2026-11-14): the body steers the astronaut. 15 s cycles: straight on, a step to the right (turn
-# right), back in the middle with BOTH ARMS UP (a boost), a step to the left (turn left), a DUCK (slow down). x > 0 is the
-# player's left, like every script here.
-SPACE_FLY_CYCLE = [
-    ("straight on, the arms resting", 3.0, dict(IDLE)),
-    ("a STEP to the right: turn right", 2.5, dict(IDLE, x=-0.32)),
-    ("back in the middle, BOTH ARMS UP: boost", 3.0, dict(IDLE, arm="space_throw")),
-    ("the arms down", 1.0, dict(IDLE, arm="space_up_rest")),
-    ("a STEP to the left: turn left", 2.5, dict(IDLE, x=0.32)),
-    ("DUCK: slow down", 1.6, dict(IDLE, crouch=1)),
-    ("stand up", 1.4, dict(IDLE)),
-]
-SPACE_FLY = [
-    ("idle (calibration)", 2.5, IDLE),
-    *START,
-    *[seg for _ in range(20) for seg in SPACE_FLY_CYCLE],
-]
-SPACE_FLY_DUO = [  # two side by side: player 2 the mirror of player 1 (their leans cancel: straight on), both boost together
-    ("both idle (calibration)", 3.0, (IDLE, IDLE)),
-    ("both HANDS UP (start)", 1.4, (dict(IDLE, hands=1), dict(IDLE, hands=1))),
-    ("hands down", 1.0, (IDLE, IDLE)),
-    *[(name, sec, (target, dict(target, x=-target.get("x", 0.0)))) for _ in range(8) for name, sec, target in SPACE_FLY_CYCLE],
+    ("the arms out", 1.0, (dict(IDLE, arm="space_rest_level"), dict(IDLE, arm="space_rest_level"))),
+    *[(name, sec, (dict(IDLE, arm=arm), dict(IDLE, arm=arm.replace("right", "LEFT").replace("left", "right").replace("LEFT", "left")))) for _ in range(6) for name, sec, arm in SPACE_CYCLE],
 ]
 ARCADE_CALM = [("idle (calibration), then the booth's countdown", 6.5, IDLE)]
 ARCADE_WHACK = [*ARCADE_CALM, *[("GODIT: the hands strike along the row in turn", 8.0, dict(IDLE, arm="arcade_whack")) for _ in range(9)]]
@@ -529,32 +516,22 @@ ARCADE_HOOPS = [*ARCADE_CALM, ("KOSHI: set shots, one a second", 72.0, dict(IDLE
 ARCADE_DUO = [("both idle (calibration), the countdown", 7.0, (IDLE, IDLE)),
               *[("both strike along their rows, player 2 half a cycle later", 8.0,
                  (dict(IDLE, arm="arcade_whack"), dict(IDLE, arm="arcade_whack_late"))) for _ in range(9)]]
-# Zana!'s garden with the wand (2026-11-16; only spells purify since that evening): the left hand raised follows the
-# lightning bolt over the left path with the wand, then the right hand follows the shield's circle round the tree (the
-# PlayMode test offers those two shapes by turns); 11.2 s cycles. Two fairies: player 1's left hand down the left
-# bolt and player 2's right hand down the right bolt at once.
-FAIRY_CYCLE = [
-    # (Zana! reads shapes drawn in the air since 2026-11-17: the bolt casts the lightning on the left, the circle the
-    # shield; each stroke ends as the hand drops)
-    ("the WAND (left hand) draws a LIGHTNING bolt on the LEFT", 4.0, dict(IDLE, arm="wand_bolt_left")),
-    ("rest", 1.0, IDLE),
-    ("the WAND (right hand) draws the shield's CIRCLE", 5.2, dict(IDLE, arm="wand_circle")),
-    ("rest", 1.0, IDLE),
+# Zana! (made anew 2026-12-24): a hand stays up and swishes the six signs one after another, about one a second, as they come out of a hand: quick, eased at
+# both ends, never quite the size of the last one; then both arms up (the dandelion clock blown when it is full).
+ZANA_CYCLE = [
+    ("the right hand swishes DASH, BAR, VEE, ROOF, RING, BOLT", 9.0, dict(IDLE, arm="zana_signs_right")),
+    ("the left hand swishes the same", 9.0, dict(IDLE, arm="zana_signs_left")),
+    ("BOTH ARMS UP", 1.5, dict(IDLE, hands=1)),
+    ("rest", 0.8, IDLE),
 ]
-FAIRY = [
-    ("idle (calibration)", 2.5, IDLE),
-    *START,
-    ("the wave's title", 3.0, IDLE),
-    *[seg for _ in range(8) for seg in FAIRY_CYCLE],
-]
-FAIRY_DUO = [  # two fairies side by side: FairyGameTests chooses two players before the hands go up
+ZANA = [("idle (calibration)", 2.5, IDLE), *START, ("the night begins", 1.5, IDLE), *[seg for _ in range(8) for seg in ZANA_CYCLE]]
+ZANA_DUO = [  # two players side by side
     ("both idle (calibration)", 3.0, (IDLE, IDLE)),
     ("both HANDS UP (start)", 1.4, (dict(IDLE, hands=1), dict(IDLE, hands=1))),
-    ("hands down", 1.0, (IDLE, IDLE)),
-    ("the wave's title", 3.0, (IDLE, IDLE)),
+    ("the night begins", 2.0, (IDLE, IDLE)),
     *[seg for _ in range(8) for seg in (
-        ("player 1's WAND down the LEFT bolt, player 2's down the RIGHT", 4.0, (dict(IDLE, arm="wand_bolt_left"), dict(IDLE, arm="wand_bolt_right"))),
-        ("both rest", 1.2, (IDLE, IDLE)))],
+        ("player 1's left and player 2's right hand swish the signs", 9.0, (dict(IDLE, arm="zana_signs_left"), dict(IDLE, arm="zana_signs_right"))),
+        ("both rest", 1.0, (IDLE, IDLE)))],
 ]
 BOX = [  # Superboks!: a boxer's moves in a loop (the map's start: both hands up); since 2026-12-12 also a glove lowered to
          # cover the belly while the other hand jabs (each glove the hand's own)
@@ -580,6 +557,20 @@ BOX = [  # Superboks!: a boxer's moves in a loop (the map's start: both hands up
         ("BOTH ARMS UP (super)", 1.4, dict(IDLE, hands=1)),
         ("guard", 1.0, GUARD))],
 ]
+BOX_DUO = [  # Boks! for two (2026-12-25): one punches as the other guards or steps aside, by turns, then both at once
+    ("both idle (calibration)", 3.0, (IDLE, IDLE)),
+    ("both HANDS UP (start)", 1.4, (dict(IDLE, hands=1), dict(IDLE, hands=1))),
+    ("the two before the bout, fists up", 4.6, (dict(IDLE, arm="raise_guard"), dict(IDLE, arm="raise_guard"))),
+    *[seg for _ in range(10) for seg in (
+        ("player 1 JABS, player 2 GUARDS", 1.1, (dict(IDLE, arm="guard_jab_right"), GUARD)),
+        ("player 2 JABS, player 1 GUARDS", 1.1, (GUARD, dict(IDLE, arm="guard_jab_left"))),
+        ("player 1 HOOKS round the guard", 1.4, (dict(IDLE, arm="guard_hook_in_right"), GUARD)),
+        ("player 2 UPPERCUTS", 1.2, (GUARD, dict(IDLE, arm="guard_upper_right"))),
+        ("player 1 STEPS ASIDE of player 2's jab", 1.0, (dict(GUARD, x=0.3), dict(IDLE, arm="guard_jab_right"))),
+        ("back", 0.6, (GUARD, GUARD)),
+        ("both FLURRY", 3.0, (dict(IDLE, arm="flurry"), dict(IDLE, arm="flurry"))),
+        ("both guard", 0.8, (GUARD, GUARD)))],
+]
 BLADE = [  # Dueli! (2026-12-16): the guard is both hands up and apart, held still (the line between them the blade); a cut
            # is the right hand drawn back at a person's pace, then swung fast across (BladeReader)
     ("idle (calibration)", 2.5, IDLE),
@@ -593,15 +584,29 @@ BLADE = [  # Dueli! (2026-12-16): the guard is both hands up and apart, held sti
         ("SLASH to the right", 2.1, dict(IDLE, arm="blade_slash_right")),
         ("rest", 0.8, IDLE))],
 ]
-SCRIPTS = {"basic": BASIC, "bowl": BOWL, "slash": SLASH, "idle": IDLE_FIDGET, "dropout": DROPOUT, "jumps": JUMPS,
+BLADE_CUTS = [  # Dueli!'s cutting (2026-12-22): a cut every 2.6 s, each way in turn (BladeCameraTests asks for them in this order)
+    ("idle (calibration)", 2.5, IDLE),
+    *[seg for _ in range(6) for seg in (
+        ("SLASH to the left", 2.6, dict(IDLE, arm="blade_slash_left")), ("CHOP", 2.6, dict(IDLE, arm="blade_chop")),
+        ("SLASH to the right", 2.6, dict(IDLE, arm="blade_slash_right")), ("DIAGONAL CUT down to the left", 2.6, dict(IDLE, arm="blade_diagonal")))],
+]
+BLADE_DUO = [  # Dueli! for two: one guards across the other's cut, by turns
+    ("both idle (calibration)", 3.0, (IDLE, IDLE)),
+    *[seg for _ in range(6) for seg in (
+        ("player 1 SLASHES into player 2's upright GUARD", 2.4, (dict(IDLE, arm="blade_slash_left"), dict(IDLE, arm="blade_guard_upright"))),
+        ("player 2 CHOPS onto player 1's level GUARD", 2.4, (dict(IDLE, arm="blade_guard_level"), dict(IDLE, arm="blade_chop"))),
+        ("player 1 CHOPS, player 2 rests", 2.4, (dict(IDLE, arm="blade_chop"), IDLE)),
+        ("player 2 SLASHES, player 1 rests", 2.4, (IDLE, dict(IDLE, arm="blade_slash_right"))))],
+]
+SCRIPTS = {"basic": BASIC, "bowl": BOWL, "slash": SLASH, "idle": IDLE_FIDGET, "dropout": DROPOUT, "home": HOME, "jumps": JUMPS,
            "runner": RUNNER, "paint": PAINT, "paint2": PAINT2, "paint_page": PAINT_PAGE, "sword": SWORD, "sword_duo": SWORD_DUO, "sword_slice": SWORD_SLICE, "fly": FLY, "turns": TURNS, "brawl": BRAWL, "dress": DRESS,
            "runway": RUNWAY, "turn": TURN, "tennis": TENNIS, "tennis_move": TENNIS_MOVE, "place": PLACE,
            "sp_run": SP_RUN, "sp_kick": SP_KICK, "tennis_duo": TENNIS_DUO,
            "tennis_flick": TENNIS_FLICK, "volley": VOLLEY, "volley_duo": VOLLEY_DUO, "kart": KART,
            "kart_duo": KART_DUO, "arcade_whack": ARCADE_WHACK, "arcade_slice": ARCADE_SLICE, "arcade_wall": ARCADE_WALL,
            "arcade_catch": ARCADE_CATCH, "arcade_flap": ARCADE_FLAP, "arcade_hoops": ARCADE_HOOPS, "arcade_duo": ARCADE_DUO,
-           "space": SPACE, "space_duo": SPACE_DUO, "space_fly": SPACE_FLY, "space_fly_duo": SPACE_FLY_DUO,
-           "fairy": FAIRY, "fairy_duo": FAIRY_DUO, "box": BOX, "blade": BLADE}
+           "space": SPACE, "space_duo": SPACE_DUO, "explore": EXPLORE,
+           "zana": ZANA, "zana_duo": ZANA_DUO, "box": BOX, "box_duo": BOX_DUO, "blade": BLADE, "blade_cuts": BLADE_CUTS, "blade_duo": BLADE_DUO}
 TRANSITION_S = 0.25
 JUMP_HEIGHT_M = 0.35
 JUMP_TIME_S = 0.55
@@ -1413,10 +1418,11 @@ ARM_MOTIONS.update({
 SPACE_POSES = {
     "rest": {"left_wrist": (0.26, 0.85, 0.0), "left_elbow": (0.24, 1.12, 0.0),
              "right_wrist": (-0.26, 0.85, 0.0), "right_elbow": (-0.24, 1.12, 0.0)},
-    "wings": {**arm_angles("left", 88, 92), **arm_angles("right", 88, 92)},
-    "tilt_r": {**arm_angles("left", 118, 120), **arm_angles("right", 62, 60)},
-    "tilt_l": {**arm_angles("left", 62, 60), **arm_angles("right", 118, 120)},
-    "up": dict(UP_POSE),
+    "level": {**arm_angles("left", 84, 88), **arm_angles("right", 84, 88)},
+    "right": {**arm_angles("left", 124, 127), **arm_angles("right", 50, 53)},
+    "left": {**arm_angles("left", 50, 53), **arm_angles("right", 124, 127)},
+    "high": {**arm_angles("left", 116, 120), **arm_angles("right", 116, 120)},
+    "low": {**arm_angles("left", 56, 60), **arm_angles("right", 56, 60)},
 }
 
 
@@ -1429,93 +1435,9 @@ def space_arms(a, b, ramp=0.3, start=0.0):
     return m
 
 
-ARM_MOTIONS.update({
-    "space_rest_wings": space_arms("rest", "wings"),
-    "space_wings_tilt_r": space_arms("wings", "tilt_r"),
-    "space_wings_tilt_l": space_arms("wings", "tilt_l"),
-    "space_tilt_r_up": space_arms("tilt_r", "up"),
-    "space_tilt_l_up": space_arms("tilt_l", "up"),
-    "space_up_rest": space_arms("up", "rest"),
-    "space_throw": space_arms("rest", "up", ramp=0.22, start=0.2),
-})
+ARM_MOTIONS.update({f"space_{a}_{b}": space_arms(a, b) for a in SPACE_POSES for b in SPACE_POSES})
 
 
-def fairy_shape_points(shape):
-    """Zana!'s shapes as a hand draws them, in units of the shape's half size (u > 0 = the player's left, v up)."""
-    if shape == "swipe":   # from the player's left to their right: a beam to the right
-        return [(1.0, 0.0), (-1.0, 0.0)]
-    if shape == "swipe_l":   # back across: a beam to the left
-        return [(-1.0, 0.0), (1.0, 0.0)]
-    if shape == "vee":
-        return [(0.65, 0.55), (0.0, -0.55), (-0.65, 0.55)]
-    if shape == "peak":
-        return [(0.65, -0.55), (0.0, 0.55), (-0.65, -0.55)]
-    if shape == "bolt":
-        return [(0.75, 0.65), (-0.75, 0.65), (0.75, -0.65), (-0.75, -0.65)]
-    if shape == "circle":
-        return [(0.85 * math.sin(2 * math.pi * k / 40), 0.85 * math.cos(2 * math.pi * k / 40)) for k in range(41)]
-    pts = []
-    for k in range(49):   # a heart from its top dip round the left lobe, down to the point, up round the right lobe
-        a = 2 * math.pi * k / 48
-        x = 16 * math.sin(a) ** 3
-        y = 13 * math.cos(a) - 5 * math.cos(2 * a) - 2 * math.cos(3 * a) - math.cos(4 * a)
-        pts.append((x / 17 * 0.95, (y + 2) / 17 * 0.95))
-    return pts
-
-
-def fairy_draw(shape, half=0.2, centre=(-0.31, 1.48), raise_=0.45, hold=0.25, speed=2.2, end_hold=0.3, drop=0.5):
-    """The right arm draws a shape in the air (Zana!): raised from resting to the shape's start in front of the
-    shoulder, a moment's stop, the shape at `speed` torso lengths a second (easing in and out), a stop, the arm back
-    down. Metres; the wrist in front of the body (toward the camera)."""
-    pts = [(centre[0] + u * half, centre[1] + v * half) for u, v in fairy_shape_points(shape)]
-    lengths = [0.0]
-    for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
-        lengths.append(lengths[-1] + math.hypot(x1 - x0, y1 - y0))
-    total = lengths[-1]
-    draw = total / (speed * TORSO_M)
-    side = "right"
-    sx, sy = STAND["right_shoulder"]
-    rest_w, rest_e = (*STAND["right_wrist"], 0.0), (*STAND["right_elbow"], 0.0)
-
-    def at(dist):
-        for i in range(len(pts) - 1):
-            if dist <= lengths[i + 1] or i == len(pts) - 2:
-                seg = max(1e-6, lengths[i + 1] - lengths[i])
-                k = min(1.0, max(0.0, (dist - lengths[i]) / seg))
-                return (pts[i][0] + (pts[i + 1][0] - pts[i][0]) * k, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * k)
-        return pts[-1]
-
-    def pose(w):
-        wrist = (w[0], w[1], -0.30)
-        elbow = ((sx + w[0]) / 2 + 0.02, (sy + w[1]) / 2 - 0.06, -0.14)
-        return wrist, elbow
-
-    def arm(t):
-        t1, t2, t3, t4, t5 = raise_, raise_ + hold, raise_ + hold + draw, raise_ + hold + draw + end_hold, \
-            raise_ + hold + draw + end_hold + drop
-        if t < t1:
-            k = minjerk(t / t1)
-            w, e = pose(pts[0])
-            wrist = tuple(a + (b - a) * k for a, b in zip(rest_w, w))
-            elbow = tuple(a + (b - a) * k for a, b in zip(rest_e, e))
-        elif t < t2:
-            wrist, elbow = pose(pts[0])
-        elif t < t3:
-            u = (t - t2) / draw
-            eased = u * u * u * (u * (u * 6 - 15) + 10)       # smootherstep: easing in and out
-            wrist, elbow = pose(at(eased * total))
-        elif t < t4:
-            wrist, elbow = pose(pts[-1])
-        else:
-            k = minjerk(min(1.0, (t - t4) / drop))
-            w, e = pose(pts[-1])
-            wrist = tuple(a + (b - a) * k for a, b in zip(w, rest_w))
-            elbow = tuple(a + (b - a) * k for a, b in zip(e, rest_e))
-        return {f"{side}_wrist": wrist, f"{side}_elbow": elbow}
-    return arm
-
-
-ARM_MOTIONS.update({f"fairy_{name}": fairy_draw(name) for name in ("swipe", "vee", "peak", "circle", "bolt", "heart")})
 
 
 # Dueli! (BladeReader): places in torso lengths round the shoulders' middle, x to the player's RIGHT, y up, as the reader
@@ -1550,68 +1472,53 @@ ARM_MOTIONS.update({
 })
 
 
-# Zana!'s wand (Wand.cs): a raised hand's wrist round the shoulders' middle in torso lengths (x to the player's right,
-# y up) maps onto the whole screen: across, WAND_HALF each way round a middle WAND_INWARD toward the hand's own side; up,
-# from WAND_BOTTOM to WAND_TOP. HUD pixels of a 1920 x 1080 screen (a wider one moves points a little: well inside the
-# shapes' tolerance). Since 2026-11-17 evening the wrist itself, no longer pushed along the forearm.
-WAND_HALF, WAND_INWARD, WAND_BOTTOM, WAND_TOP = 1.25, 0.36, -0.82, 0.83
-
-
-def wand_hand(side, hx, hy):
-    """Wrist and elbow (metres) that point the wand at HUD point (hx, hy): the game takes the wrist itself, the elbow is
-    put halfway between it and the shoulder; fake x > 0 is the player's left."""
+# Zana!'s wand (Wand.cs): a hand's place round the shoulders' middle in torso lengths (x to the screen's right, y up), the wrist carried on a little along the
+# arm as the game does (Body.HandPoint).
+def zana_hand(side, x, y):
     sx, sy = STAND[f"{side}_shoulder"]
-    mid_y = (STAND["left_shoulder"][1] + STAND["right_shoulder"][1]) / 2
-    own = 1.0 if side == "right" else -1.0
-    vx = own * WAND_INWARD + (hx / 1920.0 - 0.5) * 2 * WAND_HALF
-    vy = WAND_BOTTOM + (1 - hy / 1080.0) * (WAND_TOP - WAND_BOTTOM)
-    wx, wy = -vx * TORSO_M, mid_y + vy * TORSO_M
+    tip = (-x * TORSO_M, (STAND["left_shoulder"][1] + STAND["right_shoulder"][1]) / 2 + y * TORSO_M)
+    wx, wy = sx + (tip[0] - sx) / ARM_LONGER, sy + (tip[1] - sy) / ARM_LONGER
     return {f"{side}_wrist": (wx, wy, -0.30), f"{side}_elbow": ((sx + wx) / 2, (sy + wy) / 2, -0.12)}
 
 
-def wand_sweep(side, points, seconds, lead=0.6):
-    """The hand raised to the first point, along the points (HUD pixels) in `seconds`, then down."""
-    keys = [(0, None), (lead, points[0])]
-    for i, pt in enumerate(points[1:], 1):
-        keys.append((lead + seconds * i / (len(points) - 1), pt))
-    keys.append((lead + seconds + 0.6, None))
-    return hand_path(side, keys, at=wand_hand)
+# (SignShapes.cs, y up here: keep them in step)
+ZANA_SIGNS = {
+    "dash": [(-0.5, 0), (0.5, 0)], "bar": [(0, 0.5), (0, -0.5)], "vee": [(-0.42, 0.46), (0, -0.46), (0.42, 0.46)], "roof": [(-0.42, -0.46), (0, 0.46), (0.42, -0.46)],
+    "ring": [(0.46 * math.sin(a / 24 * 2.04 * math.pi), 0.46 * math.cos(a / 24 * 2.04 * math.pi)) for a in range(25)],
+    "bolt": [(0.24, 0.5), (-0.28, -0.03), (0.28, 0.03), (-0.24, -0.5)],
+}
 
 
-def wand_circle(side, centre=(960, 600), r=210, seconds=3.2, lead=0.7, hold=0.5):
-    """The shield's circle round the tree (SpellShapes.PathOf): the wand to its top, a moment there, round it clockwise
-    on the screen, then down."""
-    top = (centre[0], centre[1] - r)
-    keys = [(0, None), (lead, top), (lead + hold, top)]
-    for i in range(1, 33):
-        ang = -math.pi / 2 + i / 32 * 2 * math.pi
-        keys.append((lead + hold + seconds * i / 32, (centre[0] + r * math.cos(ang), centre[1] + r * math.sin(ang))))
-    keys.append((lead + hold + seconds + 0.6, None))
-    return hand_path(side, keys, at=wand_hand)
+def zana_signs(side, names=("dash", "bar", "vee", "roof", "ring", "bolt"), every=1.35, size=0.72, middle=0.32, up=0.05):
+    """The hand up, then a sign every `every` seconds: to its start (0.45 s), a short stop, swished (0.35 s a torso length and a bit), a moment's rest."""
+    rng = random.Random(5 if side == "right" else 6)
+    m = middle if side == "right" else -middle
+    keys = [(0.0, None)]
+    t = 0.45
+    for name in names:
+        k = size * rng.uniform(0.88, 1.15)
+        ox, oy = m + rng.uniform(-0.08, 0.08), up + rng.uniform(-0.06, 0.06)
+        pts = [(ox + x * k, oy + y * k) for x, y in ZANA_SIGNS[name]]
+        lengths = [0.0]
+        for a, b in zip(pts, pts[1:]):
+            lengths.append(lengths[-1] + math.dist(a, b))
+        seconds = 0.16 + 0.22 * lengths[-1]
+        keys.append((t, pts[0]))
+        keys.append((t + 0.12, pts[0]))
+        for i in range(1, 31):
+            go, j = minjerk(i / 30) * lengths[-1], 1
+            while j < len(lengths) - 1 and lengths[j] < go:
+                j += 1
+            f = (go - lengths[j - 1]) / max(1e-6, lengths[j] - lengths[j - 1])
+            keys.append((t + 0.12 + seconds * i / 30, (pts[j - 1][0] + (pts[j][0] - pts[j - 1][0]) * f, pts[j - 1][1] + (pts[j][1] - pts[j - 1][1]) * f)))
+        keys.append((t + 0.12 + seconds + 0.15, pts[-1]))
+        t += every
+    keys.append((t + 0.1, None))
+    return hand_path(side, keys, at=zana_hand)
 
 
-def wand_follow(side, points, seconds, lead=0.7, hold=0.5, after=0.6):
-    """The wand to the first point (HUD pixels), a moment there, along the polyline at an even pace in `seconds`, then
-    down."""
-    lengths = [0.0]
-    for (x0, y0), (x1, y1) in zip(points, points[1:]):
-        lengths.append(lengths[-1] + math.hypot(x1 - x0, y1 - y0))
-    keys = [(0, None), (lead, points[0]), (lead + hold, points[0])]
-    for pt, length in zip(points[1:], lengths[1:]):
-        keys.append((lead + hold + seconds * length / lengths[-1], pt))
-    keys.append((lead + hold + seconds + after, None))
-    return hand_path(side, keys, at=wand_hand)
-
-
-def lightning_points(side, mid=960):
-    """Zana!'s lightning bolt over one side's path, from its top (SpellShapes.PathOf: keep them in step); side -1 = the
-    screen's left."""
-    return [(mid + side * x, y) for x, y in ((530, 430), (630, 620), (500, 620), (620, 840))]
-
-
-ARM_MOTIONS["wand_circle"] = wand_circle("right")
-ARM_MOTIONS["wand_bolt_left"] = wand_follow("left", lightning_points(-1), 2.2)
-ARM_MOTIONS["wand_bolt_right"] = wand_follow("right", lightning_points(1), 2.2)
+ARM_MOTIONS["zana_signs_right"] = zana_signs("right")
+ARM_MOTIONS["zana_signs_left"] = zana_signs("left")
 
 
 # Whole-body offsets (dx, dy) in metres over time (lost in 5bc17ca, which kept its use: "sway" and "tiptoe" crashed).

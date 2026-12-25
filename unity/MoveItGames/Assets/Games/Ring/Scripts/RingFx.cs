@@ -5,10 +5,10 @@ using UnityEngine.Rendering;
 namespace MoveIt.Games.Ring
 {
     /// <summary>
-    /// Boks!'s effects, after Wii Sports Boxing's (<see cref="RingFeel"/>): the burst a hit makes with its streaks, sparks and
-    /// sweat, the ring of a big one, a block's green pop, the wisps behind the gloves, the ghosts a dodge leaves, the dust of a
-    /// fall, the stars round a rocked head, soft shadows, and the lines in from the screen's edges when the person is hit. All
-    /// of it coloured triangles in two meshes made anew every frame (one in the world, one over everything): two draw calls.
+    /// Boks!'s effects, as many and as long as Wii Sports Boxing's (<see cref="RingFeel"/>), in our own flat bright shapes (2026-12-25):
+    /// the star a hit makes with its streaks, sparks and sweat, the ring of a big one, a block's cool pop, the wisps behind the gloves,
+    /// the ghosts a dodge leaves, the dust of a fall, the stars round a rocked head, and the lines in from the screen's edges when the
+    /// person is hit. All of it coloured triangles in a mesh made anew every frame (and one over the screen of whoever is hit).
     /// Ages run in the bout's time, so a slow moment holds them in the air.
     /// </summary>
     public sealed class RingFx
@@ -79,21 +79,26 @@ namespace MoveIt.Games.Ring
 
         readonly List<Bit> _bits = new List<Bit>(256);
         readonly Trail[] _trails = { new Trail(), new Trail(), new Trail(), new Trail() };
-        readonly Layer _world, _screen;
+        readonly Layer _world;
+        readonly Layer[] _screens = new Layer[2];
         readonly float[] _lineAt = new float[RingFeel.Lines], _lineLong = new float[RingFeel.Lines], _lineWide = new float[RingFeel.Lines];
-        float _linesAge = 99f, _linesReach;
+        readonly float[] _linesAge = { 99f, 99f }, _linesReach = new float[2];
         int _seed;
         Vector3 _right, _up, _eye;
 
         /// <summary>The bits flying now (tests).</summary>
         public int Flying => _bits.Count;
         /// <summary>The lines over the screen are showing (tests).</summary>
-        public bool LinesShow => _linesAge < RingFeel.LinesLife;
+        public bool LinesShow => _linesAge[0] < RingFeel.LinesLife || _linesAge[1] < RingFeel.LinesLife;
 
         public RingFx(Transform parent, Material world, Material screen)
         {
             _world = NewLayer("Effects", parent, world);
-            _screen = NewLayer("Lines", parent, screen);
+            for (int i = 0; i < 2; i++)
+            {
+                _screens[i] = NewLayer("Lines", parent, screen);
+                _screens[i].Renderer.gameObject.layer = RingFigure.LayerOf + i;
+            }
         }
 
         static Layer NewLayer(string name, Transform parent, Material material)
@@ -114,14 +119,14 @@ namespace MoveIt.Games.Ring
         public void Destroy()
         {
             Object.Destroy(_world.Mesh);
-            Object.Destroy(_screen.Mesh);
+            foreach (var l in _screens) Object.Destroy(l.Mesh);
         }
 
         public void Clear()
         {
             _bits.Clear();
             foreach (var t in _trails) { t.Wisps.Clear(); t.Has = false; }
-            _linesAge = 99f;
+            _linesAge[0] = _linesAge[1] = 99f;
         }
 
         static float R(float a, float b) => Random.Range(a, b);
@@ -135,19 +140,19 @@ namespace MoveIt.Games.Ring
         // ---- what happens
 
         /// <summary>A punch lands: at <paramref name="at"/>, pushing along <paramref name="push"/> (world); the sweat flies off
-        /// the head at <paramref name="head"/>.</summary>
-        public void Hit(Vector3 at, Vector3 push, Vector3 head, in HitLook look, Color colour)
+        /// the head at <paramref name="head"/>. <paramref name="eye"/>: who sees it best.</summary>
+        public void Hit(Vector3 at, Vector3 push, Vector3 head, in HitLook look, Color colour, Vector3 eye)
         {
-            at = Vector3.MoveTowards(at, _eye, 0.24f);  // before the head it lands on
+            at = Vector3.MoveTowards(at, eye, 0.24f);  // before the head it lands on
             // (one on your own head is close to the camera: no bigger in the picture than one on theirs)
-            float near = Mathf.Clamp((at - _eye).magnitude / 4.2f, 0.45f, 1f), burst = look.Burst * Big * near;
+            float near = Mathf.Clamp((at - eye).magnitude / 4.2f, 0.45f, 1f), burst = look.Burst * Big * near;
             Add(Shape.Star, at, Vector3.zero, RingFeel.BurstLife, burst, colour, R(0f, 6.28f), look.Spikes);
             float turn = R(0f, 6.28f);
             for (int i = 0; i < look.Streaks; i++)
                 Add(Shape.Streak, at, Across(turn + (i + R(-0.3f, 0.3f)) * 6.2832f / look.Streaks), RingFeel.StreakLife * R(0.8f, 1.2f), burst, colour);
             for (int i = 0; i < look.Sparks; i++)
             {
-                var go = (Across(R(0f, 6.28f)) + (_eye - at).normalized * R(-0.2f, 0.4f)) * (burst * R(5f, 11f));
+                var go = (Across(R(0f, 6.28f)) + (eye - at).normalized * R(-0.2f, 0.4f)) * (burst * R(5f, 11f));
                 Add(Shape.Spark, at, go, RingFeel.SparkLife * R(0.75f, 1.25f), R(0.022f, 0.038f) * Big * near, colour);
             }
             if (look.Ring > 0f) Add(Shape.Ring, at, Vector3.zero, RingFeel.RingLife, look.Ring * Big * near, Color.Lerp(colour, Color.white, 0.6f));
@@ -161,20 +166,20 @@ namespace MoveIt.Games.Ring
         }
 
         /// <summary>A glove stops a punch.</summary>
-        public void Block(Vector3 at, float strength)
+        public void Block(Vector3 at, float strength, Vector3 eye)
         {
-            at = Vector3.MoveTowards(at, _eye, 0.2f);
+            at = Vector3.MoveTowards(at, eye, 0.2f);
             float size = RingFeel.BlockRing * Big * Mathf.Lerp(0.75f, 1.15f, strength);
             Add(Shape.Ring, at, Vector3.zero, RingFeel.BlockLife, size, RingFeel.OnBlock);
             for (int i = 0; i < RingFeel.BlockDashes; i++)
                 Add(Shape.Dash, at, Across((i + R(-0.25f, 0.25f)) * 6.2832f / RingFeel.BlockDashes), RingFeel.BlockLife * R(0.8f, 1.15f), size, RingFeel.OnBlock);
         }
 
-        /// <summary>The person is hit: lines in from the screen's edges.</summary>
-        public void Lines(float reach)
+        /// <summary>A person is hit: lines in from the edges of their screen.</summary>
+        public void Lines(int view, float reach)
         {
-            _linesAge = 0f;
-            _linesReach = reach;
+            _linesAge[view] = 0f;
+            _linesReach[view] = reach;
             for (int i = 0; i < RingFeel.Lines; i++)
             {
                 _lineAt[i] = (i + R(0.1f, 0.9f)) * 6.2832f / RingFeel.Lines;
@@ -186,10 +191,9 @@ namespace MoveIt.Games.Ring
         /// <summary>Where the dodging head just was.</summary>
         public void Ghost(Vector3 head, float radius, Color colour) => Add(Shape.Ghost, head, Vector3.zero, 12 * RingRules.Frame, radius, colour);
 
-        static readonly Color Shade = new Color(0.10f, 0.22f, 0.28f);
-        static readonly Color[] Papers = { new Color(0f, 0.55f, 1f), new Color(0.75f, 0.86f, 1f), Color.white, new Color(0.45f, 0.5f, 0.58f), new Color(0.1f, 0.72f, 0.95f) };
+        static readonly Color[] Papers = { new Color(1f, 0.30f, 0.24f), new Color(1f, 0.79f, 0.24f), Color.white, new Color(0.16f, 0.47f, 0.92f), new Color(0.14f, 0.71f, 0.56f) };
 
-        /// <summary>Paper from the roof for the one who won (Wii's blue and silver).</summary>
+        /// <summary>Paper from the roof for the one who won (the ropes' colours).</summary>
         public void Confetti(Vector3 over, int count)
         {
             for (int i = 0; i < count; i++)
@@ -244,7 +248,7 @@ namespace MoveIt.Games.Ring
                 }
                 _bits[i] = b;
             }
-            _linesAge += Mathf.Max(bout, real * 0.5f);
+            for (int i = 0; i < 2; i++) _linesAge[i] += Mathf.Max(bout, real * 0.5f);
         }
 
         /// <summary>A glove this frame: leaves a wisp where it passed if it's fast. <paramref name="own"/>: its owner's time (a
@@ -268,21 +272,24 @@ namespace MoveIt.Games.Ring
             t.Has = true;
         }
 
-        /// <summary>The frame's meshes. <paramref name="shadows"/>: where each boxer's body is over the floor (y = how big);
+        /// <summary>The frame's meshes, turned to the first camera (the second stands across the ring and sees them from behind);
         /// <paramref name="dizzy"/>: the heads with stars round them (w = how much).</summary>
-        public void Draw(Camera camera, Vector3[] shadows, Vector4[] dizzy)
+        public void Draw(Camera first, Camera second, Vector4[] dizzy)
         {
-            var view = camera.transform;
+            var view = first.transform;
             _right = view.right; _up = view.up; _eye = view.position;
             _world.Clear();
-            foreach (var s in shadows) if (s.y > 0f) Blot(new Vector3(s.x, 0.010f, s.z), s.y);
             foreach (var t in _trails) Ribbon(t);
             foreach (var b in _bits) Shown(b);
             foreach (var d in dizzy) if (d.w > 0f) Stars(d, d.w);
             _world.Upload();
-            _screen.Clear();
-            if (_linesAge < RingFeel.LinesLife) ScreenLines(camera);
-            _screen.Upload();
+            for (int i = 0; i < 2; i++)
+            {
+                _screens[i].Clear();
+                var camera = i == 0 ? first : second;
+                if (camera != null && _linesAge[i] < RingFeel.LinesLife) ScreenLines(i, camera);
+                _screens[i].Upload();
+            }
         }
 
         void Shown(in Bit b)
@@ -361,34 +368,52 @@ namespace MoveIt.Games.Ring
             return v - Mathf.Floor(v);
         }
 
-        /// <summary>The flash where a punch lands, as Wii's: a crown of many thin rays, long and short by turns, white where they
-        /// start and in the hit boxer's colour at their ends; its middle is nearly clear, so the face it hit shows.</summary>
+        /// <summary>The star where a punch lands: flat and bright, white within its colour, whole for a moment; then only its points are left and
+        /// fly on outwards as short rays, thinner and thinner, so the face it hit shows.</summary>
         void Star(in Bit b, float t)
         {
+            const float whole = 0.3f;
+            float size = b.Size * (0.6f + 0.4f * Out(Mathf.Min(1f, t / whole)));
+            if (t < whole)
+            {
+                Pointed(b, size, b.Colour);
+                Pointed(b, size * 0.70f, Color.Lerp(b.Colour, Color.white, 0.86f));
+                return;
+            }
+            float u = (t - whole) / (1f - whole), on = Out(u);
+            int n = (int)b.Length;
+            for (int k = 0; k < n; k++)
+            {
+                var d = Tip(b, k * 2, out float far);
+                var side = Vector3.Cross(d, Vector3.Cross(_right, _up)).normalized;
+                float r0 = size * Mathf.Lerp(0.42f, 1.04f, on), r1 = size * far * Mathf.Lerp(1f, 1.22f, on), wide = size * (3.4f / n) * 0.30f * (1f - u);
+                if (r1 <= r0) continue;
+                float r = Mathf.Lerp(r0, r1, 0.4f);
+                ushort i0 = _world.Add(b.At + d * r0, b.Colour, 1f, 0f), i1 = _world.Add(b.At + d * r + side * wide, b.Colour, 1f, 0f),
+                    i2 = _world.Add(b.At + d * r - side * wide, b.Colour, 1f, 0f), i3 = _world.Add(b.At + d * r1, b.Colour, 1f, 0f);
+                _world.Tri(i0, i1, i2);
+                _world.Tri(i1, i3, i2);
+            }
+        }
+
+        /// <summary>The way of a star's k-th corner (even: a point, odd: between two), and how far out it is.</summary>
+        Vector3 Tip(in Bit b, int k, out float far)
+        {
             int n = (int)b.Length * 2;
-            float size = b.Size * (0.6f + 0.4f * Out(Mathf.Min(1f, t * 2.4f)));
-            float a = t < 0.3f ? 1f : 1f - (t - 0.3f) / 0.7f;
-            float hole = Mathf.Lerp(0.10f, 0.50f, t), foot = Mathf.Lerp(0.42f, 0.62f, t);  // (it opens from its middle as it goes)
-            var hot = Color.Lerp(b.Colour, Color.white, 0.7f);
-            var warm = Color.Lerp(b.Colour, Color.white, 0.35f);
-            int first = _world.At.Count;
+            far = k % 2 == 0 ? Mathf.Lerp(0.86f, 1.12f, Fixed(b.Seed, k + 40)) : 0.62f;
+            return Across(b.Angle + (k + 0.35f * (Fixed(b.Seed, k) - 0.5f)) * 6.2832f / n);
+        }
+
+        void Pointed(in Bit b, float size, Color c)
+        {
+            int n = (int)b.Length * 2;
+            ushort first = _world.Add(b.At, c, 1f, 0f);
             for (int k = 0; k < n; k++)
             {
-                float angle = b.Angle + (k + 0.4f * (Fixed(b.Seed, k) - 0.5f)) * 6.2832f / n;
-                _world.Add(b.At + Across(angle) * (size * hole), hot, a * 0.10f, 0.4f);
-                _world.Add(b.At + Across(angle) * (size * foot), hot, a * 0.85f, 0.4f);
-                // the ray between this foot and the next
-                bool big = k % 2 == 0;
-                float mid = b.Angle + (k + 0.5f + 0.5f * (Fixed(b.Seed, k + 90) - 0.5f)) * 6.2832f / n;
-                _world.Add(b.At + Across(mid) * (size * (big ? Mathf.Lerp(0.92f, 1.25f, Fixed(b.Seed, k + 40)) : Mathf.Lerp(0.60f, 0.84f, Fixed(b.Seed, k + 40)))), big ? b.Colour : warm, a * 0.62f, 0.4f);
+                var d = Tip(b, k, out float far);
+                _world.Add(b.At + d * (size * far), c, 1f, 0f);
             }
-            for (int k = 0; k < n; k++)
-            {
-                int i = first + k * 3, j = first + (k + 1) % n * 3;
-                _world.Tri(i, i + 1, j);
-                _world.Tri(j, i + 1, j + 1);
-                _world.Tri(i + 1, i + 2, j + 1);
-            }
+            for (int k = 0; k < n; k++) _world.Tri(first, first + 1 + k, first + 1 + (k + 1) % n);
         }
 
         /// <summary>A needle from <paramref name="a"/> (wide) to <paramref name="b"/> (a point), turned to the camera.</summary>
@@ -400,36 +425,6 @@ namespace MoveIt.Games.Ring
                 i2 = _world.Add(a - side, c, alpha, glow), i3 = _world.Add(b, Color.Lerp(c, Color.white, 0.3f), alpha, glow);
             _world.Tri(i0, i1, i2);
             _world.Tri(i1, i3, i2);
-        }
-
-        /// <summary>Once round, lying on the canvas, as flat as the lamps make a shadow.</summary>
-        static readonly Vector3[] Round = MakeRound(16);
-
-        static Vector3[] MakeRound(int n)
-        {
-            var r = new Vector3[n];
-            for (int k = 0; k < n; k++) r[k] = new Vector3(Mathf.Cos(k * 6.2832f / n), 0f, Mathf.Sin(k * 6.2832f / n) * 0.62f);
-            return r;
-        }
-
-        /// <summary>A soft shadow on the canvas: dark in its middle, nothing at its edge.</summary>
-        void Blot(Vector3 at, float r)
-        {
-            int n = Round.Length;
-            ushort centre = _world.Add(at, Shade, 0.50f, 0f);
-            for (int k = 0; k < n; k++)
-            {
-                var d = Round[k] * r;
-                _world.Add(at + d * 0.42f, Shade, 0.42f, 0f);
-                _world.Add(at + d * 0.72f, Shade, 0.15f, 0f);
-                _world.Add(at + d, Shade, 0f, 0f);
-            }
-            for (int k = 0; k < n; k++)
-            {
-                int i = centre + 1 + k * 3, j = centre + 1 + (k + 1) % n * 3;
-                _world.Tri(centre, i, j);
-                for (int m = 0; m < 2; m++) { _world.Tri(i + m, i + m + 1, j + m); _world.Tri(j + m, i + m + 1, j + m + 1); }
-            }
         }
 
         static void Disc(Layer l, Vector3 at, Vector3 x, Vector3 y, float r, Color c, float middle, float edge, float glow, int n)
@@ -513,24 +508,26 @@ namespace MoveIt.Games.Ring
         }
 
         /// <summary>The lines in from the screen's edges, pointing at its middle, drawing back as they go.</summary>
-        void ScreenLines(Camera camera)
+        void ScreenLines(int which, Camera camera)
         {
+            var screen = _screens[which];
+            Vector3 right = camera.transform.right, up = camera.transform.up, eye = camera.transform.position;
             const float depth = 0.2f;
             float h = Mathf.Tan(camera.fieldOfView * 0.5f * Mathf.Deg2Rad) * depth, w = h * camera.aspect;
-            var middle = _eye + camera.transform.forward * depth;
-            float t = _linesAge / RingFeel.LinesLife;
-            var c = Color.Lerp(new Color(1f, 0.62f, 0.08f), new Color(0.95f, 0.15f, 0.1f), t);
+            var middle = eye + camera.transform.forward * depth;
+            float t = _linesAge[which] / RingFeel.LinesLife;
+            var c = Color.Lerp(new Color(1f, 0.66f, 0.22f), new Color(1f, 0.38f, 0.30f), t);
             float a = 0.95f * (1f - t * t);
-            Vector3 At(float angle, float r) => middle + _right * (Mathf.Cos(angle) * w * r) + _up * (Mathf.Sin(angle) * h * r);
+            Vector3 At(float angle, float r) => middle + right * (Mathf.Cos(angle) * w * r) + up * (Mathf.Sin(angle) * h * r);
             for (int i = 0; i < RingFeel.Lines; i++)
             {
-                float reach = _linesReach * _lineLong[i] * (1f - 0.8f * Out(t));
+                float reach = _linesReach[which] * _lineLong[i] * (1f - 0.8f * Out(t));
                 float angle = _lineAt[i], wide = _lineWide[i] * (1f - 0.6f * t);
                 // the screen's edge that way (1 = its middle top or side, 1.41 its corner)
                 float edge = 1f / Mathf.Max(Mathf.Abs(Mathf.Cos(angle)), Mathf.Abs(Mathf.Sin(angle)));
-                ushort i0 = _screen.Add(At(angle - wide, 1.6f), c, a, 0.1f), i1 = _screen.Add(At(angle + wide, 1.6f), c, a, 0.1f),
-                    i2 = _screen.Add(At(angle, edge * (1f - reach)), Color.Lerp(c, Color.white, 0.3f), a * 0.85f, 0.1f);
-                _screen.Tri(i0, i1, i2);
+                ushort i0 = screen.Add(At(angle - wide, 1.6f), c, a, 0.1f), i1 = screen.Add(At(angle + wide, 1.6f), c, a, 0.1f),
+                    i2 = screen.Add(At(angle, edge * (1f - reach)), Color.Lerp(c, Color.white, 0.3f), a * 0.85f, 0.1f);
+                screen.Tri(i0, i1, i2);
             }
         }
     }

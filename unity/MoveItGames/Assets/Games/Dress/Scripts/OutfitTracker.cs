@@ -77,6 +77,7 @@ namespace MoveIt.Games.Dress
             _torso = 0f;
             _interval = 1.0 / 30.0;
             _turn = float.NaN;
+            _swappedSince = double.NaN;
         }
 
         int Slot(int k) => (_start + k) % Capacity;
@@ -115,10 +116,20 @@ namespace MoveIt.Games.Dress
             }
             _hasWorld[s] = world != null;
             if (world != null) Array.Copy(world, _world[s], Skeleton.JointCount);
-            if (FixSwaps && world != null && TurnJumped(s))
+            if (FixSwaps && world != null)
             {
-                SwapSides(s);
-                Swaps++;
+                if (!TurnJumped(s, out float seen)) _swappedSince = double.NaN;
+                else if (time - _swappedSince > SwapLasts)      // it was the other way round all along: believe the camera again
+                {
+                    _turn = seen;
+                    _swappedSince = double.NaN;
+                }
+                else
+                {
+                    if (double.IsNaN(_swappedSince)) _swappedSince = time;
+                    SwapSides(s);
+                    Swaps++;
+                }
             }
 
             // the body's size for the thresholds: the torso when the shoulders and hips are seen
@@ -140,7 +151,11 @@ namespace MoveIt.Games.Dress
         public bool FixSwaps = true;
         /// <summary>Swaps put right so far.</summary>
         public int Swaps { get; private set; }
+        /// <summary>A swap never lasts longer than this (seconds; 1.5 at most on the recordings). When it seems to, the first look at the player was
+        /// the swapped one, and the clothes would sit back to front until they left.</summary>
+        public double SwapLasts = 2.5;
         float _turn = float.NaN;
+        double _swappedSince = double.NaN;
 
         static readonly (int a, int b)[] Pairs =
         {
@@ -166,10 +181,10 @@ namespace MoveIt.Games.Dress
         /// frame to the next (it passes side on, smoothly). The running turn follows every sample (swapped ones put
         /// right), so a swap that lasts a second is still put right, and a person who turns during it too.
         /// </summary>
-        bool TurnJumped(int s)
+        bool TurnJumped(int s, out float yaw)
         {
             var w = _world[s];
-            float yaw = OutfitPose.WorldYaw(w[(int)Joint.LeftShoulder], w[(int)Joint.RightShoulder], w[(int)Joint.LeftHip], w[(int)Joint.RightHip]);
+            yaw = OutfitPose.WorldYaw(w[(int)Joint.LeftShoulder], w[(int)Joint.RightShoulder], w[(int)Joint.LeftHip], w[(int)Joint.RightHip]);
             if (float.IsNaN(_turn))
             {
                 _turn = yaw;

@@ -60,9 +60,9 @@ namespace MoveIt.Games.Ring
         public const float BlockLife = 8 * Frame, BlockRing = 0.23f;
         public const int BlockDashes = 10;
 
-        // ---- colours (Wii: a hit bursts in the colour of the boxer it lands on; a block is green, whoever's)
-        public static readonly Color OnThem = new Color(1f, 0.3f, 0.2f), OnYou = new Color(0.35f, 0.5f, 1f),
-            OnCounter = new Color(1f, 0.72f, 0.1f), OnBlock = new Color(0.5f, 1f, 0.72f), Sweat = new Color(0.92f, 0.97f, 1f);
+        // ---- colours (ours, 2026-12-25: sunny, whoever is hit; coral on the person's own; a block is cool)
+        public static readonly Color OnThem = new Color(1f, 0.80f, 0.24f), OnYou = new Color(1f, 0.47f, 0.38f),
+            OnCounter = new Color(1f, 0.60f, 0.08f), OnBlock = new Color(0.80f, 0.92f, 1f), Sweat = new Color(0.88f, 0.96f, 1f);
 
         public static Color ColourOf(int hitFighter, bool counter) => hitFighter == 0 ? OnYou : counter ? OnCounter : OnThem;
 

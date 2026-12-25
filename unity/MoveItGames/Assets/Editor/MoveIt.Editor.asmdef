@@ -19,6 +19,7 @@
         "MoveIt.Games.Fairy",
         "MoveIt.Games.Ring",
         "MoveIt.Games.Blade",
+        "MoveIt.Games.Iks",
         "MoveIt.Shell",
         "Unity.RenderPipelines.Core.Runtime",
         "Unity.RenderPipelines.Universal.Runtime"

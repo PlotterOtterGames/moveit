@@ -8,10 +8,10 @@ using UnityEngine.Rendering;
 namespace MoveIt.EditorTools
 {
     /// <summary>
-    /// Boks!'s scene (2026-12-14; its look 2026-12-17): a camera, the motion rig and <see cref="RingGame"/> with its art
-    /// (Games/Ring/Art, made by art/ring and tools/ring) and the materials it makes its own from. No lights: everything is lit
-    /// by a picture (Tundu/RingShine) or painted light (Tundu/RingHall). The game builds the ring itself. Menu: MoveIt / Build
-    /// Ring Scene (also part of Build All Scenes).
+    /// Boks!'s scene (2026-12-14; its look 2026-12-25): a camera, the motion rig and <see cref="RingGame"/> with its art
+    /// (Games/Ring/Art, made by art/boks and tools/boks) and its materials. No lights: the places have theirs painted on
+    /// (Tundu/RingPlace), the boxers read how it falls on a ball (Tundu/RingBody). The game sets everything up itself. Menu: MoveIt /
+    /// Build Ring Scene (also part of Build All Scenes).
     /// </summary>
     public static class RingSceneBuilder
     {
@@ -28,7 +28,7 @@ namespace MoveIt.EditorTools
             cam.backgroundColor = Color.black;
             cam.fieldOfView = 30f;
             cam.nearClipPlane = 0.1f;
-            cam.farClipPlane = 60f;
+            cam.farClipPlane = 900f;  // (the sky)
             camGo.AddComponent<AudioListener>();
             camGo.transform.position = new Vector3(0.04f, 1.3f, -3.34f);
             RenderSettings.skybox = null;
@@ -49,17 +49,28 @@ namespace MoveIt.EditorTools
 
             EnsureFolder(Materials);
             var game = new GameObject("Ring").AddComponent<RingGame>();
-            Set(game, "art.boxers", AssetDatabase.LoadAssetAtPath<GameObject>(Art + "RingBoxers.fbx"));
-            Set(game, "art.arena", AssetDatabase.LoadAssetAtPath<GameObject>(Art + "RingArena.fbx"));
-            Set(game, "art.sheet", Texture("ring_ui"));
-            Set(game, "art.shine", Shine("RingShine", face: false, ghost: false));
-            Set(game, "art.face", Shine("RingFace", face: true, ghost: false));
-            Set(game, "art.ghost", Shine("RingGhost", face: false, ghost: true));
-            Set(game, "art.ghostFace", Shine("RingGhostFace", face: true, ghost: true));
+            Set(game, "art.boxers", AssetDatabase.LoadAssetAtPath<GameObject>(Art + "Boxers.fbx"));
+            Set(game, "art.people", AssetDatabase.LoadAssetAtPath<TextAsset>(Art + "boks_people.txt"));
+            Set(game, "art.sheet", Texture("boks_ui"));
+            Set(game, "art.body", Body("RingBody", face: true, ghost: false));
+            Set(game, "art.gloves", Body("RingGloves", face: false, ghost: false));
+            Set(game, "art.ghost", Body("RingGhost", face: true, ghost: true));
             Set(game, "art.depth", Asset("RingDepth", Shader.Find("Tundu/RingDepth"), Ghosts - 50));
-            Set(game, "art.hall", Hall("RingHall", people: false, lamps: false));
-            Set(game, "art.people", Hall("RingPeople", people: true, lamps: false));
-            Set(game, "art.lamps", Hall("RingLamps", people: false, lamps: true));
+            Set(game, "art.shade", Asset("RingShade", Shader.Find("Tundu/RingShade"), (int)RenderQueue.Geometry + 40));
+            Set(game, "art.crowd", Place("RingCrowd", "boks_faces", people: true));
+            var so2 = new SerializedObject(game);
+            var places = so2.FindProperty("art.places");
+            string[] names = { "Club", "Sea", "Night" };  // (as RingRoster goes through them)
+            places.arraySize = names.Length;
+            for (int i = 0; i < names.Length; i++)
+            {
+                var p = places.GetArrayElementAtIndex(i);
+                string low = names[i].ToLowerInvariant();
+                p.FindPropertyRelative("model").objectReferenceValue = AssetDatabase.LoadAssetAtPath<GameObject>(Art + "Boks" + names[i] + ".fbx");
+                p.FindPropertyRelative("stage").objectReferenceValue = Place("Ring" + names[i], "boks_" + low, people: false);
+                p.FindPropertyRelative("light").objectReferenceValue = Texture("boks_" + low + "_light");
+            }
+            so2.ApplyModifiedPropertiesWithoutUndo();
             // the effects in the world go before the see-through boxer: they show through it, and its depth doesn't hide them
             Set(game, "art.effects", Fx("RingFx", CompareFunction.LessEqual, Ghosts - 100));
             Set(game, "art.screenEffects", Fx("RingFxScreen", CompareFunction.Always, Ghosts + 100));
@@ -81,14 +92,13 @@ namespace MoveIt.EditorTools
 
         static Texture2D Texture(string name) => AssetDatabase.LoadAssetAtPath<Texture2D>(Art + name + ".png");
 
-        /// <summary>Lit by the light ball; with a painted face; see-through (thinner by its colour's alpha, its shine not).</summary>
-        static Material Shine(string name, bool face, bool ghost)
+        /// <summary>A boxer's: with the painted face; see-through.</summary>
+        static Material Body(string name, bool face, bool ghost)
         {
-            var mat = Asset(name, Shader.Find("Tundu/RingShine"), ghost ? Ghosts : -1);
-            mat.SetTexture("_Ball", Texture("ring_light"));
-            mat.SetTexture("_Decal", face ? Texture("ring_faces") : null);
-            mat.SetFloat("_UseDecal", face ? 1f : 0f);
-            if (face) mat.EnableKeyword("_DECAL"); else mat.DisableKeyword("_DECAL");
+            var mat = Asset(name, Shader.Find("Tundu/RingBody"), ghost ? Ghosts : -1);
+            mat.SetTexture("_Faces", face ? Texture("boks_faces") : null);
+            Switch(mat, "_HasFace", "_FACE", face);
+            Switch(mat, "_IsGhost", "_GHOST", ghost);
             mat.SetFloat("_Src", (float)BlendMode.One);
             mat.SetFloat("_Dst", (float)(ghost ? BlendMode.OneMinusSrcAlpha : BlendMode.Zero));
             mat.SetFloat("_ZWrite", ghost ? 0f : 1f);
@@ -96,18 +106,21 @@ namespace MoveIt.EditorTools
             return mat;
         }
 
-        /// <summary>The canvas and the hall, the people in it, the lamps that glow (added).</summary>
-        static Material Hall(string name, bool people, bool lamps)
+        /// <summary>A place, or the people in it.</summary>
+        static Material Place(string name, string picture, bool people)
         {
-            var mat = Asset(name, Shader.Find("Tundu/RingHall"), lamps ? Ghosts - 200 : -1);
-            mat.SetTexture("_Decal", people ? Texture("ring_crowd") : null);
-            mat.SetFloat("_People", people ? 1f : 0f);
-            if (people) mat.EnableKeyword("_PEOPLE"); else mat.DisableKeyword("_PEOPLE");
-            mat.SetFloat("_Src", (float)BlendMode.One);
-            mat.SetFloat("_Dst", (float)(lamps ? BlendMode.One : BlendMode.Zero));
-            mat.SetFloat("_ZWrite", lamps ? 0f : 1f);
+            // (drawn after the boxers: what they hide isn't worked out)
+            var mat = Asset(name, Shader.Find("Tundu/RingPlace"), (int)RenderQueue.Geometry + (people ? 10 : 20));
+            mat.SetTexture("_Picture", Texture(picture));
+            Switch(mat, "_People", "_PEOPLE", people);
             EditorUtility.SetDirty(mat);
             return mat;
+        }
+
+        static void Switch(Material mat, string property, string keyword, bool on)
+        {
+            mat.SetFloat(property, on ? 1f : 0f);
+            if (on) mat.EnableKeyword(keyword); else mat.DisableKeyword(keyword);
         }
 
         /// <summary>The effects' (Tundu/RingFx): in the world behind what's nearer, or over everything.</summary>

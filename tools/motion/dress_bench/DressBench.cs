@@ -5,7 +5,7 @@
 //
 //   D=unity/MoveItGames/Assets/Games/Dress/Scripts; S=unity/MoveItGames/Assets/MoveSDK/Runtime
 //   DRESS_BENCH=motion-service-py/sessions/clips/routine-20261101.full.jsonl tools/logic-tests/quick/run.sh Bench -- \
-//     $D/OutfitRig.cs $D/OutfitTracker.cs $D/PoseTimeline.cs $D/DressCatalog.cs $D/DressLook.cs $S/Joint.cs \
+//     $D/OutfitPose.cs $D/OutfitTracker.cs $D/PoseTimeline.cs $D/DressCatalog.cs $D/DressLook.cs $S/Joint.cs \
 //     $S/OneEuroFilter.cs tools/motion/dress_bench/DressBench.cs
 //   (DRESS_BENCH_RUNS=old,new:2 picks the pipelines; new:K = K camera frames of waiting)
 //

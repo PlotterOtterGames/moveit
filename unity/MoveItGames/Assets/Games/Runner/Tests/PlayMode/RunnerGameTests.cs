@@ -13,15 +13,15 @@ using Object = UnityEngine.Object;
 namespace MoveIt.Games.Runner.Tests
 {
     /// <summary>
-    /// Vrapo! after the console polish (2026-11-18). The scripted player (fake_sender.py --script runner: hands up, then
-    /// steps left and right, hops, ducks) starts a run from the title, the countdown swings the camera round behind Dino,
-    /// his jumps and slides follow the body (nothing stops the run: the script doesn't look where it goes). Then without a
-    /// camera: the valley at every time of day, and a crash into the first thing in the middle lane, the dizzy shot and the
-    /// results with a new record. Screenshots: unity/captures/runner_*.png.
+    /// Vrapo! as rebuilt on 2026-12-23. The scripted player (fake_sender.py --script runner: hands up, then steps to both sides, hops, ducks) starts a
+    /// run from the title and Dino does what the body does; the game playing itself runs the real course in the real valley without
+    /// touching anything, through every hour of the day; a bump with eggs is a stumble, without eggs the end; a jump that comes in the moment of the
+    /// touch still saves. Pictures: unity/captures/vrapo/*.png.
     /// </summary>
     public class RunnerGameTests
     {
         const int MotionPort = 5032;
+        const string Best = "runner.metres";
 
         Process _sender;
         RunnerGame _game;
@@ -30,7 +30,13 @@ namespace MoveIt.Games.Runner.Tests
         [UnitySetUp]
         public IEnumerator SetUp()
         {
-            _bestBefore = PlayerPrefs.GetInt("runner.best", 0);
+            _bestBefore = PlayerPrefs.GetInt(Best, 0);
+            PlayerPrefs.SetInt(Best, 0);
+            yield return Open();
+        }
+
+        IEnumerator Open()
+        {
             SceneManager.LoadScene("Runner");
             yield return null;
             yield return null;
@@ -45,10 +51,10 @@ namespace MoveIt.Games.Runner.Tests
         [UnityTearDown]
         public IEnumerator TearDown()
         {
-            RunnerGame.TestTime = -1f;
-            RunnerGame.Invincible = false;
+            RunnerGame.TestMetres = -1f;
+            RunnerGame.Invincible = RunnerGame.Autopilot = false;
             Time.timeScale = 1f;
-            PlayerPrefs.SetInt("runner.best", _bestBefore);
+            PlayerPrefs.SetInt(Best, _bestBefore);
             if (_sender != null && !_sender.HasExited) _sender.Kill();
             _sender?.Dispose();
             _sender = null;
@@ -60,91 +66,113 @@ namespace MoveIt.Games.Runner.Tests
         public IEnumerator TheScriptedPlayer_StartsARun_JumpsAndSlides()
         {
             RunnerGame.Invincible = true;
-            bool title = false, count = false, run = false, jump = false, slide = false, egg = false;
-            int jumps = 0, slides = 0;
+            bool title = false, count = false, run = false, jump = false, slide = false, still = false;
+            int jumps = 0, slides = 0, lanes = 0, lane = 0;
             bool inAir = false, sliding = false;
-            float slideFrom = -1f;
-            float phaseFrom = 0f;
+            float phaseFrom = 0f, slideFrom = 0f;
             string phase = "";
-            int eggs = 0;
-            float eggAt = -1f;
             yield return RunFakePlayer(() =>
             {
-                if (_game.Phase != phase)
-                {
-                    phase = _game.Phase;
-                    phaseFrom = Time.time;
-                }
+                if (_game.Phase != phase) { phase = _game.Phase; phaseFrom = Time.time; }
                 float into = Time.time - phaseFrom;
                 var p = _game.Player;
                 if (phase == "Running")
                 {
                     if (p.InAir && !inAir) jumps++;
-                    if (p.IsSliding && !sliding)
-                    {
-                        slides++;
-                        slideFrom = Time.time;
-                    }
+                    if (p.IsSliding && !sliding) { slides++; slideFrom = Time.time; }
+                    if (_game.Moves.Lane != lane) { lane = _game.Moves.Lane; lanes++; }
                     inAir = p.InAir;
                     sliding = p.IsSliding;
-                    if (_game.Eggs > eggs)
-                    {
-                        eggs = _game.Eggs;
-                        if (eggAt < 0f) eggAt = Time.time;
-                    }
                 }
-                if (!title && phase == "Waiting" && Time.timeSinceLevelLoad > 2.4f) { title = true; return "runner_title.png"; }
-                if (!count && phase == "Countdown" && into > 1.3f) { count = true; return "runner_countdown.png"; }
-                if (!run && phase == "Running" && into > 5f) { run = true; return "runner_run.png"; }
-                if (!jump && phase == "Running" && p.InAir && p.FeetY > 1.2f) { jump = true; return "runner_jump.png"; }
-                if (!slide && phase == "Running" && p.IsSliding && slideFrom > 0f && Time.time - slideFrom > 0.25f) { slide = true; return "runner_slide.png"; }
-                if (!egg && eggAt > 0f && Time.time - eggAt > 0.18f) { egg = true; return "runner_egg.png"; }
+                if (!still && phase == "Waiting" && PlayerGate.State(BodyInput.Instance) == GateState.Calibrating && BodyInput.Instance.Gestures.CalibrationProgress > 0.4f) { still = true; return "title_still.png"; }
+                if (!title && phase == "Waiting" && PlayerGate.State(BodyInput.Instance) == GateState.Ready) { title = true; return "title_ready.png"; }
+                if (!count && phase == "Countdown" && into > 1.0f) { count = true; return "countdown.png"; }
+                if (!run && phase == "Running" && into > 2.2f) { run = true; return "run_first.png"; }
+                if (!jump && phase == "Running" && p.InAir && p.FeetY > 1.2f) { jump = true; return "run_jump.png"; }
+                if (!slide && phase == "Running" && p.IsSliding && Time.time - slideFrom > 0.2f) { slide = true; return "run_slide.png"; }
                 return null;
             }, "runner", 70f);
-            Debug.Log($"[RunnerTest] {jumps} jumps, {slides} slides, {eggs} eggs, {_game.Distance:0} m");
+            Debug.Log($"[RunnerTest] {jumps} jumps, {slides} slides, {lanes} changes of lane, {_game.Eggs} eggs, {_game.Distance:0} m");
             Assert.IsTrue(run, "the hands up started a run");
             Assert.GreaterOrEqual(jumps, 2, "the hops jumped");
             Assert.GreaterOrEqual(slides, 1, "the duck slid");
+            Assert.GreaterOrEqual(lanes, 2, "the steps changed lanes");
             Assert.Greater(_game.Distance, 80f, "the run went on");
         }
 
-        [UnityTest, Timeout(150000)]
-        public IEnumerator TheValley_AtEveryTimeOfDay_ThenACrash_AndANewRecord()
+        [UnityTest, Timeout(100000)]
+        public IEnumerator TheGameItself_RunsTheRealCourse_ThroughTheDay()
         {
-            PlayerPrefs.SetInt("runner.best", 1);
-            RunnerGame.Invincible = true;
-            yield return Wait(1.5f);
+            PlayerPrefs.SetInt(Best, 230);
+            yield return Open();
+            yield return Wait(1.2f);
+            yield return Screenshot("title.png");
+            RunnerGame.Autopilot = true;
             _game.TestStart();
-            yield return Wait(4.5f);
-            Assert.AreEqual("Running", _game.Phase);
-            string[] names = { "morning", "day", "golden", "sunset", "night", "dawn" };
-            // the scarf streams back in the run's wind
-            Assert.IsTrue(_game.Player.ScarfReady, "the scarf's bones found");
-            var running = _game.Player.ScarfTip(0);
-            Debug.Log($"[RunnerTest] scarf tip running {running}");
-            Assert.Less(running.z, -0.35f, "the scarf streams back while running");
-            for (int i = 0; i < names.Length; i++)
+            yield return Until(() => _game.Phase == "Running", 5f);
+            // the first seconds as they are: the three moves with their pictures, the gate of the best run so far
+            string[] at = { "30", "39", "60", "88", "215" };
+            foreach (string metres in at)
             {
-                RunnerGame.TestTime = 4f + i * (RunnerWorld.TimeHold + RunnerWorld.TimeBlend);
-                yield return Wait(2.2f);
-                yield return Screenshot($"runner_tod_{names[i]}.png");
+                float want = float.Parse(metres);
+                yield return Until(() => _game.Distance > want, 25f);
+                yield return Screenshot($"run_{metres}m.png");
             }
-            // a crash: nothing steers, Dino runs into the first thing in the middle lane
-            RunnerGame.TestTime = 4f;
-            RunnerGame.Invincible = false;
-            float deadline = Time.realtimeSinceStartup + 40f;
-            while (_game.Phase == "Running" && Time.realtimeSinceStartup < deadline) yield return null;
-            Assert.AreEqual("Crashed", _game.Phase, "ran into something");
-            yield return Wait(0.9f);
-            yield return Screenshot("runner_crash.png");
+            string[] hours = { "morning", "day", "golden", "sunset", "night", "dawn" };
+            for (int i = 0; i < hours.Length; i++)
+            {
+                RunnerGame.TestMetres = i * RunnerWorld.HourLength + 60f;
+                yield return Wait(0.7f);
+                yield return Screenshot($"hour_{hours[i]}.png");
+            }
+            RunnerGame.TestMetres = -1f;
+            Time.timeScale = 3f;
+            yield return Until(() => _game.Distance > 900f, 30f);
+            Time.timeScale = 1f;
+            Debug.Log($"[RunnerTest] {_game.Distance:0} m by itself, {_game.Eggs} eggs, {_game.Bumps} bumps, speed {_game.Speed:0.0}");
+            Assert.Greater(_game.Distance, 900f, "it got there");
+            Assert.AreEqual(0, _game.Bumps, "nothing touched on the way");
+            Assert.Greater(_game.Eggs, 40, "eggs picked up");
+        }
+
+        [UnityTest, Timeout(100000)]
+        public IEnumerator ABump_CostsTheEggs_TheNextTheRun()
+        {
+            PlayerPrefs.SetInt(Best, 20);
+            yield return Open();
+            _game.TestStart();
+            yield return Until(() => _game.Phase == "Running", 5f);
+            Time.timeScale = 2f;
+            // nobody moves: over the eggs in the middle, into the first tree
+            yield return Until(() => _game.Bumps == 1, 15f);
+            Time.timeScale = 1f;
+            Assert.AreEqual("Running", _game.Phase, "the eggs saved him");
+            Assert.AreEqual(0, _game.Eggs, "and are gone");
+            Assert.IsTrue(_game.Player.Tripping);
+            yield return Wait(0.18f);
+            yield return Screenshot("bump.png");
+            _game.TestEggs(0);
+            yield return Until(() => { if (_game.Phase == "Running") _game.TestEggs(0); return _game.Phase == "Down"; }, 20f);
+            Assert.AreEqual("Down", _game.Phase);
             yield return Wait(0.8f);
-            var sitting = _game.Player.ScarfTip(0);
-            Debug.Log($"[RunnerTest] scarf tip sitting {sitting}");
-            Assert.Less(sitting.y, -0.2f, "the scarf hangs down once he sits");
-            while (_game.Phase != "GameOver" && Time.realtimeSinceStartup < deadline + 5f) yield return null;
-            yield return Wait(2.6f);
-            yield return Screenshot("runner_results.png");
-            Assert.IsTrue(_game.NewBest, "beat the best of 1");
+            yield return Screenshot("down.png");
+            yield return Until(() => _game.Phase == "Results", 4f);
+            yield return Wait(2.4f);
+            yield return Screenshot("results_record.png");
+            Assert.IsTrue(_game.NewBest);
+            // again, not as far: no record
+            PlayerPrefs.SetInt(Best, 5000);
+            _game.TestStart();
+            yield return Until(() => { if (_game.Phase == "Running") _game.TestEggs(0); return _game.Phase == "Results"; }, 20f);
+            yield return Wait(2.4f);
+            yield return Screenshot("results.png");
+            Assert.IsFalse(_game.NewBest);
+        }
+
+        static IEnumerator Until(System.Func<bool> so, float seconds)
+        {
+            float until = Time.realtimeSinceStartup + seconds;
+            while (!so() && Time.realtimeSinceStartup < until) yield return null;
         }
 
         static IEnumerator Wait(float seconds)
@@ -175,7 +203,7 @@ namespace MoveIt.Games.Runner.Tests
 
         static IEnumerator Screenshot(string name)
         {
-            string dir = Path.GetFullPath(Path.Combine(Application.dataPath, "../../captures"));
+            string dir = Path.GetFullPath(Path.Combine(Application.dataPath, "../../captures/vrapo"));
             Directory.CreateDirectory(dir);
             yield return new WaitForEndOfFrame();
             ScreenCapture.CaptureScreenshot(Path.Combine(dir, name));

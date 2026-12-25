@@ -12,36 +12,28 @@ using Joint = MoveIt.Motion.Joint;
 namespace MoveIt.Games.Paint
 {
     /// <summary>
-    /// "Pikturo!": paint on the TV with your hands. Reworked on 2026-11-10 so that a child can draw without being
-    /// taught (the old screen had every tool, but a child couldn't get a line onto the paper):
+    /// "Pikturo!": paint on the TV with your hands. Reworked on 2026-11-10 so that a child can draw without being taught, again on 2026-12-24 (the user:
+    /// "great hand tracking, all features working correctly and better graphics, matching the aesthetics of" Vishu! and Vrapo!, and a character).
     ///
-    /// <b>Two ways to paint</b> (<see cref="PaintWay"/>, OK on the remote changes it, remembered). <i>Easy</i>, the
-    /// default: raise a hand and it paints, lower it and it stops; either hand, both at once if you like. <i>Two hands</i>
-    /// (how Pikturo worked before): one hand paints while the other is raised to the chest. The rules are in
-    /// <see cref="PaintPen"/>.
+    /// <b>Ways to paint</b> (<see cref="PaintWay"/>, OK held on the remote goes on to the next, remembered). <i>Brush strokes</i>, the default: raise a hand and
+    /// draw; each movement settles into a clean line or shape. <i>Free</i>: the paint goes exactly where the hand goes. Both also with <i>two hands</i>: one
+    /// paints while the other is raised. The rules are in <see cref="PaintPen"/>.
     ///
-    /// <b>The paper is within reach.</b> A hand's place on the paper is its place around the body, the same number of
-    /// pixels per torso length both ways (<see cref="paperScale"/>): a circle in the air is a circle on the paper (the
-    /// old screen stretched the hands' zone over the whole 16:9 screen, 1.44 times wider than tall), the paper's edges
-    /// are an easy reach away, and the brushes (left), colours (right) and buttons (top) sit just beyond them, bigger
-    /// than before. In camera mode the same layout hangs on the player's picture.
+    /// <b>The paper is within reach.</b> A hand's place on the paper is its place around the body, the same number of pixels per torso length both ways
+    /// (<see cref="paperScale"/>): a circle in the air is a circle on the paper, its edges are an easy reach away, and the tools (left), the paints (right)
+    /// and the buttons (top) are just beyond them. In camera mode the same layout hangs on the player's picture.
     ///
-    /// <b>Colouring pages colour themselves in.</b> On a page the marker and the rainbow stay inside the lines
-    /// (<see cref="PageRegions"/>), an area that is mostly coloured fills up, the bucket fills the area a hand rests on,
-    /// and when every area is done the picture is finished (stars, a jingle). Each sheet keeps its painting while you
-    /// look at the others.
+    /// <b>The brush</b> (<see cref="Hand.Track"/>): shown as quickly as the camera allows, a little ahead of its last picture; the line behind it is its own trail,
+    /// and what the stroke settles into is made of the camera's samples themselves (2026-12-24, measured on the user's own drawing with
+    /// tools/motion/paint_bench: 50 ms sooner on the screen than before, and nearer to the way the hand really went).
     ///
-    /// The brush cursor is drawn about one camera frame in the past, on a parabola fitted through the last quarter
-    /// second of raw camera samples (<see cref="HandInterpolator.FitWindow"/>), then through a string stabilizer
-    /// (<see cref="CursorRope"/>): the brush the user preferred on 2026-10-20.
+    /// <b>Colouring pages colour themselves in.</b> On a page the brush and the rainbow stay inside the lines (<see cref="PageRegions"/>), an area that is mostly
+    /// coloured fills up, the bucket fills the area a hand rests on, and when every area is done the picture is finished. Each sheet keeps its painting.
     ///
-    /// Tools from the classic painting games: colour pots, brush sizes, marker / rainbow / spray / neon / glitter
-    /// brushes, stamps (Mario Paint, Kid Pix), eraser, paint bucket, undo, clear, left-right symmetry, colouring pages
-    /// (PNGs in Resources/Paint/Pages, tools/paint/pages.py), a dark sheet for glowing colours, and saving a photo.
+    /// <b>Camera mode</b>: the camera picture is the paper, so children can paint a crown or a moustache on themselves. The picture is framed on the player, so
+    /// the hands line up with their image; while nobody paints the framing follows the player, and the painting moves with it.
     ///
-    /// <b>Camera mode</b> ("Pikturo mbi veten!"): the camera picture is the paper, so children can paint a crown,
-    /// a moustache or wings on themselves. The picture is framed on the player, so the hands line up with their image.
-    /// While nobody paints, the framing follows the player, and the painting moves with it.
+    /// The room, the character and the photos on its wall are in PaintGame.Room.cs, the screen in PaintGameHud.cs.
     /// </summary>
     public sealed partial class PaintGame : MonoBehaviour
     {
@@ -68,14 +60,28 @@ namespace MoveIt.Games.Paint
             public Color Tint;
             public int Owner;
             /// <summary>
-            /// The cursor: a parabola through the last 0.25 s of raw samples, one camera frame behind, never past the
-            /// newest sample. Positions are HUD pixels divided by the frame's scale (torso lengths on the screen), so the
-            /// filter's speed term means the same on the paper and on the camera picture (4 per zone width before = 1.4
-            /// per torso length).
+            /// The brush shown. Brush strokes: right at the newest sample, gliding on (the look-ahead of Boks!'s gloves is not for a brush: 10 ms sooner for twice as
+            /// many sudden steps). Free, where the paint goes exactly where the brush goes: the brush the user chose on 2026-10-19, a camera frame behind on a
+            /// parabola through the last quarter second. Positions are HUD pixels divided by the frame's scale (torso lengths), so the filters mean the same on
+            /// the paper and on the camera picture. On the user's drawing (tools/motion/paint_bench): 80-90 ms behind the hand, the free one 120-130.
             /// </summary>
-            public readonly HandInterpolator Track = new HandInterpolator(2f, 1.4f, 2f) { Margin = 1f, FitWindow = 0.25f };
-            /// <summary>Between the cursor and what it paints or points at: 6 px of string (1080 px tall screen).</summary>
-            public readonly CursorRope Rope = new CursorRope(6f);
+            public HandInterpolator Track => Free ? _exact : _quick;
+            public bool Free
+            {
+                get => _free;
+                set
+                {
+                    _free = value;
+                    Rope.Radius = value ? 6f : 3f;
+                }
+            }
+            bool _free;
+            readonly HandInterpolator _quick = new HandInterpolator(1.2f, 3f, 3f) { Margin = 0f, MaxExtrapolation = 0.06f };
+            readonly HandInterpolator _exact = new HandInterpolator(2f, 1.4f, 2f) { Margin = 1f, FitWindow = 0.25f };
+            /// <summary>The camera's samples since the last frame (HUD px, local time, is the camera AI sure): brush strokes are made of them.</summary>
+            public readonly List<(Vector2 at, float time, bool sure)> Fresh = new List<(Vector2, float, bool)>();
+            /// <summary>Between the cursor and what it paints or points at: 3 px of string, 6 for the free way (1080 px tall screen).</summary>
+            public readonly CursorRope Rope = new CursorRope(3f);
             /// <summary>Seen by the camera, through single unsure frames.</summary>
             public readonly HandPresence Presence = new HandPresence();
             /// <summary>Local time of the last sample the camera AI was sure of (<see cref="sureVisibility"/>).</summary>
@@ -86,6 +92,8 @@ namespace MoveIt.Games.Paint
             public bool HasCursor, CursorVisible;
             public Button Hover;
             public float Dwell;
+            /// <summary>How far the pointer shown is drawn to the middle of the button it rests on (0..1).</summary>
+            public float Pull;
             public bool Pressed;
             /// <summary>While painting: the cursor's speeds, oldest first (finds the arm-drop at the end of a stroke).</summary>
             public readonly List<PenTrace> History = new List<PenTrace>();
@@ -99,6 +107,9 @@ namespace MoveIt.Games.Paint
             /// <summary>Brush strokes: this hand's strokes (cut at rests), the line shown while one is drawn (HUD px) and
             /// its ribbons.</summary>
             public readonly StrokeRecorder Recorder = new StrokeRecorder();
+            /// <summary>...and the way the brush shown went meanwhile: the line one sees while drawing (it ends where the brush is; the samples run a little
+            /// ahead of it).</summary>
+            public readonly StrokeRecorder Trail = new StrokeRecorder { PauseSeconds = float.PositiveInfinity };
             public readonly List<Vector2> LivePath = new List<Vector2>();
             public readonly List<Layer> Live = new List<Layer>();
             /// <summary>The brush went down and the hand rested there: a dab, if it goes away without drawing.</summary>
@@ -153,12 +164,14 @@ namespace MoveIt.Games.Paint
         [SerializeField, Tooltip("Tundu/Brush: stamps into the painting.")] Material brushMaterial;
         [SerializeField, Tooltip("Tundu/PaintStroke with tools/paint/art.py's paint_strokes.png: brush strokes into the painting.")]
         Material strokeMaterial;
-        [Header("The studio (tools/paint/art.py)")]
-        [SerializeField, Tooltip("The HUD's pictures, and their rectangles.")] Texture2D uiSheet;
+        [Header("The room (art/paint) and the screen (tools/paint/hud_art.py)")]
+        [SerializeField, Tooltip("The HUD's pictures, their rectangles, and the strokes of the game's name.")] Texture2D uiSheet;
         [SerializeField] TextAsset uiJson;
-        [SerializeField, Tooltip("The room round the paper (paper mode).")] Texture2D studioTexture;
-        [SerializeField, Tooltip("The drawing board the paper lies on (nine pieces).")] Texture2D boardTexture;
-        [SerializeField, Tooltip("Drawing paper's grain (multiplied over the sheet's colour, repeated).")] Texture2D paperTexture;
+        [SerializeField, Tooltip("The room with the easel, wider than 16:9; the paper lies on its board.")] Texture2D roomTexture;
+        [SerializeField, Tooltip("The living paintbrush (art/paint/pal.blend).")] GameObject palModel;
+        [SerializeField, Tooltip("Tundu/PaintPal.")] Material palMaterial;
+        [SerializeField, Tooltip("Hidden/Tundu/MirrorPrep (Vishu!'s): the camera picture's grain and light.")] Material cameraCleanMaterial;
+        [SerializeField, Tooltip("Hidden/Tundu/PaintCamera: brightened, its colours put right.")] Material cameraGradeMaterial;
 
         [Header("The paper (HUD pixels of a 1080 px tall screen)")]
         [SerializeField, Tooltip("HUD pixels per torso length: a hand's place on the paper is its place around the body. " +
@@ -256,9 +269,8 @@ namespace MoveIt.Games.Paint
         const float ReferenceScale = 480f;
         /// <summary>The paper's top edge, torso lengths above the shoulders (it is 1.65 tall).</summary>
         const float PaperAbove = 0.87f;
-        /// <summary>The middle of the brush and colour grids, torso lengths below the shoulders (just above them: level
-        /// with the paper's middle, and the bottom pots clear of the skeleton mirror in the screen's corner).</summary>
-        const float GridMiddle = -0.02f;
+        /// <summary>The middle of the tools and of the paints, torso lengths below the shoulders (the tools a little higher: the character stands under them).</summary>
+        const float ToolsMiddle = -0.17f, ColorsMiddle = -0.02f;
         /// <summary>OK held this long on the remote changes the way to paint.</summary>
         const float WayHoldSeconds = 1f;
 
@@ -299,14 +311,15 @@ namespace MoveIt.Games.Paint
         /// <summary>Camera mode: the part of the camera picture on screen, in view space (Body coordinates).</summary>
         public Rect CameraCrop => _crop;
         public CameraFeed Feed => _feed;
+        /// <summary>The newest photo's file (written on another thread: <see cref="PhotoSaving"/> until it's there).</summary>
         public string LastPhoto { get; private set; }
+        public bool PhotoSaving => _photoTask != null && !_photoTask.IsCompleted;
 
         PaintCanvas _paperCanvas, _cameraCanvas;
-        Material _bg, _canvasMat, _lineMat, _brush, _shadowMat, _stroke;
+        PaintCameraLook _cameraLook;
+        Material _bg, _canvasMat, _lineMat, _brush, _stroke;
         Mesh _quad;
-        Transform _bgQuad, _canvasQuad, _lineQuad, _shadowQuad, _studioQuad, _boardQuad, _boardShadow;
-        Mesh _boardMesh;
-        Material _studioMat, _boardMat, _boardShadowMat;
+        Transform _bgQuad, _canvasQuad, _lineQuad;
         Texture2D[] _pages;
         Task<PageRegions>[] _pageRegions;
         RenderTexture[] _parked;
@@ -330,16 +343,16 @@ namespace MoveIt.Games.Paint
         Rect _crop;
         Vector2 _frameCentre;
         bool _cropValid, _framedSomeone;
-        float _cropUnit;
+        float _cropUnit, _cropAspect;
+        bool _framed;
         string _toast;
-        float _toastUntil, _flash, _introUntil, _stampSoundAt, _celebrateUntil, _lastPaintAt;
+        float _toastUntil, _flash, _stampSoundAt, _celebrateUntil, _lastPaintAt;
         Color _flashColor = Color.white;
         AudioSource _brushLoop;
         float _brushLevel;
         MotionDebugOverlay _mirror;
         bool _mirrorWasVisible;
-        float _mirrorSize;
-        int _photoCount;
+        Task _photoTask;
         double _lastBodySample;
         // (the way is remembered under a new key since brush strokes became the default: a box that had the easy way
         // because it was the default gets brush strokes)
@@ -364,18 +377,24 @@ namespace MoveIt.Games.Paint
 
         // ---------------------------------------------------------------- lifecycle
 
+        static readonly string[] Sounds =
+        {
+            "paint_down", "paint_settle", "paint_snap", "paint_stamp", "paint_pick", "paint_fill", "paint_undo", "paint_clear", "paint_photo", "ui_move", "ui_select",
+        };
+        readonly List<ResourceRequest> _sounds = new List<ResourceRequest>();
+
         void Start()
         {
             useGUILayout = false;   // OnGUI uses no GUILayout: no layout event before every repaint
+            foreach (string sound in Sounds) _sounds.Add(Resources.LoadAsync<AudioClip>("Sfx/" + sound));   // (loaded when first played, they held the first strokes up)
             _hands = new[] { _right, _left };
             _bodyHands = BodyHands.Instance != null ? BodyHands.Instance : FindAnyObjectByType<BodyHands>();
-            // The skeleton mirror lives on the app-wide motion rig: small in the corner beside the paper (a child sees
-            // that the TV sees them), hidden in camera mode (the picture shows them), and given back to the next scene.
+            // The skeleton mirror lives on the app-wide motion rig: not here (the brushes and the character show that one is seen), given back to the next scene.
             _mirror = MotionSystem.Instance != null ? MotionSystem.Instance.GetComponent<MotionDebugOverlay>() : null;
             if (_mirror != null)
             {
                 _mirrorWasVisible = _mirror.Visible;
-                _mirrorSize = _mirror.CornerSize;
+                _mirror.Visible = false;
             }
 
             _bg = new Material(backgroundMaterial);
@@ -383,26 +402,7 @@ namespace MoveIt.Games.Paint
             _lineMat = new Material(lineArtMaterial);
             _brush = new Material(brushMaterial);
             if (strokeMaterial != null) _stroke = new Material(strokeMaterial);
-            _shadowMat = new Material(lineArtMaterial);
-            _shadowMat.SetTexture("_BaseMap", Texture2D.whiteTexture);
-            _shadowMat.SetColor("_BaseColor", new Color(0f, 0f, 0f, 0.3f));
             _quad = MakeQuadMesh();
-            _studioMat = new Material(backgroundMaterial);
-            _studioMat.SetTexture("_BaseMap", studioTexture != null ? studioTexture : Texture2D.whiteTexture);
-            _studioMat.SetColor("_BaseColor", studioTexture != null ? Color.white : Brand.Current.BackgroundColor);
-            _boardMat = new Material(lineArtMaterial);
-            _boardMat.SetTexture("_BaseMap", boardTexture != null ? boardTexture : Texture2D.whiteTexture);
-            _boardMat.SetColor("_BaseColor", boardTexture != null ? Color.white : new Color(0.85f, 0.6f, 0.36f));
-            _boardShadowMat = new Material(_boardMat);
-            _boardShadowMat.SetColor("_BaseColor", new Color(0.05f, 0.12f, 0.2f, 0.28f));
-            _boardMesh = new Mesh { name = "Paint board" };
-            _boardMesh.MarkDynamic();
-            _studioQuad = CreateQuad("Studio", _studioMat, -4);
-            _boardShadow = CreateQuad("Board shadow", _boardShadowMat, -3);
-            _boardShadow.GetComponent<MeshFilter>().sharedMesh = _boardMesh;
-            _boardQuad = CreateQuad("Board", _boardMat, -2);
-            _boardQuad.GetComponent<MeshFilter>().sharedMesh = _boardMesh;
-            _shadowQuad = CreateQuad("Paper shadow", _shadowMat, -1);
             _bgQuad = CreateQuad("Background", _bg, 0);
             _canvasQuad = CreateQuad("Painting", _canvasMat, 1);
             _lineQuad = CreateQuad("Colouring page", _lineMat, 2);
@@ -413,7 +413,6 @@ namespace MoveIt.Games.Paint
             FindPageRegions();
             _left.Tint = Brand.Current.PlayerColor(1);
             _right.Tint = Brand.Current.PlayerColor(0);
-            _photoCount = Directory.Exists(PhotoDir) ? Directory.GetFiles(PhotoDir, "*.png").Length : 0;
             RightHanded = PlayerPrefs.GetInt(RightHandedKey, 1) == 1;
             Way = (PaintWay)Mathf.Clamp(PlayerPrefs.GetInt(WayKey, (int)PaintWay.Strokes), 0, 3);
 
@@ -426,10 +425,10 @@ namespace MoveIt.Games.Paint
             _guiWidth = Screen.width / (Screen.height / GameHud.Height);
             _frameHud = new Vector2(_guiWidth * 0.5f, paperShoulderY);
             _scale = paperScale;
+            StartRoom();
             ApplyWay();
             ApplyMode();
             Layout();
-            _introUntil = Time.unscaledTime + 9f;
             GameAudio.PlayMusic("paint");
             Debug.Log($"[Paint] Ready: {_pages.Length} colouring pages, paper {paperWidth}x{paperHeight}, {Way}");
         }
@@ -441,10 +440,10 @@ namespace MoveIt.Games.Paint
             if (_mirror != null)
             {
                 _mirror.Visible = _mirrorWasVisible;
-                _mirror.CornerSize = _mirrorSize;
             }
             _paperCanvas?.Dispose();
             _cameraCanvas?.Dispose();
+            _cameraLook?.Dispose();
             if (_parked != null)
                 foreach (var rt in _parked)
                     if (rt != null)
@@ -452,9 +451,9 @@ namespace MoveIt.Games.Paint
                         rt.Release();
                         Destroy(rt);
                     }
-            foreach (var m in new[] { _bg, _canvasMat, _lineMat, _brush, _shadowMat, _stroke, _studioMat, _boardMat, _boardShadowMat })
+            foreach (var m in new[] { _bg, _canvasMat, _lineMat, _brush, _stroke })
                 if (m != null) Destroy(m);
-            if (_boardMesh != null) Destroy(_boardMesh);
+            EndRoom();
             _hud?.Dispose();
             foreach (var layer in _spareLayers) layer.Mesh.Destroy();
             foreach (var hand in new[] { _left, _right })
@@ -489,6 +488,8 @@ namespace MoveIt.Games.Paint
                 foreach (var hand in _hands) UpdateHand(hand, body, dt);
             }
             UpdateStrokes();
+            Canvas.Prepare();
+            UpdateRoom(body, dt);
             Canvas.Dry();
             Canvas.Flush();
             Canvas.Present();
@@ -571,8 +572,15 @@ namespace MoveIt.Games.Paint
             }
             else SwitchOn = false;
             if (!framed) return;
-            if (rightSeen) _right.Track.Sample(body.SampleTime, HandHud(body, _right, body.Raw) / _scale, SwitchOn, now);
-            if (leftSeen) _left.Track.Sample(body.SampleTime, HandHud(body, _left, body.Raw) / _scale, SwitchOn, now);
+            if (rightSeen) Take(_right, body, now);
+            if (leftSeen) Take(_left, body, now);
+        }
+
+        void Take(Hand hand, Body body, double now)
+        {
+            var at = HandHud(body, hand, body.Raw);
+            hand.Track.Sample(body.SampleTime, at / _scale, SwitchOn, now);
+            hand.Fresh.Add((at, (float)hand.Track.LocalTime(body.SampleTime), body.Visibility[(int)hand.Wrist] >= sureVisibility));
         }
 
         void UpdateHand(Hand hand, Body body, float dt)
@@ -609,6 +617,7 @@ namespace MoveIt.Games.Paint
             Dwell(hand, hand.CursorVisible ? ButtonAt(pos, hand.Hover) : null, dt);
             if (Shaped) ApplyStrokes(hand, change, pos, dt, sure);
             else Apply(hand, change, pos, dt);
+            hand.Fresh.Clear();
         }
 
         /// <summary>Development without a camera: the mouse is the brush, its button puts it down.</summary>
@@ -618,6 +627,7 @@ namespace MoveIt.Games.Paint
             var other = _left;
             if (other.TailPending) SettleTail(other);
             other.CursorVisible = false;
+            foreach (var h in _hands) h.Fresh.Clear();
             Dwell(other, null, dt);
             _left.Rope.Reset();    // the camera's cursors start fresh after the mouse
             _right.Rope.Reset();
@@ -658,7 +668,6 @@ namespace MoveIt.Games.Paint
 
             if (change > 0)
             {
-                _introUntil = Mathf.Min(_introUntil, now + 0.5f);
                 if (!resumed)
                 {
                     if (Other(hand).Pen.State != PenState.Painting) PushUndo();   // both hands painting together = one undo step
@@ -747,7 +756,7 @@ namespace MoveIt.Games.Paint
 
         /// <summary>
         /// Brush strokes, one frame of a hand. The brush goes down and lifts as the easy way's does; while it is down the
-        /// hand's points go into its stroke, a rest ends the stroke (it settles) and moving on begins the next one from
+        /// camera's samples of the hand go into its stroke (the mouse: its place each frame) and the brush shown leaves the line one sees, a rest ends the stroke (it settles) and moving on begins the next one from
         /// there; when the brush lifts, the arm's leaving is taken back (as the easy way wipes its wet paint) and the
         /// stroke settles. The bucket works as it does the easy way.
         /// </summary>
@@ -757,7 +766,6 @@ namespace MoveIt.Games.Paint
             var rec = hand.Recorder;
             if (change > 0)
             {
-                _introUntil = Mathf.Min(_introUntil, now + 0.5f);
                 hand.History.Clear();
                 if (Tool == PaintTool.Fill)
                 {
@@ -769,6 +777,7 @@ namespace MoveIt.Games.Paint
                 else
                 {
                     rec.Begin(hud, now, _scale);
+                    hand.Trail.Begin(hud, now, _scale);
                     hand.DotPending = false;
                     GameAudio.Sfx("paint_down", 0.35f);
                     Debug.Log($"[Paint] Stroke starts at {HudToCanvas(hud)} ({Tool}, colour {ColorIndex}, {(hand == _left ? "left" : "right")} hand, " +
@@ -784,7 +793,11 @@ namespace MoveIt.Games.Paint
                     {
                         bool down = why != PenLift.OffPaper || hud.y > _paper.yMax - 0.05f * _scale;
                         float since = PaintPen.LeavingSince(hand.History, now, leavingSpeed * _scale, droppingSpeed * _scale, down);
-                        if (!float.IsPositiveInfinity(since)) rec.TrimFrom(since);
+                        if (!float.IsPositiveInfinity(since))
+                        {
+                            rec.TrimFrom(since);
+                            hand.Trail.TrimFrom(since);
+                        }
                     }
                     FinishStroke(hand, lifted: true);
                 }
@@ -792,6 +805,7 @@ namespace MoveIt.Games.Paint
                 if (hand.DotPending) SettleDot(hand);
                 hand.DotPending = false;
                 rec.Clear();
+                hand.Trail.Clear();
                 hand.LivePath.Clear();
             }
             if (hand.Pen.State != PenState.Painting) return;
@@ -803,16 +817,32 @@ namespace MoveIt.Games.Paint
             }
             hand.History.Add(new PenTrace { Time = now, Speed = hand.Velocity.magnitude, Down = hand.Velocity.y });
             if (hand.History.Count > 240) hand.History.RemoveAt(0);
-            switch (rec.Add(hud, now, sure))
+            if (UsingMouse) Add(hud, now, sure);
+            else foreach (var sample in hand.Fresh) Add(sample.at, sample.time, sample.sure);
+            if (rec.Recording) hand.Trail.Add(hud, now, sure);
+
+            void Add(Vector2 at, float time, bool certain)
             {
-                case StrokeEvent.Paused:
-                    FinishStroke(hand, lifted: false);
-                    break;
-                case StrokeEvent.Resumed:
-                    hand.History.Clear();
-                    break;
+                switch (rec.Add(at, time, certain))
+                {
+                    case StrokeEvent.Paused:
+                        FinishStroke(hand, lifted: false);
+                        hand.Trail.Clear();
+                        break;
+                    case StrokeEvent.Resumed:
+                        hand.History.Clear();
+                        hand.Trail.Begin(rec.RestPoint, now, _scale);
+                        break;
+                }
             }
         }
+
+        bool UsingMouse => _bodyHands != null && _bodyHands.UsingMouse;
+
+        readonly List<Vector2> _evened = new List<Vector2>();
+
+        /// <summary>For tests: a finished stroke's samples, the hand's way made of them, and what it settled as.</summary>
+        public static System.Action<StrokeRecorder, IReadOnlyList<Vector2>, ShapedStroke> StrokeDone;
 
         /// <summary>
         /// A hand's stroke is finished (it rested, or the brush lifted): cleaned up (<see cref="StrokeShaper"/>), and it
@@ -826,8 +856,17 @@ namespace MoveIt.Games.Paint
             // the arm dropping right after a rest: nothing new was drawn (the drop's slow start is what the leaving rule
             // leaves: on the box the scripted arm's was 73 px; a stroke from a rest that ends by the brush lifting, without
             // a rest at its end, is that drop unless it is long)
-            if (rec.FromRest && rec.Length < (lifted ? 0.22f : 0.1f) * _scale) return;
-            StrokeShaper.Shape(rec.Points, _scale, _shaped);
+            float began = Time.realtimeSinceStartup;
+            IReadOnlyList<Vector2> way = UsingMouse ? rec.Points : StrokeShaper.Even(rec.Points, rec.Times, _scale, output: _evened);
+            if (rec.FromRest && StrokeShaper.Length(way) < (lifted ? 0.22f : 0.1f) * _scale) return;   // (the samples' own length is mostly their noise)
+            StrokeShaper.Shape(way, _scale, _shaped);
+            StrokeDone?.Invoke(rec, way, _shaped);
+            if (!lifted && rec.JustArrived)   // (a dab at most, not a little stroke)
+            {
+                _shaped.Kind = StrokeKind.Dot;
+                _shaped.Points.Clear();
+                _shaped.Points.Add(rec.RestPoint);
+            }
             if (_shaped.Kind == StrokeKind.Dot)
             {
                 // the hand rested where the brush went down: a dab, if it goes away from there without drawing
@@ -839,7 +878,8 @@ namespace MoveIt.Games.Paint
                 return;
             }
             hand.DotPending = false;
-            rec.Live(now, hand.LivePath);
+            hand.Trail.Live(now, hand.LivePath);
+            if (hand.LivePath.Count < 2) rec.Live(now, hand.LivePath);   // (a stroke drawn by code has no trail)
 
             var s = _spareSettling.Count > 0 ? _spareSettling.Pop() : new Settling();
             ToCanvas(hand.LivePath, s.From);
@@ -868,11 +908,12 @@ namespace MoveIt.Games.Paint
             if (_shaped.Snapped)
             {
                 GameAudio.Sfx("paint_snap", 0.75f, 1f + 0.06f * (int)_shaped.Kind);
+                _pal?.Hop();
                 if (_shaped.Closed) _pops.Add(new Pop { At = Centre(_shaped.Points), Start = now + s.Duration * 0.7f, Color = s.Brush.Color });
             }
             else if (_shaped.Kind != StrokeKind.Dot) GameAudio.Sfx("paint_settle", 0.55f, 1f, 0.06f);
             Debug.Log($"[Paint] Stroke settles as {_shaped.Kind}{(_shaped.Corners > 0 ? $" ({_shaped.Corners} corners)" : "")}: " +
-                      $"{rec.Points.Count} points, {rec.Length:0} px, {(lifted ? "the brush lifted" : "a rest")}");
+                      $"{rec.Points.Count} points, {rec.Length:0} px, {(lifted ? "the brush lifted" : "a rest")}, {(Time.realtimeSinceStartup - began) * 1000f:0.0} ms");
         }
 
         /// <summary>A dab where the hand rested (raised, held still, lowered without drawing).</summary>
@@ -964,6 +1005,23 @@ namespace MoveIt.Games.Paint
             }
         }
 
+        /// <summary>A path that stays within <paramref name="size"/>: made a small ring round its middle, which a closed ribbon paints as a round dab.</summary>
+        static bool Dab(List<Vector2> path, float size)
+        {
+            if (path.Count == 0) return false;
+            Vector2 lo = path[0], hi = lo;
+            foreach (var p in path)
+            {
+                lo = Vector2.Min(lo, p);
+                hi = Vector2.Max(hi, p);
+            }
+            if ((hi - lo).magnitude > size) return false;
+            var c = (lo + hi) * 0.5f;
+            path.Clear();
+            for (int i = 0; i <= 24; i++) path.Add(c + new Vector2(Mathf.Cos(i * Mathf.PI / 12f), Mathf.Sin(i * Mathf.PI / 12f)) * (size * 0.2f));
+            return true;
+        }
+
         /// <summary>
         /// The strokes on the canvas this frame: each hand's stroke being drawn (the line healing behind the hand), each
         /// finished stroke turning into its clean line, and painted in when it has (one undo step each).
@@ -975,8 +1033,8 @@ namespace MoveIt.Games.Paint
             if (_stroke != null)
                 foreach (var hand in _hands)
                 {
-                    var rec = hand.Recorder;
-                    if (!rec.Recording || rec.Points.Count < 2)
+                    var rec = hand.Trail;
+                    if (!hand.Recorder.Recording || rec.Points.Count < 2)
                     {
                         hand.LivePath.Clear();
                         continue;
@@ -985,6 +1043,9 @@ namespace MoveIt.Games.Paint
                     ToCanvas(hand.LivePath, _path);
                     var brush = Settings;
                     Layers(hand.Live, brush, true);
+                    // a hand that has hardly moved yet: a round dab of paint, not the knot its shaking makes
+                    bool dab = Dab(_path, brush.Size * 1.1f);
+                    foreach (var l in hand.Live) l.Style.Closed = dab;
                     Show(hand.Live, _path, brush, Mathf.Max(0.05f, now - rec.StartTime), canvas, live: true);
                 }
             for (int i = 0; i < _settling.Count; i++)
@@ -1112,6 +1173,7 @@ namespace MoveIt.Games.Paint
             {
                 if (hand.Recorder.Recording) FinishStroke(hand, lifted: true);
                 hand.Recorder.Clear();
+                hand.Trail.Clear();
                 hand.LivePath.Clear();
                 hand.DotPending = false;
             }
@@ -1145,8 +1207,9 @@ namespace MoveIt.Games.Paint
             if (_celebrated || !page.Finished) return;
             _celebrated = true;
             PicturesFinished++;
-            _celebrateUntil = Time.unscaledTime + 4f;
+            _celebrateUntil = Time.unscaledTime + CelebrateSeconds;
             GameAudio.Jingle("jingle_win");
+            _pal?.Cheer(CelebrateSeconds);
             Debug.Log($"[Paint] Picture {PageIndex} is finished");
         }
 
@@ -1216,6 +1279,7 @@ namespace MoveIt.Games.Paint
 
         void PushUndo()
         {
+            _touchedSheet = true;
             Canvas.PushUndo();
             var page = Canvas.Regions;
             if (page == null) return;
@@ -1240,6 +1304,7 @@ namespace MoveIt.Games.Paint
                 hand.Pressed = false;
                 if (button != null) GameAudio.Sfx("ui_move", 0.35f);
             }
+            hand.Pull = Mathf.MoveTowards(hand.Pull, button != null ? 1f : 0f, dt / 0.12f);
             if (button == null) return;
             if (hand.Velocity.magnitude < holdStillSpeed * _scale) hand.Dwell += dt;
             if (!hand.Pressed && hand.Dwell >= button.Hold)
@@ -1310,6 +1375,7 @@ namespace MoveIt.Games.Paint
         /// already on (it doesn't slip off with the hand's small wobbles).</summary>
         Button ButtonAt(Vector2 hud, Button current)
         {
+            if (Celebrating) return null;   // (they're off the screen)
             if (current != null && _buttons.Contains(current) && Grow(current.Rect, 0.045f * _scale).Contains(hud)) return current;
             Button best = null;
             float bestD = float.MaxValue;
@@ -1357,7 +1423,7 @@ namespace MoveIt.Games.Paint
             PlayerPrefs.Save();
             ApplyWay();
             GameAudio.Sfx("ui_select", vary: 0f);
-            _introUntil = Time.unscaledTime + 7f;   // the card shows how this way works
+            StrokeCount = 0;   // (the character shows how this way works until the first stroke)
             ShowToast(PaintStrings.WayChanged(way));
             Debug.Log($"[Paint] Way: {way}");
         }
@@ -1365,6 +1431,7 @@ namespace MoveIt.Games.Paint
         void ApplyWay()
         {
             SwitchOn = false;
+            foreach (var hand in new[] { _left, _right }) hand.Free = !Shaped;
             float wet = Switched ? wetSeconds : easyWetSeconds;
             if (_paperCanvas != null) _paperCanvas.WetSeconds = wet;
             if (_cameraCanvas != null) _cameraCanvas.WetSeconds = wet;
@@ -1400,6 +1467,7 @@ namespace MoveIt.Games.Paint
             ColorIndex = Mathf.Clamp(index, 0, Palette.Length - 1);
             if (Tool == PaintTool.Eraser) Tool = PaintTool.Marker;   // picking a colour means "paint with it"
             GameAudio.Sfx("paint_pick", 1f, 0.85f + 0.04f * ColorIndex);
+            _pal?.Dip();
             Debug.Log($"[Paint] Colour {ColorIndex}");
         }
 
@@ -1444,7 +1512,7 @@ namespace MoveIt.Games.Paint
             GameAudio.Sfx("paint_clear");
             _flash = 0.6f;
             _flashColor = CurrentMode == Mode.Paper ? (DarkPaper ? darkPaperColor : paperColor) : Color.white;
-            ShowToast(PaintStrings.Cleared);
+            _touchedSheet = false;
         }
 
         /// <summary>The next sheet: blank, each colouring page, the dark sheet, and round again. Every sheet keeps its
@@ -1553,7 +1621,6 @@ namespace MoveIt.Games.Paint
                     };
                 if (_feed == null) _feed = CameraFeed.Request();
                 _cropValid = _framedSomeone = false;
-                _introUntil = Time.unscaledTime + 6f;
             }
             else if (_feed != null)
             {
@@ -1572,6 +1639,7 @@ namespace MoveIt.Games.Paint
             foreach (var hand in new[] { _left, _right })
             {
                 hand.Track.Reset();
+                hand.Fresh.Clear();
                 hand.Rope.Reset();
                 hand.HasCursor = false;
                 hand.TailPending = false;
@@ -1585,23 +1653,16 @@ namespace MoveIt.Games.Paint
             int page = PageIndex;
             _lineQuad.gameObject.SetActive(paper && page >= 0);
             if (paper && page >= 0) _lineMat.SetTexture("_BaseMap", _pages[page]);
-            _shadowQuad.gameObject.SetActive(paper);
-            _studioQuad.gameObject.SetActive(paper);
-            _boardQuad.gameObject.SetActive(paper);
-            _boardShadow.gameObject.SetActive(paper);
+            _roomQuad.gameObject.SetActive(paper);
+            _bgQuad.gameObject.SetActive(!paper || DarkPaper);   // (the light sheet is in the room's picture, in the room's light)
             if (paper)
             {
-                _bg.SetTexture("_BaseMap", paperTexture != null ? paperTexture : Texture2D.whiteTexture);
-                _bg.SetTextureScale("_BaseMap", paperTexture != null ? new Vector2(paperWidth / (float)paperTexture.width, paperHeight / (float)paperTexture.height) : Vector2.one);
+                _bg.SetTexture("_BaseMap", Texture2D.whiteTexture);   // (plain: a grain reads as dirt in a small photo)
+                _bg.SetTextureScale("_BaseMap", Vector2.one);
                 _bg.SetTextureOffset("_BaseMap", Vector2.zero);
                 _bg.SetColor("_BaseColor", DarkPaper ? darkPaperColor : paperColor);
             }
-            if (cam != null) cam.backgroundColor = paper ? Brand.Current.BackgroundColor : Color.black;
-            if (_mirror != null)
-            {
-                _mirror.Visible = paper && _mirrorWasVisible;
-                _mirror.CornerSize = 0.16f;
-            }
+            if (cam != null) cam.backgroundColor = WallColor;
             _laidScale = -1f;
         }
 
@@ -1627,25 +1688,31 @@ namespace MoveIt.Games.Paint
             RenderTexture.active = rt;
             tex.ReadPixels(new Rect(0, 0, w, h), 0, 0, false);
             RenderTexture.active = active;
+            Hang(rt);
             RenderTexture.ReleaseTemporary(rt);
-            byte[] png = tex.EncodeToPNG();
+            byte[] raw = tex.GetRawTextureData();
+            var format = tex.graphicsFormat;
             Destroy(tex);
-
-            try
+            string dir = PhotoDir, path = Path.Combine(dir, $"tundu-{DateTime.Now:yyyyMMdd-HHmmss-fff}.png");
+            int keep = keepPhotos;
+            var before = _photoTask;
+            LastPhoto = path;
+            _photoTask = Task.Run(() =>   // (packing it takes the box a good part of a second)
             {
-                Directory.CreateDirectory(PhotoDir);
-                LastPhoto = Path.Combine(PhotoDir, $"tundu-{DateTime.Now:yyyyMMdd-HHmmss-fff}.png");
-                File.WriteAllBytes(LastPhoto, png);
-                var all = Directory.GetFiles(PhotoDir, "*.png").OrderBy(f => f).ToList();
-                for (int i = 0; i < all.Count - keepPhotos; i++) File.Delete(all[i]);
-                _photoCount = Mathf.Min(all.Count, keepPhotos);
-                ShowToast(PaintStrings.PhotoSaved(_photoCount));
-                Debug.Log($"[Paint] Photo saved: {LastPhoto}");
-            }
-            catch (Exception e)
-            {
-                Debug.LogWarning($"[Paint] Photo not saved: {e.Message}");
-            }
+                try
+                {
+                    before?.Wait();
+                    Directory.CreateDirectory(dir);
+                    File.WriteAllBytes(path, ImageConversion.EncodeArrayToPNG(raw, format, (uint)w, (uint)h));
+                    var all = Directory.GetFiles(dir, "tundu-2*.png").OrderBy(f => f).ToList();   // (Vishu!'s photos are its own)
+                    for (int i = 0; i < all.Count - keep; i++) File.Delete(all[i]);
+                    Debug.Log($"[Paint] Photo saved: {path}");
+                }
+                catch (Exception e)
+                {
+                    Debug.LogWarning($"[Paint] Photo not saved: {e.Message}");
+                }
+            });
             GameAudio.Sfx("paint_photo", vary: 0f);
             _flash = 1f;
             _flashColor = Color.white;
@@ -1735,19 +1802,24 @@ namespace MoveIt.Games.Paint
                 centre = new Vector2(imageAspect * 0.5f, 0.62f);
             }
 
-            bool painting = _hands.Any(h => h.Pen.State == PenState.Painting || h.TailPending);
+            // hold the framing still while painting, so strokes stay where they were put (once it has found the player: a hand that paints at once froze it halfway)
+            bool painting = _framed && _hands.Any(h => h.Pen.State == PenState.Painting || h.TailPending);
+            if (Mathf.Abs(imageAspect - _cropAspect) > 0.01f) _cropValid = false;   // (another camera picture than thought until now: it isn't 16:9 on the box)
+            _cropAspect = imageAspect;
             if (!_cropValid)
             {
+                _framed = false;
                 _crop = target;
                 _frameCentre = centre;
                 _cropValid = true;
             }
-            else if (!painting)   // hold the framing still while painting, so strokes stay where they were put
+            else if (!painting)
             {
                 float k = 1f - Mathf.Exp(-dt / 0.6f);
                 bool clearMove = Vector2.Distance(target.center, _crop.center) > 0.04f * _crop.height ||
                                  Mathf.Abs(target.height / _crop.height - 1f) > 0.05f;
-                if (clearMove)
+                if (!clearMove) _framed = _framedSomeone;
+                else
                 {
                     _crop = new Rect(Vector2.Lerp(_crop.position, target.position, k), Vector2.Lerp(_crop.size, target.size, k));
                     _frameCentre = Vector2.Lerp(_frameCentre, centre, k);
@@ -1757,7 +1829,10 @@ namespace MoveIt.Games.Paint
             if (live)
             {
                 // raw camera image -> mirrored view: u = 1 - x / aspect, v = y
-                _bg.SetTexture("_BaseMap", _feed.Texture);
+                if (_cameraLook == null && cameraCleanMaterial != null && cameraGradeMaterial != null) _cameraLook = new PaintCameraLook(cameraCleanMaterial, cameraGradeMaterial);
+                var face = body != null ? (Vector2)body.Joints[(int)Joint.Nose] : new Vector2(imageAspect * 0.5f, 0.62f);
+                var shown = new Rect(1f - _crop.xMax / imageAspect, _crop.yMin, _crop.width / imageAspect, _crop.height);
+                _bg.SetTexture("_BaseMap", _cameraLook != null ? _cameraLook.Show(_feed, new Vector2(1f - face.x / imageAspect, face.y), shown) : _feed.Texture);
                 _bg.SetTextureScale("_BaseMap", new Vector2(-_crop.width / imageAspect, _crop.height));
                 _bg.SetTextureOffset("_BaseMap", new Vector2(1f - _crop.xMin / imageAspect, _crop.yMin));
                 _bg.SetColor("_BaseColor", Color.white);
@@ -1765,7 +1840,7 @@ namespace MoveIt.Games.Paint
             else
             {
                 _bg.SetTexture("_BaseMap", Texture2D.whiteTexture);
-                _bg.SetColor("_BaseColor", Brand.Current.BackgroundColor);
+                _bg.SetColor("_BaseColor", WallColor);
             }
         }
 
@@ -1808,65 +1883,28 @@ namespace MoveIt.Games.Paint
             return go.transform;
         }
 
+        /// <summary>Scene units a HUD pixel.</summary>
+        float PerPixel => cam.orthographicSize * 2f / GameHud.Height;
+
+        /// <summary>A point of the screen (HUD pixels) in the scene (z 0).</summary>
+        Vector3 ToWorld(Vector2 hud)
+        {
+            var origin = cam.transform.position;
+            return new Vector3(origin.x + (hud.x - _guiWidth * 0.5f) * PerPixel, origin.y + (GameHud.Height * 0.5f - hud.y) * PerPixel, 0f);
+        }
+
+        void Place(Transform quad, Rect hud)
+        {
+            quad.position = ToWorld(hud.center);
+            quad.localScale = new Vector3(hud.width * PerPixel, hud.height * PerPixel, 1f);
+        }
+
         /// <summary>The sheet's quads (paper or camera picture, painting, page lines) where the layout puts the paper.</summary>
         void FitQuads()
         {
-            float h = cam.orthographicSize * 2f, w = h * cam.aspect;
-            Vector3 origin = cam.transform.position;
-            void Place(Transform quad, Rect hud)
-            {
-                quad.position = new Vector3(origin.x + (hud.center.x / _guiWidth - 0.5f) * w, origin.y + (0.5f - hud.center.y / GameHud.Height) * h, 0f);
-                quad.localScale = new Vector3(hud.width / _guiWidth * w, hud.height / GameHud.Height * h, 1f);
-            }
             Place(_bgQuad, _paper);
             Place(_canvasQuad, _paper);
             Place(_lineQuad, _paper);
-            Place(_shadowQuad, new Rect(_paper.x + 8f, _paper.y + 10f, _paper.width, _paper.height));
-            Place(_studioQuad, new Rect(0f, 0f, _guiWidth, GameHud.Height));
-            // the board: a little bigger than the paper, in nine pieces (its corners stay round), its shadow on the wall
-            var board = new Rect(_paper.x - 30f, _paper.y - 30f, _paper.width + 60f, _paper.height + 62f);
-            NineMesh(_boardMesh, board, 46f, 64f / 256f, w, h, origin);
-            _boardQuad.position = Vector3.zero;
-            _boardQuad.localScale = Vector3.one;
-            _boardShadow.position = new Vector3(14f / GameHud.Height * h, -18f / GameHud.Height * h, 0f);
-            _boardShadow.localScale = Vector3.one;
-        }
-
-        /// <summary>A picture stretched over a rectangle of the screen (HUD px) in nine pieces: corners
-        /// <paramref name="border"/> px on the screen, <paramref name="uvBorder"/> of the texture; the mesh in world space.</summary>
-        void NineMesh(Mesh mesh, Rect hud, float border, float uvBorder, float worldW, float worldH, Vector3 origin)
-        {
-            float X(float x) => origin.x + (x / _guiWidth - 0.5f) * worldW;
-            float Y(float y) => origin.y + (0.5f - y / GameHud.Height) * worldH;
-            float[] xs = { hud.xMin, hud.xMin + border, hud.xMax - border, hud.xMax };
-            float[] ys = { hud.yMin, hud.yMin + border, hud.yMax - border, hud.yMax };
-            float[] us = { 0f, uvBorder, 1f - uvBorder, 1f };
-            float[] vs = { 1f, 1f - uvBorder, uvBorder, 0f };
-            var verts = new Vector3[16];
-            var uvs = new Vector2[16];
-            var colours = new Color[16];
-            for (int j = 0; j < 4; j++)
-                for (int i = 0; i < 4; i++)
-                {
-                    verts[j * 4 + i] = new Vector3(X(xs[i]), Y(ys[j]), 0f);
-                    uvs[j * 4 + i] = new Vector2(us[i], vs[j]);
-                    colours[j * 4 + i] = Color.white;
-                }
-            var tris = new int[54];
-            int t = 0;
-            for (int j = 0; j < 3; j++)
-                for (int i = 0; i < 3; i++)
-                {
-                    int a = j * 4 + i;
-                    tris[t++] = a; tris[t++] = a + 1; tris[t++] = a + 5;
-                    tris[t++] = a; tris[t++] = a + 5; tris[t++] = a + 4;
-                }
-            mesh.Clear();
-            mesh.vertices = verts;
-            mesh.uv = uvs;
-            mesh.colors = colours;
-            mesh.triangles = tris;
-            mesh.RecalculateBounds();
         }
 
         // ---------------------------------------------------------------- layout
@@ -1874,9 +1912,9 @@ namespace MoveIt.Games.Paint
         /// <summary>
         /// Everything sits where a hand reaches it, measured in torso lengths from the player's shoulders (x to the
         /// screen's right, y down): the paper from 1.1 to the left to 1.1 to the right and from 0.87 above to 0.78
-        /// below; the brushes in two columns left of it (1.25 and 1.49 out), the colours in two columns right of it,
-        /// the buttons in a row above (1.0 up: a hand well above the head, they are pressed rarely). The far corners of
-        /// the paper and of the colour and brush grids are 1.1-1.2 torso lengths from the nearer shoulder; an arm
+        /// below; the tools in two columns left of it (1.27 and 1.5 out), the paints in two columns right of it,
+        /// the buttons in a row above (1.05 up: a hand well above the head, they are pressed rarely). The far corners of
+        /// the paper, the tools and the paints are 1.1-1.25 torso lengths from the nearer shoulder; an arm
         /// reaches 1.37.
         /// </summary>
         void Layout()
@@ -1897,26 +1935,32 @@ namespace MoveIt.Games.Paint
                 ? new Rect(cx - 1.1f * s, sy - PaperAbove * s, 2.2f * s, 1.65f * s)
                 : new Rect(0f, 0f, _guiWidth, GameHud.Height);
 
+            // on the camera's picture the player stands where they like: the strips stay on the screen (nearer to them, never further)
+            bool camera = CurrentMode == Mode.Camera;
+            float ToolX() => camera ? Mathf.Max(cx, 14f + 1.66f * s) : cx;
+            float PotX() => camera ? Mathf.Min(cx, _guiWidth - 14f - 1.60f * s) : cx;
+            float barY = camera ? Mathf.Clamp(sy, 14f + 0.72f * s, Mathf.Max(14f + 0.72f * s, GameHud.Height - 14f - 0.63f * s)) : sy;
+
             float tool = 0.225f * s;
             for (int i = 0; i < ToolCount; i++)
             {
                 int column = i % 2, row = i / 2;   // the marker nearest the paper, the bucket at the bottom
-                float x = cx - (1.25f + 0.24f * column) * s, y = sy + (GridMiddle + (row - 1.5f) * 0.27f) * s;
+                float x = ToolX() - (1.27f + 0.23f * column) * s, y = barY + (ToolsMiddle + (row - 1.5f) * 0.262f) * s;
                 _buttons.Add(new Button
                 {
                     Kind = ButtonKind.Tool, Index = i, Rect = Centred(x, y, tool, tool), Hold = quickHoldSeconds, Repeat = i == (int)PaintTool.Stamp,
                 });
             }
-            _toolBar = Around(ButtonKind.Tool, 0.03f * s);
+            _toolBar = Around(ButtonKind.Tool, 0.0375f * s);
 
             float pot = 0.19f * s;
             for (int i = 0; i < Palette.Length; i++)
             {
                 int column = i % 2, row = i / 2;
-                float x = cx + (1.25f + 0.225f * column) * s, y = sy + (GridMiddle + (row - 2.5f) * 0.215f) * s;
+                float x = PotX() + (1.25f + 0.22f * column) * s, y = barY + (ColorsMiddle + (row - 2.5f) * 0.205f) * s;
                 _buttons.Add(new Button { Kind = ButtonKind.Color, Index = i, Rect = Centred(x, y, pot, pot), Hold = quickHoldSeconds });
             }
-            _colorBar = Around(ButtonKind.Color, 0.03f * s);
+            _colorBar = Around(ButtonKind.Color, 0.034f * s);
 
             var top = new List<(ButtonKind kind, float hold, bool repeat)> { (ButtonKind.Undo, holdSeconds, true), (ButtonKind.Clear, bigHoldSeconds, false) };
             if (CurrentMode == Mode.Paper && PageCount > 0) top.Add((ButtonKind.Page, holdSeconds + 0.1f, true));
@@ -1925,8 +1969,9 @@ namespace MoveIt.Games.Paint
             if (Switched) top.Add((ButtonKind.Hand, holdSeconds, false));
             top.Add((ButtonKind.Mode, bigHoldSeconds, false));
             top.Add((ButtonKind.Photo, bigHoldSeconds, false));
-            float bw = 0.235f * s, bh = 0.215f * s, pitch = 0.262f * s;
+            float bw = 0.235f * s, bh = 0.255f * s, pitch = 0.262f * s;
             float y0 = Mathf.Max(8f, sy - (PaperAbove + 0.03f) * s - bh);
+            if (camera) cx = Mathf.Clamp(cx, top.Count * pitch * 0.5f + 14f, _guiWidth - top.Count * pitch * 0.5f - 14f);
             for (int i = 0; i < top.Count; i++)
                 _buttons.Add(new Button
                 {

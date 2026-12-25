@@ -1078,3 +1078,45 @@ light, the people hopping as they get worked up), `Tundu/RingDepth` (before the 
 - H (PerfLab `hud=full`) still shows what the camera reads, and the skeleton then.
 
 Left out of the baseline: Wii's replay of the knockout, its blur of what's far, the training's cards, a menu.
+
+## The full game (2026-12-25)
+
+The user: "i want to make the new box game into a full game. what i like about it is everything. the mechanics physics and the character setup. but ... it
+literally looks like it [Wii] at the moment. so i want to update only the graphics to match more our system, dont make it ai looking ... main thing is that it
+should have a boss system where you fight from easiest to hardest x amount of enemies. enemies should not be very unique to each other, should be easy for me to
+change by hand each of them. also most important here is the multiplayer and it should be very performant". The rules, the reader, the computer's mind and how a
+punch feels are as above; what is new round them:
+
+**The ladder** (`RingRoster.Opponents`, `RingProgress`, engine-free). Twelve, weakest first, four in each of three places, the last of each four its boss with a
+belt: the club (Arta, Beni, Mira, **Dritan**), the square by the sea (Sara, Genti, Lori, **Goni**), the big night (Elira, Toni, Kampioni, **Mbreti**). One line
+each in the code: a name, how good (0..1 on Wii's ladder), their guards, a few habits. Whoever is beaten opens the next. Three stars each: won, by a knockout,
+never down. Somebody who keeps losing to one of them is told nothing: that one takes 14 % less to wear down and hits 16 % softer each time, to 0.4 / 0.35 at
+the most, until beaten. Simulated people (24 bouts each; bouts needed for the whole ladder): perfect 12, good 14, a careful child 22, a child 41.
+
+**Two people** (`RingSeries`; chosen with the remote on the title, never because two are seen; each their side of the room, `PlayerSlots`). Each behind their own
+see-through boxer in their half of the screen, the other before them; the same free gloves, no computer. Two persons' punches meet other rules than one against
+the computer only where a bout would otherwise be over in half a minute or never (`RingRules`, the People numbers): two alike box 3-4 minutes, 11-19 of 32 bouts
+each. Whoever is behind in the series wears down 7 % less and hits 7 % harder for every bout of the difference (to seven): a parent and a child come closer, two alike
+never notice. Nobody wins by hanging back. One steps away = it waits for them, a small person steps in between two arrows in their half. The next bout: both go on
+punching, or OK.
+The camera's AI gives each ~15 poses a second then (its runs are shared). Replayed on the labelled recording at half the rate the reader still finds 74-75 of
+the 79 punches (77 at 30), with the full model; the lite one is worse at any rate, so full stays.
+
+**The first bouts teach themselves** (`RingLessons`): a small white person beside the ring shows one move until it's done (punch four times, the gloves before the
+face, out of the way); later only when four punches in a row were stopped, the one that gets past that guard. No words.
+
+**The look** is the other games' (Vrapo!, Vishu!, Volejboll!, Iks!): soft light worked out by Cycles, plain colours, few pieces.
+- *The boxers* are **`art/boks/boxers.blend`**, the user's to change by hand (`art/boks/README.md`): one body, fourteen heads of hair and colours. `export.py`
+  thins them (5.0-5.4 k triangles; their gloves 2.3 k more; a plain shape for the shadow). In the game a boxer is three meshes moved by bone matrices in the
+  shader (`RingFigure`, `RingBody.shader`): no skinning, no animator; the light is a small picture of a ball for each side one looks from, taken from the place itself
+  (`boks_<place>_light.png`); the shadow is the plain shape laid flat (`RingShade`).
+- *The places* are code (`places.py`, `scenes.py`), all their light baked (`bake.py`): the big flat things in one 2048 picture, everything else in the
+  corners' colours: a pixel is one read. People who watch sway and hop with what happens (`_PEOPLE`), nobody animates them. The two sides of the ring one looks over from
+  behind are left out of that camera's picture by layers.
+- *The screen* (`RingHud`, `tools/boks/hud.py`: one sheet, one draw): two health bars with the faces, the clock with three dots for the rounds; the title with the ladder;
+  words only where they're the moment (Boks!, Rrëzim!, 1-10, Fitove! ...). A hit's star is flat, its points fly on as short rays.
+- *Sound*: the punches' as before; the title's song "Rruga për te Brezi", two short tunes for a win and a belt (`tools/music/ring_songs.py`). Bouts have none.
+- The Wii-like first look: `D:\Backups\boks-wii-look-2026-12-25`, git up to bbcd27f.
+
+**Pace**: 0.7 of the screen, 60 frames, four samples an edge (PerfLab `msaa=1|2|4`); the split screen 0.6, and a split bout that can't keep 60 runs at an even 30 until it's over
+(`RingGame.KeepPace`); the title rests at 10 with nobody there. PerfLab: `autoplay=1` (goes up the ladder by itself, nothing kept), `opponent=0-11`, `mode=versus`, `msaa=`.

@@ -191,7 +191,6 @@ namespace MoveIt.Games.Blade.Tests
                 Assert.AreEqual(1, p.Seen.Count, c.name);
                 float way = Mathf.Atan2(p.Seen[0].Cut.Way.y, p.Seen[0].Cut.Way.x) * Mathf.Rad2Deg;
                 Assert.AreEqual(0f, Mathf.DeltaAngle(way, c.way), 25f, $"{c.name}: read {way:0}");
-                Assert.IsTrue(p.Seen[0].Cut.Reaches, c.name);
                 Assert.AreEqual(1, p.Seen[0].Hand);
                 p.Hold(0.3f);
                 p.Move(new Vector2(-0.4f, -1.05f), new Vector2(0.4f, -1.05f), 0.35f);  // the arm dropped back to rest, briskly
@@ -230,14 +229,63 @@ namespace MoveIt.Games.Blade.Tests
         }
 
         [Test]
-        public void ACutOffToTheSide_GoesPast()
+        public void ASlash_CountsWhateverTheOtherHandDoes()
+        {
+            // as people really swing (their own fast arms on the box, 2026-12-21..22): the free hand up before the chest, or thrown
+            // back the other way for balance; the reader before 2026-12-23 lost these
+            var others = new[] { (from: new Vector2(-0.3f, -0.35f), to: new Vector2(-0.3f, -0.35f), name: "held before the chest"), (from: new Vector2(-0.4f, -0.5f), to: new Vector2(-1.0f, -0.4f), name: "thrown back"), (from: new Vector2(-0.6f, -0.2f), to: new Vector2(-0.9f, -0.6f), name: "going along") };
+            foreach (var o in others)
+            {
+                var p = new Person();
+                p.Move(o.from, new Vector2(1.0f, 0.1f), 0.6f);
+                p.Hold(0.1f);
+                p.Move(o.to, new Vector2(-0.5f, -0.2f), 0.22f);
+                p.Hold(0.1f);
+                Assert.AreEqual(1, p.Seen.Count, o.name);
+                Assert.Less(p.Seen[0].Cut.Way.x, -0.8f, o.name);
+            }
+        }
+
+        [Test]
+        public void DrawingBack_AndStrikingAtOnce_IsOneCut_TheStrikes()
         {
             var p = new Person();
-            p.Move(p.Left, new Vector2(1.4f, 0.6f), 0.8f);
-            p.Hold(0.15f);
-            p.Move(p.Left, new Vector2(1.3f, -1f), 0.2f);  // down beside the body, never near the middle
+            p.Move(p.Left, new Vector2(0.3f, -0.3f), 0.5f);
+            p.Hold(0.2f);
+            p.Move(p.Left, new Vector2(1.1f, 0f), 0.24f);    // out, quickly
+            p.Move(p.Left, new Vector2(-0.4f, -0.2f), 0.2f);  // and through, no stop between
+            p.Hold(0.1f);
             Assert.AreEqual(1, p.Seen.Count);
-            Assert.IsFalse(p.Seen[0].Cut.Reaches);
+            Assert.Less(p.Seen[0].Cut.Way.x, -0.8f);
+        }
+
+        [Test]
+        public void ToAndFro_IsACutEachWay()
+        {
+            var p = new Person();
+            p.Move(p.Left, new Vector2(1f, 0f), 0.6f);
+            for (int i = 0; i < 4; i++) p.Move(p.Left, new Vector2(i % 2 == 0 ? -0.8f : 1f, 0f), 0.22f);
+            Assert.AreEqual(4, p.Seen.Count);
+            for (int i = 0; i < 4; i++) Assert.Less(p.Seen[i].Cut.Way.x * (i % 2 == 0 ? 1f : -1f), -0.8f, $"cut {i}");
+        }
+
+        [Test]
+        public void TheArmSinking_AfterACut_IsNoCut_ACutDrawnBackForIs()
+        {
+            var p = new Person();
+            p.Move(p.Left, new Vector2(1.0f, 0.1f), 0.7f);
+            p.Move(p.Left, new Vector2(-0.6f, -0.2f), 0.2f);
+            p.Hold(0.25f);
+            Assert.AreEqual(1, p.Seen.Count, "the slash");
+            p.Move(p.Left, new Vector2(-0.2f, -1.3f), 0.4f);
+            p.Hold(0.2f);
+            Assert.AreEqual(1, p.Seen.Count, "its arm sinks");
+            p.Move(p.Left, new Vector2(0.9f, 0.1f), 0.7f);
+            p.Move(p.Left, new Vector2(-0.6f, -0.1f), 0.2f);
+            p.Move(p.Left, new Vector2(-0.1f, 0.6f), 0.45f);
+            p.Move(p.Left, new Vector2(-0.1f, -0.9f), 0.35f);
+            Assert.AreEqual(3, p.Seen.Count, "a slash, the hand up again, an easy chop");
+            Assert.Less(p.Seen[2].Cut.Way.y, -0.9f);
         }
 
         [Test]

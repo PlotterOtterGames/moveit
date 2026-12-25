@@ -163,7 +163,10 @@ namespace MoveIt.Games.Tennis
         /// <summary>One player's input: their swings and their hints.</summary>
         sealed class Human
         {
-            public readonly SwingDetector Detector = new SwingDetector();
+            /// <summary>Every clear swing told at once (<see cref="SwingDetector.Quick"/>, 2026-12-25).</summary>
+            public readonly SwingDetector Detector = new SwingDetector { Quick = true };
+            /// <summary>Which side they hold the racket hand on while a ball comes: their toy gets ready on it.</summary>
+            public readonly HandSide Side = new HandSide();
             public double LastSample;
             public Body Body;
             public bool RightHanded = true;
@@ -174,6 +177,7 @@ namespace MoveIt.Games.Tennis
             public void Reset()
             {
                 Detector.Reset();
+                Side.Reset();
                 HintedMisses = HintedEarly = HintedLate = HintedVertical = 0;
                 Hint = null;
             }
@@ -762,6 +766,7 @@ namespace MoveIt.Games.Tennis
                 // aren't a swing
                 h.Body = body;
                 h.Detector.Reset();
+                h.Side.Reset();
                 h.LastSample = 0;
             }
             if (body == null || !body.IsTracking || body.SampleTime == h.LastSample) return;
@@ -770,23 +775,42 @@ namespace MoveIt.Games.Tennis
             double age = Math.Max(0.0, Math.Min(_match.HitLag, nowUnix - body.SampleTime));
             double at = _match.Time - age;
             bool playing = Current == Phase.Playing && !_paused && !UsingKeys;
-            if (playing) _match.SawUntil(slot, at);
 
             // the camera's own samples (the detector takes the pose model's glitches out itself: a low-lag filter would
             // smear a one-frame jump into a move), relative to the shoulders as seen in the same frame
             var raw = body.Raw;
             var shoulders = ((Vector2)raw[(int)Joint.LeftShoulder] + (Vector2)raw[(int)Joint.RightShoulder]) * 0.5f;
             int ignored = h.Detector.Ignored;
+            // two players are each seen 10-20 times a second: a picture or two missing is no new hand
+            h.Detector.MaxGap = Mode == TennisMode.Solo ? 0.25f : 0.35f;
             bool swung = h.Detector.Update(body.SampleTime, shoulders, body.FastTorsoLength,
                                            raw[(int)Joint.LeftWrist], body.Visibility[(int)Joint.LeftWrist],
                                            raw[(int)Joint.RightWrist], body.Visibility[(int)Joint.RightWrist], out var swing);
             if (h.Detector.Ignored != ignored && Current == Phase.Playing)
                 Debug.Log($"[Tennis] A hand's jump ignored (the pose model's glitch; {h.Detector.Ignored} so far)");
-            if (!swung) return;
+            // the rules hear how far every swing has been told: a ball doesn't count as missed (nor a point as over) while a move
+            // of the hand is still being looked at (2026-12-25; before, up to the newest picture: with two players a swing late in
+            // its window was told after its ball had been given up)
+            void Seen()
+            {
+                if (playing) _match.SawUntil(slot, at - Math.Max(0.0, body.SampleTime - h.Detector.SettledUntil));
+            }
+            if (playing)
+            {
+                int racket = (int)(h.RightHanded ? Joint.RightWrist : Joint.LeftWrist);
+                float torso = Mathf.Max(1e-3f, body.FastTorsoLength);
+                _match.HandSide(slot, h.Side.Update(body.SampleTime, ((Vector2)raw[racket] - shoulders) / torso, body.Visibility[racket], h.RightHanded));
+            }
+            if (!swung)
+            {
+                Seen();
+                return;
+            }
             SwingsSeen++;
             if (Current != Phase.Playing || _paused || slot >= _match.Humans) return;
             double swingAt = at - (body.SampleTime - swing.Time);
             var result = _match.Swing(slot, swingAt, swing.Speed, swing.Direction, swing.RightHand == h.RightHanded, swing.Gentle);
+            Seen();
             // a gentle move that hit nothing was just the hand moving: no sound, no hint
             if (result is not (SwingResult.Serve or SwingResult.Toss or SwingResult.Backswing or SwingResult.Held) && !(swing.Gentle && result == SwingResult.NoBall))
                 GameAudio.Sfx("tennis_swish", 0.45f, 1f + Random.Range(-0.08f, 0.08f));
@@ -1102,6 +1126,8 @@ namespace MoveIt.Games.Tennis
         {
             bool split = Split;
             _stadium.ShowNearEnd(split);
+            // (the waiting screen shows the court the menu's game is played on)
+            _stadium.ShowDoublesLines((Current == Phase.Waiting ? _menu.Mode : Mode) == TennisMode.Together);
             _stadium.LiteCrowd(split);   // the scene is drawn twice: the crowd as one light mesh a stand
             BoxGraphics.SetSplit(split);   // and at the split screen's lower resolution (on the box)
             ApplyDetail();

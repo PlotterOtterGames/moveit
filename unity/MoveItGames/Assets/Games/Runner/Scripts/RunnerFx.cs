@@ -1,280 +1,256 @@
+using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace MoveIt.Games.Runner
 {
     /// <summary>
-    /// Vrapo!'s juice (the console polish of 2026-11-18): dust kicked up by every footstep, a ring of dust on landing,
-    /// puffs as the runner steps aside, earth spraying from a belly slide, sparkles where an egg is picked up (a gold burst
-    /// for a golden one), stars and a dust cloud in a crash and stars circling the dizzy head, confetti for a new record,
-    /// leaves and petals drifting across the valley by day and fireflies by night, speed lines when the run gets fast,
-    /// smoke rising from the volcano. Particles in one system each (Tundu/ValleyFx: on the curved world), built in code.
+    /// What answers Dino's moves (2026-12-23), each for a reason: a puff where a foot pushes off (one sees the speed), a ring of puffs where he
+    /// lands (one sees the jump is over), dust along a slide, a few sparks where an egg was, his eggs flying off when he bumps into
+    /// something, stars round his head when he sits, paper for a record; and blossom on the wind, a few petals at a time (they come by faster than the
+    /// far valley: one feels how fast one is). Everything is one mesh made anew each frame (Tundu/VrapoBits); the eggs are
+    /// real eggs, drawn with the others.
     /// </summary>
     public sealed class RunnerFx : MonoBehaviour
     {
-        [Header("Materials (Tundu/ValleyFx)")]
-        [SerializeField, Tooltip("Alpha, the soft dot: dust, smoke")] Material dustMaterial;
-        [SerializeField, Tooltip("Added light, a star: sparkles, dizzy stars")] Material starMaterial;
-        [SerializeField, Tooltip("Added light, a streak: speed lines")] Material streakMaterial;
-        [SerializeField, Tooltip("Alpha, a leaf: drifting leaves, petals, confetti")] Material leafMaterial;
-        [SerializeField, Tooltip("Added light, the soft dot: fireflies, glows")] Material glowMaterial;
+        struct Bit
+        {
+            public Vector3 At, Speed;
+            public float Size, Age, Life, Turn, Spin, Falls;
+            public Color32 Colour;
+            public byte Shape;          // 0 a puff (shrinks), 1 a star (shrinks), 2 a paper, 3 a petal
+            public bool Rides;          // goes with the ground
+        }
 
-        static readonly Color Earth = new Color(0.94f, 0.8f, 0.6f, 0.8f);
-        static readonly Color[] SparkleColors =
-        {
-            new Color(1f, 0.79f, 0.24f), Color.white, new Color(0.19f, 0.78f, 0.96f), new Color(1f, 0.55f, 0.5f),
-            new Color(0.55f, 1f, 0.6f),
-        };
-        static readonly Color[] ConfettiColors =
-        {
-            new Color(1f, 0.79f, 0.24f), new Color(1f, 0.35f, 0.31f), new Color(0.19f, 0.78f, 0.96f), new Color(0.48f, 0.38f, 1f),
-            new Color(0.44f, 0.84f, 0.42f), Color.white,
-        };
-        static readonly Color[] LeafColors =
-        {
-            new Color(0.5f, 0.78f, 0.36f), new Color(0.8f, 0.86f, 0.4f), new Color(1f, 0.62f, 0.72f), new Color(1f, 0.92f, 0.7f),
-        };
+        struct Loose { public Vector3 At, Speed, Spin; public float Age; }
 
-        Transform _player;
-        Camera _cam;
-        ParticleSystem _dust, _sparks, _confetti, _leaves, _flies, _speed, _smoke;
-        readonly Transform[] _dizzy = new Transform[4];
-        bool _dizzyOn;
+        [SerializeField] Material material;
+        const int Most = 260;
+        const float LooseLife = 1.15f;
+
+        readonly List<Bit> _bits = new List<Bit>(Most);
+        readonly List<Loose> _loose = new List<Loose>();
+        readonly List<Vector3> _v = new List<Vector3>();
+        readonly List<Color32> _c = new List<Color32>();
+        readonly List<Vector2> _uv = new List<Vector2>();
+        readonly List<int> _t = new List<int>();
+        Mesh _mesh;
+        Transform _eye;
         Vector3 _dizzyAt;
-        float _speedAccumulator, _leafAccumulator, _flyAccumulator, _smokeAccumulator;
-        Vector3 _crater;
+        bool _dizzy;
+        float _slideDue;
 
-        public void Setup(Transform player, Camera cam, Vector3 crater)
+        static readonly Color32 Dust = new Color32(250, 226, 178, 255), Gold = new Color32(255, 205, 70, 255), Pale = new Color32(255, 250, 235, 255), Coral = new Color32(255, 107, 87, 255);
+        static readonly Color32[] Paper = { new Color32(255, 201, 60, 255), new Color32(255, 90, 78, 255), new Color32(63, 178, 240, 255), new Color32(255, 255, 255, 255) };
+
+        public void Setup(Camera cam)
         {
-            _player = player;
-            _cam = cam;
-            _crater = crater;
-            _dust = System("Dust", transform, dustMaterial, 260);
-            _sparks = System("Sparkles", transform, starMaterial, 220);
-            var sm = _sparks.main;
-            sm.gravityModifier = 1.2f;
-            _confetti = System("Confetti", transform, leafMaterial, 240);
-            var cm = _confetti.main;
-            cm.gravityModifier = 0.55f;
-            _leaves = System("Leaves", transform, leafMaterial, 90);
-            _flies = System("Fireflies", transform, glowMaterial, 70);
-            _smoke = System("Volcano Smoke", transform, dustMaterial, 80, curve: 0.25f);
-            if (cam != null)
-            {
-                _speed = System("Speed Lines", cam.transform, streakMaterial, 120, worldSpace: false);
-                var r = _speed.GetComponent<ParticleSystemRenderer>();
-                r.renderMode = ParticleSystemRenderMode.Stretch;
-                r.velocityScale = 0.03f;
-                r.lengthScale = 1.6f;
-            }
-            // the dizzy stars: cartoon yellow, big enough to read from the crash shot
-            var dizzy = starMaterial != null ? new Material(starMaterial) { name = "Dizzy stars" } : null;
-            if (dizzy != null) dizzy.SetColor("_BaseColor", new Color(1f, 0.86f, 0.32f, 1f));
-            for (int i = 0; i < _dizzy.Length; i++)
-            {
-                var star = GameObject.CreatePrimitive(PrimitiveType.Quad).transform;
-                Destroy(star.GetComponent<Collider>());
-                star.name = "Dizzy Star";
-                var renderer = star.GetComponent<Renderer>();
-                renderer.sharedMaterial = dizzy;
-                renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                star.SetParent(transform, false);
-                star.localScale = Vector3.one * 0.46f;
-                star.gameObject.SetActive(false);
-                _dizzy[i] = star;
-            }
+            _eye = cam != null ? cam.transform : null;
+            _mesh = new Mesh { name = "Vrapo bits", bounds = new Bounds(Vector3.zero, Vector3.one * 400f) };
+            _mesh.MarkDynamic();
+            gameObject.AddComponent<MeshFilter>().sharedMesh = _mesh;
+            var r = gameObject.AddComponent<MeshRenderer>();
+            r.sharedMaterial = material;
+            r.shadowCastingMode = ShadowCastingMode.Off;
+            r.receiveShadows = false;
         }
 
-        static ParticleSystem System(string name, Transform parent, Material material, int max, bool worldSpace = true, float curve = 1f)
-        {
-            var go = new GameObject(name);
-            go.transform.SetParent(parent, false);
-            var ps = go.AddComponent<ParticleSystem>();
-            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
-            var main = ps.main;
-            main.maxParticles = max;
-            main.simulationSpace = worldSpace ? ParticleSystemSimulationSpace.World : ParticleSystemSimulationSpace.Local;
-            main.playOnAwake = false;
-            main.startSpeed = 0f;
-            var emission = ps.emission;
-            emission.rateOverTime = 0f;
-            var shape = ps.shape;
-            shape.enabled = false;
-            var color = ps.colorOverLifetime;
-            color.enabled = true;
-            var fade = new Gradient();
-            fade.SetKeys(new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
-                         new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(1f, 0.6f), new GradientAlphaKey(0f, 1f) });
-            color.color = fade;
-            var size = ps.sizeOverLifetime;
-            size.enabled = true;
-            size.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.EaseInOut(0f, 0.7f, 1f, 1.15f));
-            var renderer = go.GetComponent<ParticleSystemRenderer>();
-            if (material != null)
-            {
-                var m = new Material(material) { name = name };
-                m.SetFloat("_Curve", curve);
-                renderer.sharedMaterial = m;
-            }
-            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            renderer.receiveShadows = false;
-            ps.Play();
-            return ps;
-        }
+        void OnDestroy() { if (_mesh != null) Destroy(_mesh); }
 
-        static void Emit(ParticleSystem ps, Vector3 position, Vector3 velocity, float size, float life, Color color, float spin = 0f)
-        {
-            if (ps == null) return;
-            var p = new ParticleSystem.EmitParams
-            {
-                position = position, velocity = velocity, startSize = size, startLifetime = life, startColor = color,
-                rotation = Random.Range(0f, 360f), angularVelocity = spin,
-            };
-            ps.Emit(p, 1);
-        }
+        public void Clear() { _bits.Clear(); _loose.Clear(); _dizzy = false; }
 
-        // ---------------------------------------------------------------- per frame
+        static float R(float a, float b) => Random.Range(a, b);
 
-        /// <summary>speed: the world's speed (m/s), 0 when it's still; speedFraction 0..1 of the run's range; night 0..1;
-        /// light: the sun's colour now (dust takes it).</summary>
-        public void Tick(float dt, float speed, float speedFraction, float night, Color light)
+        const int Petals = 12;
+        static readonly Color32[] Petal = { new Color32(255, 150, 190, 255), new Color32(255, 246, 236, 255), new Color32(255, 214, 90, 255), new Color32(190, 230, 110, 255) };
+
+        /// <summary>Petals on the wind; the first time (nothing in the air yet) all along the view, then only from ahead. They stay over the meadows and
+        /// drift away from the path: nothing that means nothing flies through the lanes.</summary>
+        void Blossom()
         {
-            if (_player == null) return;
-            // speed lines once the run gets fast
-            if (_speed != null)
+            int have = 0;
+            foreach (var b in _bits) if (b.Shape == 3) have++;
+            for (bool first = have == 0; have < Petals; have++)
             {
-                _speedAccumulator += dt * 46f * Mathf.Clamp01((speedFraction - 0.4f) / 0.6f);
-                while (_speedAccumulator >= 1f)
-                {
-                    _speedAccumulator -= 1f;
-                    float a = Random.Range(0f, Mathf.PI * 2f);
-                    var local = new Vector3(Mathf.Cos(a) * Random.Range(2.8f, 4.2f), Mathf.Sin(a) * Random.Range(1.6f, 2.5f) + 0.4f, 16f);
-                    Emit(_speed, local, new Vector3(0f, 0f, -58f), Random.Range(0.05f, 0.09f), 0.33f, new Color(1f, 1f, 1f, 0.42f));
-                }
-            }
-            // leaves and petals drifting across the path by day, coming with the world
-            _leafAccumulator += dt * 4.5f * (1f - night);
-            while (_leafAccumulator >= 1f)
-            {
-                _leafAccumulator -= 1f;
-                var at = new Vector3(Random.Range(-9f, 9f), Random.Range(3.5f, 7f), Random.Range(8f, 45f));
-                var c = LeafColors[Random.Range(0, LeafColors.Length)];
-                c.a = 0.95f;
-                Emit(_leaves, at, new Vector3(Random.Range(-1.2f, 1.2f), Random.Range(-1.1f, -0.5f), -speed + Random.Range(-0.5f, 0.5f)),
-                     Random.Range(0.14f, 0.24f), Random.Range(3.5f, 5f), c, Random.Range(-160f, 160f));
-            }
-            // fireflies by night: slow, glowing, beside the path
-            _flyAccumulator += dt * 14f * night;
-            while (_flyAccumulator >= 1f)
-            {
-                _flyAccumulator -= 1f;
                 float side = Random.value < 0.5f ? -1f : 1f;
-                var at = new Vector3(side * Random.Range(3.5f, 11f), Random.Range(0.4f, 2.6f), Random.Range(4f, 60f));
-                Emit(_flies, at, new Vector3(Random.Range(-0.4f, 0.4f), Random.Range(-0.15f, 0.3f), -speed + Random.Range(-0.4f, 0.4f)),
-                     Random.Range(0.18f, 0.32f), Random.Range(2.5f, 4.5f), new Color(0.85f, 1f, 0.45f, 1f));
-            }
-            // the volcano's smoke, rising and drifting
-            _smokeAccumulator += dt * 1.6f;
-            while (_smokeAccumulator >= 1f)
-            {
-                _smokeAccumulator -= 1f;
-                var tint = Color.Lerp(new Color(0.96f, 0.95f, 0.98f, 0.75f), new Color(0.5f, 0.52f, 0.7f, 0.75f), night);
-                Emit(_smoke, _crater + new Vector3(Random.Range(-5f, 5f), 0f, Random.Range(-5f, 5f)),
-                     new Vector3(Random.Range(0.8f, 2.2f), Random.Range(3.2f, 5f), 0f), Random.Range(12f, 18f), 9f, tint);
-            }
-            if (_dizzyOn && _cam != null)
-                for (int i = 0; i < _dizzy.Length; i++)
-                {
-                    float a = Time.time * 4f + i * Mathf.PI * 2f / _dizzy.Length;
-                    _dizzy[i].position = _dizzyAt + new Vector3(Mathf.Cos(a) * 0.5f, 0.09f * Mathf.Sin(a * 2f), Mathf.Sin(a) * 0.34f);
-                    _dizzy[i].rotation = _cam.transform.rotation * Quaternion.Euler(0f, 0f, Time.time * 200f);
-                }
-        }
-
-        // ---------------------------------------------------------------- events
-
-        public void Footstep(Vector3 at, float speed)
-        {
-            for (int i = 0; i < 2; i++)
-                Emit(_dust, at + new Vector3(Random.Range(-0.12f, 0.12f), 0.06f, -0.1f),
-                     new Vector3(Random.Range(-0.5f, 0.5f), Random.Range(0.4f, 1.0f), -speed * 0.9f),
-                     Random.Range(0.32f, 0.5f), Random.Range(0.35f, 0.5f), Earth);
-        }
-
-        public void Land(Vector3 at, float speed)
-        {
-            for (int i = 0; i < 12; i++)
-            {
-                float a = i * Mathf.PI * 2f / 12f;
-                Emit(_dust, at + new Vector3(0f, 0.08f, 0f), new Vector3(Mathf.Cos(a) * 2.4f, 0.45f, Mathf.Sin(a) * 1.4f - speed * 0.85f),
-                     Random.Range(0.38f, 0.55f), 0.5f, Earth);
+                Add(new Vector3(side * R(3.8f, 9f), R(0.8f, 5f), first ? R(4f, 34f) : R(26f, 40f)), new Vector3(side * R(0.1f, 0.8f), R(-0.35f, -0.1f), 0f), R(0.07f, 0.10f), R(5f, 9f), Petal[Random.Range(0, Petal.Length)], 3, 0f, true, R(-2.5f, 2.5f));
             }
         }
 
-        public void TakeOff(Vector3 at, float speed)
+        void Add(Vector3 at, Vector3 speed, float size, float life, Color32 colour, byte shape = 0, float falls = 0f, bool rides = true, float spin = 0f)
         {
-            for (int i = 0; i < 6; i++)
-                Emit(_dust, at + new Vector3(Random.Range(-0.3f, 0.3f), 0.05f, 0f),
-                     new Vector3(Random.Range(-1f, 1f), Random.Range(0.2f, 0.8f), -speed * 0.85f), Random.Range(0.3f, 0.45f), 0.4f, Earth);
+            if (_bits.Count >= Most) return;
+            _bits.Add(new Bit { At = at, Speed = speed, Size = size, Life = life, Colour = colour, Shape = shape, Falls = falls, Rides = rides, Turn = R(0f, 6.28f), Spin = spin });
         }
 
-        public void LanePuff(Vector3 at, float direction, float speed)
+        public void TakeOff(Vector3 at)
         {
-            for (int i = 0; i < 6; i++)
-                Emit(_dust, at + new Vector3(0f, 0.1f, Random.Range(-0.2f, 0.2f)),
-                     new Vector3(-direction * Random.Range(1.6f, 2.8f), Random.Range(0.3f, 0.9f), -speed * 0.8f),
-                     Random.Range(0.3f, 0.48f), 0.42f, Earth);
+            for (int i = 0; i < 5; i++) { float a = i * 1.256f + 0.3f; Add(at + new Vector3(Mathf.Cos(a) * 0.3f, 0.1f, Mathf.Sin(a) * 0.2f), new Vector3(Mathf.Cos(a) * 1.7f, 0.5f, Mathf.Sin(a) * 1.2f + 1.5f), 0.11f + 0.05f * (i * 2 % 5) / 2f, 0.30f, Dust); }
         }
 
-        /// <summary>The belly slide's spray (each frame of it).</summary>
-        public void Slide(Vector3 at, float speed, float dt)
+        public void Land(Vector3 at)
         {
-            if (Random.value > dt * 30f) return;
-            for (int i = 0; i < 2; i++)
-                Emit(_dust, at + new Vector3(Random.Range(-0.3f, 0.3f), 0.08f, 0.5f),
-                     new Vector3(Random.Range(-1.8f, 1.8f), Random.Range(0.6f, 1.6f), -speed * 0.7f), Random.Range(0.3f, 0.5f), 0.45f, Earth);
+            for (int i = 0; i < 9; i++) { float a = i * 0.698f; Add(at + new Vector3(Mathf.Cos(a) * 0.35f, 0.1f, Mathf.Sin(a) * 0.25f), new Vector3(Mathf.Cos(a) * 3f, 0.6f, Mathf.Sin(a) * 2f + 1.5f), 0.13f + 0.05f * (i * 4 % 9) / 4f, 0.34f, Dust); }
         }
 
-        public void Egg(Vector3 at, bool golden)
+        public void Aside(Vector3 at, float way)
         {
-            int n = golden ? 34 : 12;
+            for (int i = 0; i < 3; i++) Add(at + new Vector3(-way * 0.2f, 0.1f, R(-0.2f, 0.2f)), new Vector3(-way * R(1.2f, 2.4f), R(0.4f, 0.9f), 2f), R(0.16f, 0.22f), 0.32f, Dust);
+        }
+
+        public void Slide(Vector3 at, float dt)
+        {
+            _slideDue += dt * 26f;
+            for (; _slideDue >= 1f; _slideDue -= 1f)
+                Add(at + new Vector3(R(-0.35f, 0.35f), 0.08f, R(-0.6f, 0.2f)), new Vector3(R(-1.6f, 1.6f), R(0.5f, 1.3f), 3f), R(0.08f, 0.17f), 0.32f, Dust);
+        }
+
+        public void Egg(Vector3 at)
+        {
+            for (int i = 0; i < 6; i++) { float a = i * 1.047f + R(-0.2f, 0.2f); Add(at, new Vector3(Mathf.Cos(a) * 3.2f, Mathf.Sin(a) * 3.2f + 0.8f, 0f), 0.13f, 0.30f, i % 2 == 0 ? Gold : Pale, 1, 6f, false, 5f); }
+        }
+
+        /// <summary>He bumped into something: a flash of stars, and as many eggs as he had (a dozen at most) hop away.</summary>
+        public void Bump(Vector3 at, int eggs)
+        {
+            for (int i = 0; i < 8; i++) { float a = i * 0.785f + 0.2f; Add(at, new Vector3(Mathf.Cos(a) * 5f, Mathf.Sin(a) * 5f, -0.5f), 0.30f, 0.36f, i % 2 == 0 ? Gold : Pale, 1, 0f, false, 6f); }
+            int n = Mathf.Min(eggs, 12);
             for (int i = 0; i < n; i++)
             {
-                var dir = Random.onUnitSphere;
-                dir.y = Mathf.Abs(dir.y) + 0.3f;
-                var c = golden ? Color.Lerp(new Color(1f, 0.82f, 0.3f), Color.white, Random.value * 0.5f) : SparkleColors[i % SparkleColors.Length];
-                Emit(_sparks, at, dir * Random.Range(2.5f, golden ? 6.5f : 4.5f), Random.Range(0.18f, golden ? 0.42f : 0.32f),
-                     Random.Range(0.4f, golden ? 0.9f : 0.6f), c, Random.Range(-360f, 360f));
+                float a = Mathf.PI * (0.08f + 0.84f * (n == 1 ? 0.5f : i / (n - 1f)));
+                _loose.Add(new Loose { At = at, Speed = new Vector3(Mathf.Cos(a) * R(2.6f, 4.2f), 3.2f + Mathf.Sin(a) * R(2f, 3.4f), R(1f, 4.5f)), Spin = new Vector3(R(-360f, 360f), 0f, R(-360f, 360f)) });
             }
         }
 
-        public void Crash(Vector3 at)
+        /// <summary>A thing is gone: a cloud where it was, as wide as its lane or as the path.</summary>
+        public void Poof(Vector3 at, float wide)
         {
-            for (int i = 0; i < 18; i++)
+            int n = wide > 1f ? 20 : 9;
+            for (int i = 0; i < n; i++)
             {
-                var dir = Random.onUnitSphere;
-                dir.y = Mathf.Abs(dir.y);
-                Emit(_sparks, at, dir * Random.Range(3f, 6.5f), Random.Range(0.25f, 0.48f), 0.75f, SparkleColors[i % 2], Random.Range(-500f, 500f));
+                float a = R(0f, 6.28f);
+                Add(at + new Vector3(R(-1.1f, 1.1f) * wide, R(0.2f, 1.3f), R(-0.4f, 0.4f)), new Vector3(Mathf.Cos(a) * 1.8f, R(0.4f, 1.6f), Mathf.Sin(a) * 1.2f + 2f), R(0.14f, 0.30f), R(0.30f, 0.45f), Dust);
             }
-            for (int i = 0; i < 14; i++)
-                Emit(_dust, at - new Vector3(0f, 0.8f, 0f), Random.onUnitSphere * 2.2f + Vector3.up, Random.Range(0.45f, 0.8f), 0.7f, Earth);
         }
 
-        public void Confetti(Vector3 at, int count = 90)
+        public void Dizzy(bool on, Vector3 head = default) { _dizzy = on; _dizzyAt = head; }
+
+        public void Record(Vector3 at)
         {
-            for (int i = 0; i < count; i++)
+            for (int i = 0; i < 90; i++)
+                Add(at + new Vector3(R(-0.4f, 0.4f), 0f, R(-0.3f, 0.3f)), new Vector3(R(-3.6f, 3.6f), R(4f, 8.5f), R(-1f, 1f)), R(0.09f, 0.14f), R(1.6f, 2.6f), Paper[i % Paper.Length], 2, 7f, false, R(-9f, 9f));
+        }
+
+        /// <summary>speed: the ground's (m/s).</summary>
+        public void Tick(float dt, float speed, RunnerWorld world)
+        {
+            Blossom();
+            for (int i = _bits.Count - 1; i >= 0; i--)
             {
-                var dir = new Vector3(Random.Range(-1f, 1f), Random.Range(0.9f, 1.8f), Random.Range(-1f, 1f));
-                Emit(_confetti, at + Random.insideUnitSphere * 0.4f, dir * Random.Range(3.5f, 6.5f), Random.Range(0.13f, 0.22f),
-                     Random.Range(1.8f, 2.8f), ConfettiColors[i % ConfettiColors.Length], Random.Range(-600f, 600f));
+                var b = _bits[i];
+                b.Age += dt;
+                if (b.Age >= b.Life || b.Shape == 3 && b.At.z < 0f) { _bits[i] = _bits[_bits.Count - 1]; _bits.RemoveAt(_bits.Count - 1); continue; }
+                b.Speed.y -= b.Falls * dt;
+                if (b.Shape == 2) b.Speed *= Mathf.Exp(-1.6f * dt);     // paper sails
+                b.At += b.Speed * dt;
+                if (b.Shape == 3) b.At.x += Mathf.Sin(b.Age * 2.2f + b.Turn) * 0.5f * dt;
+                if (b.Rides) b.At.z -= speed * dt;
+                b.Turn += b.Spin * dt;
+                _bits[i] = b;
+            }
+            for (int i = _loose.Count - 1; i >= 0; i--)
+            {
+                var e = _loose[i];
+                e.Age += dt;
+                if (e.Age > LooseLife) { _loose.RemoveAt(i); continue; }
+                e.Speed.y -= 17f * dt;
+                e.At += e.Speed * dt;
+                e.At.z -= speed * 0.55f * dt;
+                if (e.At.y < 0.28f && e.Speed.y < 0f) { e.At.y = 0.28f; e.Speed.y *= -0.55f; }
+                _loose[i] = e;
+                float s = Mathf.Clamp01((LooseLife - e.Age) / 0.25f);
+                world.Egg(Matrix4x4.TRS(e.At, Quaternion.Euler(e.Spin * e.Age), Vector3.one * s));
+            }
+            Build();
+        }
+
+        void Build()
+        {
+            if (_mesh == null || _eye == null) return;
+            _v.Clear(); _c.Clear(); _uv.Clear(); _t.Clear();
+            Vector3 right = _eye.right, up = _eye.up;
+            foreach (var b in _bits)
+            {
+                float k = b.Age / b.Life;
+                if (b.Shape == 0) Puff(b.At, right, up, b.Size * (0.55f + 1.3f * k) * Mathf.Sqrt(1f - k * k), b.Colour);
+                else if (b.Shape == 1) Star(b.At, right, up, b.Size * (1f - k * k), b.Turn, b.Colour);
+                else if (b.Shape == 2) Sheet(b, right, up, k);
+                else PetalOf(b, right, up, k);
+            }
+            if (_dizzy)
+                for (int i = 0; i < 3; i++)
+                {
+                    float a = Time.time * 3.6f + i * 2.0944f;
+                    Star(_dizzyAt + new Vector3(Mathf.Cos(a) * 0.62f, 0.05f * Mathf.Sin(a * 2f), Mathf.Sin(a) * 0.42f), right, up, 0.17f, a, Gold);
+                }
+            _mesh.Clear();
+            if (_v.Count == 0) return;
+            _mesh.SetVertices(_v);
+            _mesh.SetColors(_c);
+            _mesh.SetUVs(0, _uv);
+            _mesh.SetTriangles(_t, 0, false);
+            _mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 400f);
+        }
+
+        void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color32 col, bool round)
+        {
+            int o = _v.Count;
+            _v.Add(a); _v.Add(b); _v.Add(c); _v.Add(d);
+            for (int i = 0; i < 4; i++) _c.Add(col);
+            float r = round ? 1f : 0f;
+            _uv.Add(new Vector2(-r, -r)); _uv.Add(new Vector2(-r, r)); _uv.Add(new Vector2(r, r)); _uv.Add(new Vector2(r, -r));
+            _t.Add(o); _t.Add(o + 1); _t.Add(o + 2); _t.Add(o); _t.Add(o + 2); _t.Add(o + 3);
+        }
+
+        void Puff(Vector3 at, Vector3 right, Vector3 up, float r, Color32 c) => Quad(at - (right + up) * r, at + (up - right) * r, at + (right + up) * r, at + (right - up) * r, c, true);
+
+        void Star(Vector3 at, Vector3 right, Vector3 up, float r, float turn, Color32 c)
+        {
+            int o = _v.Count;
+            _v.Add(at); _c.Add(c); _uv.Add(Vector2.zero);
+            for (int i = 0; i < 10; i++)
+            {
+                float a = turn + i * 0.62832f, k = i % 2 == 0 ? r : r * 0.5f;
+                _v.Add(at + (right * Mathf.Sin(a) + up * Mathf.Cos(a)) * k); _c.Add(c); _uv.Add(Vector2.zero);
+                _t.Add(o); _t.Add(o + 1 + i); _t.Add(o + 1 + (i + 1) % 10);
             }
         }
 
-        public void Dizzy(bool on, Vector3 headPosition)
+        void Sheet(in Bit b, Vector3 right, Vector3 up, float k)
         {
-            _dizzyOn = on;
-            _dizzyAt = headPosition;
-            foreach (var s in _dizzy)
-                if (s != null) s.gameObject.SetActive(on);
+            // a paper turning over in the air
+            float c = Mathf.Cos(b.Turn), s = Mathf.Sin(b.Turn), flip = Mathf.Cos(b.Turn * 2.3f), r = b.Size * Mathf.Clamp01((1f - k) * 5f);
+            Vector3 u = (right * c + up * s) * r, w = (up * c - right * s) * (r * 0.7f * flip);
+            Quad(b.At - u - w, b.At - u + w, b.At + u + w, b.At + u - w, b.Colour, false);
+        }
+
+        static readonly Vector2[] Outline = { new Vector2(-1f, 0f), new Vector2(-0.45f, 0.42f), new Vector2(0.25f, 0.62f), new Vector2(0.82f, 0.40f), new Vector2(1f, 0f), new Vector2(0.82f, -0.40f), new Vector2(0.25f, -0.62f), new Vector2(-0.45f, -0.42f) };
+
+        void PetalOf(in Bit b, Vector3 right, Vector3 up, float k)
+        {
+            // pointed where it hung, round at its end, turning over; it's gone before it could pass close to the camera
+            float c = Mathf.Cos(b.Turn), s = Mathf.Sin(b.Turn), flip = Mathf.Cos(b.Turn * 2.3f), r = b.Size * Mathf.Clamp01((1f - k) * 5f) * Mathf.Clamp01(k * 12f) * Mathf.Clamp01(b.At.z * 0.4f);
+            if (r <= 0f) return;
+            Vector3 u = (right * c + up * s) * r, w = (up * c - right * s) * (r * flip);
+            Color32 root = Color32.Lerp(b.Colour, new Color32(150, 70, 110, 255), 0.35f);
+            int o = _v.Count;
+            for (int i = 0; i < Outline.Length; i++)
+            {
+                _v.Add(b.At + u * Outline[i].x + w * Outline[i].y);
+                _c.Add(i == 0 ? root : b.Colour);
+                _uv.Add(Vector2.zero);
+                if (i > 1) { _t.Add(o); _t.Add(o + i - 1); _t.Add(o + i); }
+            }
         }
     }
 }

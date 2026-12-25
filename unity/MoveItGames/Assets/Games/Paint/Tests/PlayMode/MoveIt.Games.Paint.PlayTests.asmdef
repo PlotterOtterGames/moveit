@@ -6,7 +6,8 @@
         "UnityEditor.TestRunner",
         "MoveIt.Games.Paint",
         "MoveIt.Games.Common",
-        "MoveIt.Motion"
+        "MoveIt.Motion",
+        "Unity.InputSystem"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],

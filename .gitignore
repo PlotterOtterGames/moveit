@@ -86,3 +86,25 @@ unity/MoveItGames/tools/
 *.iso
 *.rvz
 *.wbfs
+
+# Vishu!'s baked garments (art/dress/run.sh --export makes them from wardrobe.blend)
+art/dress/baked/
+art/dress/*.blend1
+art/dress/__pycache__/
+
+# Zana!: the renders its pictures and covers are made of
+art/zana/*.blend1
+art/zana/out/
+art/zana/__pycache__/
+brand/zana/parts/
+
+# Boks!: the renders and previews its art is checked on
+art/boks/*.blend1
+art/boks/previews/
+art/boks/out/
+art/boks/__pycache__/
+tools/boks/out/
+/art/home/out/
+/tools/home/out/
+# Lunapark!: renders, light and checks of the ride
+art/ride/out/

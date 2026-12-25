@@ -19,7 +19,7 @@ namespace MoveIt.Games.Volley.Tests
     /// computer times its balls to the cycle, so each move has a ball: the body serves, blocks the computer's smash (the
     /// point; it serves again), receives its free ball with the bump, sets with both hands up and spikes with one arm,
     /// again and again. Two players (--script volley_duo --alternate): together, each plays their own toy; versus, the
-    /// screen splits. And the menu's tournament played through. Screenshots: unity/captures/volley_*.png.
+    /// screen splits. And the menu's tournament played through. Screenshots: unity/captures/volley/game_*.png.
     /// </summary>
     public class VolleyGameTests
     {
@@ -32,6 +32,10 @@ namespace MoveIt.Games.Volley.Tests
         [UnitySetUp]
         public IEnumerator SetUp()
         {
+#if UNITY_EDITOR
+            UnityEditor.PlayModeWindow.SetCustomRenderingResolution(1920, 1080, "TV");
+#endif
+            VolleyGame.Autoplay = false;
             SceneManager.LoadScene("Volley");
             yield return null;
             yield return null;
@@ -114,14 +118,14 @@ namespace MoveIt.Games.Volley.Tests
                 var m = _game.Match;
                 if (_game.Current != VolleyGame.Phase.Playing) return null;
                 var c = m.Next;
-                if (!shotServe && m.Phase == VolleyPhase.Toss && m.Server.Controller >= 0 && m.Time > c.Time - 0.2) { shotServe = true; return "volley_serve.png"; }
-                if (!shotBlock && m.Coming.Active && m.Coming.HitTime - m.Time < 0.25 && m.ShowsNow(0) == Defence.Block) { shotBlock = true; return "volley_block.png"; }
-                if (!shotBlocked && m.LastTouch == Touch.Block && m.Phase == VolleyPhase.Rally) { shotBlocked = true; return "volley_blocked.png"; }
+                if (!shotServe && m.Phase == VolleyPhase.Toss && m.Server.Controller >= 0 && m.Time > c.Time - 0.2) { shotServe = true; return "game_serve.png"; }
+                if (!shotBlock && m.Coming.Active && m.Coming.HitTime - m.Time < 0.25 && m.ShowsNow(0) == Defence.Block) { shotBlock = true; return "game_block.png"; }
+                if (!shotBlocked && m.LastTouch == Touch.Block && m.Phase == VolleyPhase.Rally) { shotBlocked = true; return "game_blocked.png"; }
                 if (c.Active && c.Team == 0 && c.Time - m.Time < 0.35 && c.Time > m.Time)
                 {
-                    if (!shotReceive && c.Number == 1) { shotReceive = true; return "volley_receive.png"; }
-                    if (!shotSet && c.Number == 2) { shotSet = true; return "volley_set.png"; }
-                    if (!shotSpike && c.Number == 3 && touches.Count(t => t.Touch == Touch.Spike) >= 1) { shotSpike = true; return "volley_spike.png"; }
+                    if (!shotReceive && c.Number == 1) { shotReceive = true; return "game_receive.png"; }
+                    if (!shotSet && c.Number == 2) { shotSet = true; return "game_set.png"; }
+                    if (!shotSpike && c.Number == 3 && touches.Count(t => t.Touch == Touch.Spike) >= 1) { shotSpike = true; return "game_spike.png"; }
                 }
                 return null;
             }, "volley", 130f);
@@ -164,11 +168,11 @@ namespace MoveIt.Games.Volley.Tests
                 if (_game.Current == VolleyGame.Phase.Waiting && _game.Slots.Present == 2 && !shotWaiting && _game.Slots[0].Calibrated)
                 {
                     shotWaiting = true;
-                    return "volley_two_waiting.png";
+                    return "game_two_waiting.png";
                 }
                 if (_game.Current != VolleyGame.Phase.Playing) return null;
                 var c = _game.Match.Next;
-                if (!shotPlaying && c.Active && c.Team == 0 && c.Time - _game.Match.Time < 0.3) { shotPlaying = true; return "volley_together.png"; }
+                if (!shotPlaying && c.Active && c.Team == 0 && c.Time - _game.Match.Time < 0.3) { shotPlaying = true; return "game_together.png"; }
                 return null;
             }, "volley_duo --alternate", 75f);
             Log($"together: moves seen P1 {movesBySlot[0]}, P2 {movesBySlot[1]}; touches P1's toy {touchesBy[0]}, P2's {touchesBy[1]}; " +
@@ -195,43 +199,43 @@ namespace MoveIt.Games.Volley.Tests
             };
             yield return RunFakePlayer(() =>
             {
-                if (_game.SplitCamera != null)
+                // (before the match each half shows its own pair from near by, in full)
+                if (_game.SplitCamera != null && _game.Current == VolleyGame.Phase.Playing)
                 {
                     split = true;
                     splitFrames++;
                     if (_game.Views.All(v => v.Low)) lowFrames++;
                 }
                 if (_game.Current != VolleyGame.Phase.Playing) return null;
-                if (!shot && _game.Match.Phase == VolleyPhase.Rally && _game.Match.Crossings >= 1) { shot = true; return "volley_versus.png"; }
+                if (!shot && _game.Match.Phase == VolleyPhase.Rally && _game.Match.Crossings >= 1) { shot = true; return "game_versus.png"; }
                 return null;
             }, "volley_duo --alternate", 75f);
             Log($"versus: touches team 1 {touchesBy[0]}, team 2 {touchesBy[1]}, score {_game.Match.Score.Points(0)}-{_game.Match.Score.Points(1)}");
             Assert.AreEqual(VolleyMode.Versus, _game.Mode);
             Assert.IsTrue(split, "the screen was split");
-            Assert.AreEqual(splitFrames, lowFrames, "split screen: all four toys low-detail");
+            Assert.AreEqual(splitFrames, lowFrames, "split screen: all four players the plainer ones while they play");
             Assert.Greater(touchesBy[0], 0, "player 1's team played");
             Assert.Greater(touchesBy[1], 0, "player 2's team played");
         }
 
         /// <summary>The menu's tournament (no camera: the remote's OK and the test's hooks): three matches against stronger
-        /// pairs, the bracket between them, the cup at the end. Screenshots: volley_menu.png, volley_bracket.png,
-        /// volley_champion.png.</summary>
+        /// pairs, the bracket between them, the cup at the end. Screenshots: game_menu.png, game_bracket.png,
+        /// game_champion.png.</summary>
         [UnityTest, Timeout(120000)]
         public IEnumerator Menu_ATournament_TheBracket_TheCup()
         {
             const string cupKey = "volley.cups.1";
             int cupsBefore = PlayerPrefs.GetInt(cupKey, 0);
             var menu = _game.Menu;
-            var saved = (menu.Mode, menu.Format, menu.Difficulty, menu.View);
+            var saved = (menu.Mode, menu.Format, menu.Difficulty);
             try
             {
                 menu.Mode = VolleyMode.Solo;
                 menu.Format = VolleyFormat.Tournament;
                 menu.Difficulty = VolleyDifficulty.Medium;
-                menu.View = 0;
                 menu.Selected = VolleyMenu.Row.Difficulty;
                 yield return new WaitForSeconds(1f);
-                yield return Screenshot("volley_menu.png");
+                yield return Screenshot("game_menu.png");
                 _game.Continue();
                 Assert.AreEqual(VolleyGame.Phase.Intro, _game.Current);
                 Assert.IsNotNull(_game.Tournament);
@@ -247,11 +251,7 @@ namespace MoveIt.Games.Volley.Tests
                     if (round == 0)
                     {
                         yield return new WaitForSeconds(3f);
-                        yield return Screenshot("volley_match.png");
-                        menu.View = 1;
-                        yield return new WaitForSeconds(1.2f);
-                        yield return Screenshot("volley_view_high.png");
-                        menu.View = 0;
+                        yield return Screenshot("game_match.png");
                     }
                     _game.Match.Award(0);
                     yield return WaitFor(() => _game.Current is VolleyGame.Phase.Bracket or VolleyGame.Phase.Results, 10f);
@@ -260,7 +260,7 @@ namespace MoveIt.Games.Volley.Tests
                     if (round == 0)
                     {
                         yield return new WaitForSeconds(0.5f);
-                        yield return Screenshot("volley_bracket.png");
+                        yield return Screenshot("game_bracket.png");
                     }
                     _game.Continue();
                 }
@@ -269,12 +269,12 @@ namespace MoveIt.Games.Volley.Tests
                 Assert.AreEqual(cupsBefore + 1, PlayerPrefs.GetInt(cupKey, 0), "the cup counted for Medium");
                 Assert.AreEqual(3, opponents.Distinct().Count(), "three different pairs");
                 yield return new WaitForSeconds(2f);
-                yield return Screenshot("volley_champion.png");
+                yield return Screenshot("game_champion.png");
             }
             finally
             {
                 PlayerPrefs.SetInt(cupKey, cupsBefore);
-                (menu.Mode, menu.Format, menu.Difficulty, menu.View) = saved;
+                (menu.Mode, menu.Format, menu.Difficulty) = saved;
                 menu.Save();
             }
         }
@@ -311,7 +311,7 @@ namespace MoveIt.Games.Volley.Tests
 
         static IEnumerator Screenshot(string name)
         {
-            string dir = Path.GetFullPath(Path.Combine(Application.dataPath, "../../captures"));
+            string dir = Path.GetFullPath(Path.Combine(Application.dataPath, "../../captures/volley"));
             Directory.CreateDirectory(dir);
             yield return new WaitForEndOfFrame();
             ScreenCapture.CaptureScreenshot(Path.Combine(dir, name));

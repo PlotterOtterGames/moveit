@@ -27,11 +27,12 @@ namespace MoveIt.Games
     public static class GameAccess
     {
         /// <summary>
-        /// Tiers for games the catalog doesn't mention, e.g. on a box that has never been online. Until Game Pass
-        /// launches every game is free. At launch, return GameTier.Pass here for the Game Pass games too, in the same
-        /// release that the catalog marks them, so a box that was never online can't open them for free.
+        /// Tiers for games the catalog doesn't mention, e.g. on a box that has never been online: Dueli!, Volejboll! and
+        /// Lunapark! are Game Pass's (the user's split of 2026-12-25), every other game is free. Keep the catalog's
+        /// tiers the same, so a box that was never online can't open them for free. (The developer's builds open them
+        /// all the same: MoveIt.Shell.HomeAdmin.)
         /// </summary>
-        public static GameTier DefaultTier(string id) => GameTier.Free;
+        public static GameTier DefaultTier(string id) => id is "blade" or "volley" or "arcade" ? GameTier.Pass : GameTier.Free;
 
         /// <param name="appVersion">This app's versionCode (0 in the editor).</param>
         /// <param name="now">Trusted time from the box's PassClock (unix seconds).</param>

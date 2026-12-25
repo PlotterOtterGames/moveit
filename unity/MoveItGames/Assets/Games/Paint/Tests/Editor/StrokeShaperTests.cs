@@ -116,6 +116,42 @@ namespace MoveIt.Games.Paint.Tests
         }
 
         [Test]
+        public void TheCamerasOwnSamples_WithAllTheirNoise_SettleAsTheShapesDrawn()
+        {
+            // 30 samples a second, 2 % of a torso length of noise on each, one of them a jump of 50-140 px: what the box's model says of a moving hand
+            var tri = new[] { new Vector2(900f, 260f), new Vector2(1150f, 700f), new Vector2(650f, 700f), new Vector2(900f, 260f) };
+            foreach (var (name, path, kind) in new[]
+                     {
+                         ("line", Polyline(new Vector2(600f, 300f), new Vector2(1250f, 420f)), StrokeKind.Line),
+                         ("circle", Circle(new Vector2(900f, 520f), 200f, 1.04f), StrokeKind.Circle), ("triangle", Polyline(tri), StrokeKind.Polygon),
+                     })
+            {
+                int found = 0;
+                for (int seed = 1; seed <= 10; seed++)
+                {
+                    var full = Draw(path, seed, jitter: 0f);
+                    for (int i = 0; i < 12; i++)   // the hand stands still for a moment before and after
+                    {
+                        full.Insert(0, full[0]);
+                        full.Add(full[full.Count - 1]);
+                    }
+                    var rng = new System.Random(seed + 999);
+                    float G() => (float)(Math.Sqrt(-2 * Math.Log(1 - rng.NextDouble())) * Math.Cos(2 * Math.PI * rng.NextDouble()));
+                    var points = new List<Vector2>();
+                    var times = new List<float>();
+                    for (int i = 0; i < full.Count; i += 2)
+                    {
+                        points.Add(full[i] + new Vector2(G(), G()) * (0.02f * Unit));
+                        times.Add(i / 60f);
+                    }
+                    points[2 + rng.Next(points.Count - 5)] += new Vector2(G(), G()).normalized * (50f + 90f * (float)rng.NextDouble());
+                    if (StrokeShaper.Shape(StrokeShaper.Even(points, times, Unit), Unit).Kind == kind) found++;
+                }
+                Assert.GreaterOrEqual(found, 8, name);
+            }
+        }
+
+        [Test]
         public void AWobblyLine_SettlesStraight()
         {
             Vector2 a = new Vector2(600f, 300f), b = new Vector2(1250f, 420f);
@@ -384,6 +420,145 @@ namespace MoveIt.Games.Paint.Tests
             // ...while a real rest (sure samples of a still hand) still ends it
             for (int i = 0; i < 30; i++) events.Add(rec.Add(At(1f), t += dt));
             Assert.IsTrue(events.Contains(StrokeEvent.Paused));
+        }
+
+        [Test]
+        public void AHandThatComesIn_StopsForAMoment_AndDraws_DrawsOnlyTheShape()
+        {
+            // the brush goes down as the hand turns in: 0.1 s of its way (100 px), a stop too short to be a rest (0.23 s), then the shape, 30 noisy samples a second
+            var shapes = new (StrokeKind Kind, Func<float, Vector2> Path)[]
+            {
+                (StrokeKind.Line, Polyline(new Vector2(600f, 300f), new Vector2(1250f, 420f))),
+                (StrokeKind.Circle, Circle(new Vector2(900f, 520f), 220f, 1.04f)),
+            };
+            foreach (var (kind, path) in shapes)
+            {
+                int found = 0;
+                for (int seed = 1; seed <= 100; seed++)
+                {
+                    var rng = new System.Random(seed + 500);
+                    float G() => (float)(Math.Sqrt(-2 * Math.Log(1 - rng.NextDouble())) * Math.Cos(2 * Math.PI * rng.NextDouble()));
+                    var full = Draw(path, seed, jitter: 0f);
+                    var way = new Vector2(G(), G()).normalized * 100f;
+                    for (int i = 0; i < 14; i++) full.Insert(0, full[0]);
+                    var stop = full[0];
+                    for (int i = 1; i <= 6; i++) full.Insert(0, stop + way * (i / 6f));
+                    var p = new List<Vector2>();
+                    var t = new List<float>();
+                    for (int i = 0; i < full.Count; i += 2)
+                    {
+                        p.Add(full[i] + new Vector2(G(), G()) * (0.02f * Unit));
+                        t.Add(i / 60f);
+                    }
+                    if (StrokeShaper.Shape(StrokeShaper.Even(p, t, Unit), Unit).Kind == kind) found++;
+                }
+                Assert.GreaterOrEqual(found, 85, $"{kind}: of 100 (with the way in left on it hardly any)");
+            }
+        }
+
+        static float Length(Func<float, Vector2> path)
+        {
+            float sum = 0f;
+            for (int i = 1; i <= 200; i++) sum += Vector2.Distance(path((i - 1) / 200f), path(i / 200f));
+            return sum;
+        }
+
+        [Test]
+        public void ASlowNoisyStart_KeepsItsBeginning()
+        {
+            // a hand drawing unhurriedly, with the pose model's noise, looks for a moment as if it stood still a little further on: what it drew before that stays
+            // (2026-12-24: a circle came out open and a line short, by up to 120 px, one stroke in 60)
+            float worst = 0f;
+            int cut = 0;
+            foreach (var path in new[] { Polyline(new Vector2(700f, 330f), new Vector2(700f, 700f)), Circle(new Vector2(1050f, 520f), 150f, 1.04f, 0f) })
+                for (int seed = 1; seed <= 300; seed++)
+                {
+                    var rng = new System.Random(seed);
+                    float G() => (float)(Math.Sqrt(-2 * Math.Log(1 - rng.NextDouble())) * Math.Cos(2 * Math.PI * rng.NextDouble()));
+                    var p = new List<Vector2>();
+                    var t = new List<float>();
+                    int n = Mathf.RoundToInt(Length(path) / (0.6f * Unit) * 30f);
+                    for (int i = 0; i <= n; i++)
+                    {
+                        p.Add(path(i / (float)n) + new Vector2(G(), G()) * (0.035f * Unit));
+                        t.Add(i / 30f);
+                    }
+                    float lost = Vector2.Distance(StrokeShaper.Even(p, t, Unit)[0], path(0f));
+                    worst = Mathf.Max(worst, lost);
+                    if (lost > 0.12f * Unit) cut++;
+                }
+            Assert.LessOrEqual(cut, 6, $"of 600 strokes (72 before), cut at their beginning (the worst by {worst:0} px)");
+        }
+
+        [Test]
+        public void ALineTurningIntoItsShape_GoesPointForPoint_ByTheShareOfTheLength()
+        {
+            var from = Draw(Circle(new Vector2(900f, 520f), 150f), 3);
+            from.Insert(5, from[5]);   // (two points on one spot)
+            var to = new List<Vector2>();
+            for (int i = 0; i <= 200; i++) to.Add(Circle(new Vector2(900f, 520f), 150f)(i / 200f));
+            var now = new List<Vector2>();
+            foreach (var (a, b) in new[] { (from, to), (to, from), (from, new List<Vector2> { new Vector2(1f, 2f), new Vector2(300f, 40f) }), (new List<Vector2> { new Vector2(5f, 5f) }, to) })
+            {
+                StrokeShaper.Blend(a, b, 0.4f, 400, now);
+                Assert.AreEqual(400, now.Count);
+                for (int i = 0; i < now.Count; i++)
+                {
+                    float s = i / 399f;
+                    Assert.Less(Vector2.Distance(now[i], Vector2.Lerp(StrokeShaper.At(a, s), StrokeShaper.At(b, s), 0.4f)), 0.02f, $"point {i}");
+                }
+            }
+        }
+
+        [Test]
+        public void TheLastOfTheWayIn_IsNoStroke_AShortDashIs()
+        {
+            // the brush goes down as the hand turns, a tenth of a second before it stands still (as on the TV box, 30 samples a second)
+            StrokeEvent Rest(StrokeRecorder r, Vector2 at, float t)
+            {
+                for (int i = 1; i <= 15; i++)
+                    if (r.Add(at + new Vector2(i % 2 * 3f, 0f), t + i / 30f) == StrokeEvent.Paused) return StrokeEvent.Paused;
+                return StrokeEvent.None;
+            }
+            var rec = new StrokeRecorder();
+            var to = new Vector2(780f, 440f);
+            rec.Begin(to + new Vector2(110f, 30f), 0f, Unit);
+            for (int i = 1; i <= 3; i++) rec.Add(to + new Vector2(110f, 30f) * (1f - i / 3f), i / 30f);
+            Assert.AreEqual(StrokeEvent.Paused, Rest(rec, to, 0.1f));
+            Assert.IsTrue(rec.JustArrived);
+
+            // going on from there is a stroke of its own, however soon it ends
+            Assert.AreEqual(StrokeEvent.Resumed, rec.Add(to + new Vector2(60f, 0f), 0.8f));
+            rec.Add(to + new Vector2(120f, 0f), 0.833f);
+            Assert.AreEqual(StrokeEvent.Paused, Rest(rec, to + new Vector2(120f, 0f), 0.833f));
+            Assert.IsFalse(rec.JustArrived);
+
+            // a quick little dash after the brush went down is drawn
+            rec.Begin(to, 5f, Unit);
+            for (int i = 1; i <= 7; i++) rec.Add(to + new Vector2(16f * i, 0f), 5f + i / 30f);
+            Assert.AreEqual(StrokeEvent.Paused, Rest(rec, to + new Vector2(112f, 0f), 5f + 7 / 30f));
+            Assert.IsFalse(rec.JustArrived);
+        }
+
+        [Test]
+        public void TheCamerasOwnSamples_30ASecond_ARestIsOne_AGapIsNone()
+        {
+            // since 2026-12-24 a stroke is made of the camera's samples (30 a second, their noise on them), not of the brush shown every frame
+            var rec = new StrokeRecorder();
+            var noise = new System.Random(7);
+            Vector2 Noisy(Vector2 p) => p + new Vector2((float)noise.NextDouble() - 0.5f, (float)noise.NextDouble() - 0.5f) * 7f;
+            float t = 0f;
+            var events = new List<StrokeEvent>();
+            rec.Begin(new Vector2(500f, 500f), t, Unit);
+            for (int i = 1; i <= 15; i++) events.Add(rec.Add(Noisy(new Vector2(500f + 20f * i, 500f)), t += 1f / 30f));
+            t += 0.5f;   // the camera lost the hand for half a second and finds it nearly where it was
+            for (int i = 1; i <= 15; i++) events.Add(rec.Add(Noisy(new Vector2(805f + 20f * i, 500f)), t += 1f / 30f));
+            Assert.IsFalse(events.Contains(StrokeEvent.Paused), "a hand the camera lost for a moment isn't one that rests");
+            Assert.IsTrue(rec.Recording);
+            float rests = -1f, from = t;
+            for (int i = 0; i < 20 && rests < 0f; i++)
+                if (rec.Add(Noisy(new Vector2(1105f, 500f)), t += 1f / 30f) == StrokeEvent.Paused) rests = t - from;
+            Assert.That(rests, Is.InRange(0.2f, 0.45f), "...a hand that rests is one");
         }
 
         [Test]

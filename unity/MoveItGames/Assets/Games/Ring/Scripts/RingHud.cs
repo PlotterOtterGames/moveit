@@ -3,27 +3,25 @@ using UnityEngine;
 namespace MoveIt.Games.Ring
 {
     /// <summary>
-    /// Boks!'s screen, after Wii Sports Boxing's (2026-12-17; the pictures: tools/ring/hud.py): the two names with their faces low
-    /// in the corners, a scoreboard between them, a pie of health beside a boxer only for a moment after it's hit, and a word of
-    /// fire now and then. Everything in one <see cref="HudBatch"/> draw, in units of a 1080 screen.
+    /// Boks!'s screen (2026-12-25; the pictures: tools/boks/hud.py): while they box only who has how much left, the clock and the round, one
+    /// word when something is decided; everywhere else faces, stars and belts, and a small white person where somebody has to do something.
+    /// Everything in one <see cref="HudBatch"/> draw, in units of a 1080 screen.
     /// </summary>
     public sealed class RingHud
     {
         readonly HudBatch _batch;
         float _w = 1920f;
 
-        // the word of fire
         RingPicture _word;
         float _wordAge = 99f, _wordFor;
-        /// <summary>A word is burning (tests).</summary>
+        bool _counts;
+        /// <summary>A word shows (tests).</summary>
         public bool WordShows => _wordAge >= 0f && _wordAge < _wordFor;
 
-        // the pies: how much they show, what they show
-        readonly float[] _pieLeft = new float[2], _pieHealth = { 1f, 1f }, _pieMax = { 1f, 1f }, _flash = new float[2];
-        readonly Vector2[] _pieAt = new Vector2[2];
-        static readonly Color Yours = new Color(0.10f, 0.50f, 0.98f), Theirs = new Color(0.93f, 0.14f, 0.20f);
-        static readonly Color YourName = new Color(0.08f, 0.36f, 0.66f), TheirName = new Color(0.36f, 0.34f, 0.30f);
-        const float PieSeconds = 2.4f;
+        readonly float[] _left = { 1f, 1f }, _lost = { 1f, 1f }, _holds = new float[2], _knock = new float[2];
+        static readonly Color Ink = new Color(0.20f, 0.14f, 0.27f), Red = Hex("#F2443A"), Blue = Hex("#2A78EA"), Cream = Hex("#FFF8EC"), Pale = Hex("#D6C8BE");
+
+        static Color Hex(string h) => ColorUtility.TryParseHtmlString(h, out var c) ? c : Color.magenta;
 
         public RingHud(Texture sheet) { _batch = new HudBatch(sheet, sheet); }
         public void Dispose() => _batch.Dispose();
@@ -31,38 +29,33 @@ namespace MoveIt.Games.Ring
         public void Clear()
         {
             _wordAge = 99f;
-            for (int i = 0; i < 2; i++) { _pieLeft[i] = _flash[i] = 0f; _pieHealth[i] = _pieMax[i] = 1f; }
+            for (int i = 0; i < 2; i++) { _left[i] = _lost[i] = 1f; _holds[i] = _knock[i] = 0f; }
         }
 
         // ---- what happens
 
-        public void Burn(RingPicture word, float seconds, float after = 0f)
+        public void Say(RingPicture word, float seconds, float after = 0f, bool counts = false)
         {
             _word = word;
             _wordAge = -after;
             _wordFor = seconds;
+            _counts = counts;
         }
 
-        /// <summary>A boxer's health changed: its pie shows.</summary>
-        public void ShowPie(int i, float seconds = PieSeconds) => _pieLeft[i] = Mathf.Max(_pieLeft[i], seconds);
+        public void Hit(int fighter) { _holds[fighter] = 0.5f; _knock[fighter] = 1f; }
 
-        /// <summary>It goes again this long from now.</summary>
-        public void HidePie(int i, float seconds) => _pieLeft[i] = seconds;
-
-        /// <summary><paramref name="beside"/>: where each pie goes (the screen, 0..1 from its upper left).</summary>
-        public void Step(float dt, RingFight fight, Vector2[] beside)
+        public void Step(float dt, RingFight fight)
         {
             _wordAge += dt;
             for (int i = 0; i < 2; i++)
             {
-                var f = fight.Fighters[i];
-                bool up = f.Health > _pieHealth[i] + 0.02f;
-                if (up) { _flash[i] = 1f; ShowPie(i); }  // it fills up again: a spark at its edge
-                _pieHealth[i] = Mathf.MoveTowards(_pieHealth[i], f.Health, dt * (up ? 1.1f : 1.6f));
-                _pieMax[i] = f.MaxHealth;
-                _flash[i] = Mathf.Max(0f, _flash[i] - dt * 1.6f);
-                _pieLeft[i] = Mathf.Max(0f, _pieLeft[i] - dt);
-                _pieAt[i] = _pieLeft[i] <= 0f ? beside[i] : Vector2.Lerp(_pieAt[i], beside[i], 1f - Mathf.Exp(-9f * dt));
+                float h = Mathf.Clamp01(fight.Fighters[i].Health);
+                // what a hit took stays white for a moment, then runs down; getting up fills it again
+                _left[i] = h > _left[i] ? Mathf.MoveTowards(_left[i], h, dt * 1.1f) : h;
+                _holds[i] = Mathf.Max(0f, _holds[i] - dt);
+                if (_lost[i] < _left[i]) _lost[i] = _left[i];
+                else if (_holds[i] <= 0f) _lost[i] = Mathf.MoveTowards(_lost[i], _left[i], dt * 0.9f);
+                _knock[i] = Mathf.Max(0f, _knock[i] - dt * 5f);
             }
         }
 
@@ -77,15 +70,31 @@ namespace MoveIt.Games.Ring
         /// <summary>The batch's only draw, with IMGUI's matrix (screen pixels a unit).</summary>
         public void Draw(Matrix4x4 gui) => _batch.Draw(gui);
 
-        void Put(in RingPicture p, float x, float y, float size = 1f, float alpha = 1f) => Put(p, x, y, size, new Color(1f, 1f, 1f, alpha));
+        static Color White(float a) => new Color(1f, 1f, 1f, a);
+        static Color With(Color c, float a) { c.a *= a; return c; }
+
         void Put(in RingPicture p, float x, float y, float size, Color tint) => _batch.Image(new Rect(x, y, p.W * size, p.H * size), p.Uv, tint);
         /// <summary>Round its middle.</summary>
-        void Mid(in RingPicture p, float x, float y, float size, Color tint, float degrees = 0f) =>
-            _batch.Image(new Rect(x - p.W * size * 0.5f, y - p.H * size * 0.5f, p.W * size, p.H * size), p.Uv, tint, degrees);
+        void Mid(in RingPicture p, float x, float y, float size, Color tint, float degrees = 0f, bool turned = false) =>
+            _batch.Image(new Rect(x - (turned ? -0.5f : 0.5f) * p.W * size, y - p.H * size * 0.5f, (turned ? -1f : 1f) * p.W * size, p.H * size), p.Uv, tint, degrees);
         void Fill(Rect r, Color c)
         {
             var u = RingSheet.White.Uv;  // (its very middle: nothing of its neighbours)
             _batch.Image(r, new Rect(u.center.x, u.center.y, 0f, 0f), c);
+        }
+
+        void Pill(Rect r, Color c)
+        {
+            if (r.width < 1f) return;
+            var p = RingSheet.Pill;
+            float b = Mathf.Min(r.height, r.width) * 0.5f;
+            _batch.Nine(r, b, p.Uv, new Vector2(p.Uv.width * 22f / p.W, p.Uv.height * 22f / p.H), c, fromSheet: true);
+        }
+
+        void Panel(Rect r, float a)
+        {
+            var p = RingSheet.Panel;
+            _batch.Nine(r, 34f, p.Uv, new Vector2(p.Uv.width * 34f / p.W, p.Uv.height * 34f / p.H), White(a), fromSheet: true);
         }
 
         /// <summary>The whole screen in one colour: a cut between two pictures.</summary>
@@ -94,174 +103,265 @@ namespace MoveIt.Games.Ring
             if (a > 0.004f) Fill(new Rect(0f, 0f, _w, 1080f), White(a));
         }
 
-        static Color White(float a) => new Color(1f, 1f, 1f, a);
-        static RingPicture Said(in RingPicture sq, in RingPicture en) => CommonStrings.Albanian ? sq : en;
+        /// <summary>The line between two people's halves.</summary>
+        public void Divide() => Fill(new Rect(_w * 0.5f - 3f, 0f, 6f, 1080f), Color.white);
 
-        /// <summary>The names, the scoreboard and the pies. <paramref name="choose"/>: arrows beside the other's name.</summary>
-        public void Bout(RingFight fight, int opponent, float alpha, float choose)
+        /// <summary>A face on a round card in its boxer's colour.</summary>
+        void Face(in RingPicture face, float x, float y, float size, Color c, float a = 1f)
+        {
+            Mid(RingSheet.Badge, x, y, size, White(a));
+            Mid(RingSheet.Badge, x, y, size * 0.9f, With(Color.Lerp(c, Color.white, 0.5f), a));
+            Mid(face, x, y - 2f * size, size * 0.88f, White(a));
+        }
+
+        static Color Of(int opponent) => RingLooks.Bar(RingRoster.Opponents[opponent].Name);
+        static RingPicture FaceOf(int i, int opponent) => i == 0 ? RingSheet.FaceYou : opponent < 0 ? RingSheet.FaceYou2 : RingSheet.Faces[opponent];
+        static Color ColourOf(int i, int opponent) => i == 0 ? Red : opponent < 0 ? Blue : Of(opponent);
+
+        // ---- the bout
+
+        /// <summary><paramref name="opponent"/> under 0: two people.</summary>
+        public void Bout(RingFight fight, int opponent, float alpha)
         {
             if (alpha > 0.01f)
             {
-                float down = (1f - alpha) * 120f;  // they slide in from below
-                var white = White(alpha);
-                // you
-                Put(RingSheet.StripYou, 0f, 938f + down, 1f, alpha);
-                Mid(RingSheet.FaceYou, 138f, 918f + down, 0.80f, white);
-                var you = Said(RingSheet.NameYouSq, RingSheet.NameYouEn);
-                Put(you, 252f, 929f + down, 1f, new Color(YourName.r, YourName.g, YourName.b, alpha));
-                Them(opponent, down, alpha, choose);
-                Board(fight, _w * 0.5f, 922f + down, alpha);
+                float y = 62f - (1f - alpha) * 160f, mid = _w * 0.5f, long_ = Mathf.Min(700f, mid - 260f);
+                for (int i = 0; i < 2; i++)
+                {
+                    float s = i == 0 ? -1f : 1f, shake = _knock[i] * 6f * Mathf.Sin(Time.unscaledTime * 70f);
+                    float x0 = i == 0 ? mid - 120f - long_ : mid + 120f, yy = y + shake;
+                    Pill(new Rect(x0 - 6f, yy - 25f, long_ + 12f, 50f), White(alpha));
+                    Pill(new Rect(x0, yy - 19f, long_, 38f), With(Ink, alpha));
+                    void Share(float of, Color c)
+                    {
+                        float w = of <= 0.002f ? 0f : Mathf.Max(38f, long_ * of);
+                        Pill(new Rect(i == 0 ? x0 + long_ - w : x0, yy - 19f, w, 38f), c);
+                    }
+                    if (_lost[i] > _left[i] + 0.004f) Share(_lost[i], With(Cream, alpha));
+                    Share(_left[i], With(ColourOf(i, opponent), alpha));
+                    Face(FaceOf(i, opponent), mid + s * (120f + long_ + 48f), yy + 16f, 1f, ColourOf(i, opponent), alpha);
+                }
+                if (opponent >= 0)
+                {
+                    var n = RingSheet.Names[opponent];
+                    Put(n, mid + 120f + long_ - 32f - n.W, y + 30f, 1f, White(alpha));
+                }
+                Clock(fight, mid, y + 8f, alpha);
             }
-            for (int i = 0; i < 2; i++) Pie(i);
         }
 
-        /// <summary>Nobody there yet: whom they would box, and the arrows to change it.</summary>
-        public void Choice(int opponent) => Them(opponent, 0f, 1f, 1f);
-
-        void Them(int opponent, float down, float alpha, float choose)
+        void Clock(RingFight fight, float x, float y, float alpha)
         {
-            Put(RingSheet.StripThem, _w - RingSheet.StripThem.W, 938f + down, 1f, alpha);
-            Mid(RingSheet.Faces[opponent], _w - 138f, 918f + down, 0.80f, White(alpha));
-            var name = RingSheet.Names[opponent];
-            Put(name, _w - 252f - name.W, 929f + down, 1f, new Color(TheirName.r, TheirName.g, TheirName.b, alpha));
-            if (choose <= 0.01f) return;
-            float nudge = 5f * Mathf.Sin(Time.unscaledTime * 5f);
-            var c = new Color(1f, 1f, 1f, alpha * choose);
-            Mid(RingSheet.Arrow, _w - 222f - nudge, 918f + down, 0.8f, c);
-            Mid(RingSheet.Arrow, _w - 54f + nudge, 918f + down, 0.8f, c, 180f);
-        }
-
-        void Board(RingFight fight, float x, float y, float alpha)
-        {
-            var white = White(alpha);
-            Mid(RingSheet.Board, x, y, 1f, white);
-            for (int r = 0; r < RingRules.Rounds; r++)
-            {
-                bool now = r + 1 == fight.Round;
-                var p = now ? RingSheet.RoundsLit[r] : RingSheet.Rounds[r];
-                Mid(p, x + (r - 1) * 54f, y - 43f, 1f, White(now ? alpha : alpha * 0.85f));
-            }
+            Mid(RingSheet.Clock, x, y, 1f, White(alpha));
             int left = Mathf.Max(0, Mathf.CeilToInt(RingRules.RoundSeconds - fight.RoundClock));
-            // the last ten seconds blink
-            if (left <= 10 && left > 0 && fight.Phase == FightPhase.Boxing && Mathf.Repeat(RingRules.RoundSeconds - fight.RoundClock, 1f) < 0.22f) white.a *= 0.35f;
-            float yy = y + 25f;
-            Mid(RingSheet.Lamps[left / 60], x - 57f, yy, 1f, white);
-            Mid(RingSheet.LampColon, x - 24f, yy, 1f, white);
-            Mid(RingSheet.Lamps[left % 60 / 10], x + 9f, yy, 1f, white);
-            Mid(RingSheet.Lamps[left % 10], x + 61f, yy, 1f, white);
+            // the last ten seconds, a second a beat, in red
+            bool last = left <= 10 && left > 0 && fight.Phase == FightPhase.Boxing;
+            var c = last ? Color.Lerp(Color.white, new Color(3.2f, 0.9f, 0.8f), 1f) : Color.white;
+            c.a = alpha;
+            float size = last ? 1f + 0.12f * (1f - Mathf.Repeat(fight.RoundClock, 1f)) : 1f;
+            Number(new[] { left / 60, -1, left % 60 / 10, left % 10 }, x, y - 16f, size, c);
+            for (int r = 0; r < RingRules.Rounds; r++) Mid(RingSheet.Pip, x + (r - 1) * 26f, y + 32f, 0.77f, With(r < fight.Round ? Red : Pale, alpha));
         }
 
-        /// <summary>Health as a pie: full, it's whole; what is gone is gone from the top on, clockwise (Wii's).</summary>
-        void Pie(int i)
+        /// <summary>Digits round a middle; -1 = a colon.</summary>
+        void Number(int[] digits, float x, float y, float size, Color c)
         {
-            float a = Mathf.Clamp01(_pieLeft[i] / 0.3f);
-            if (a <= 0f) return;
-            var at = new Vector2(Mathf.Clamp(_pieAt[i].x * _w, 110f, _w - 110f), Mathf.Clamp(_pieAt[i].y * 1080f, 110f, 800f));
-            Mid(RingSheet.PieBack, at.x, at.y, 1f, White(a));
-            const int parts = 20;
-            float gone = (1f - Mathf.Clamp01(_pieHealth[i])) * parts;
-            var c = i == 0 ? Yours : Theirs;
-            c.a = a;
-            var s = RingSheet.PieSlice;
-            for (int k = 0; k < parts; k++)
+            float w = -6f;
+            foreach (int d in digits) w += (d < 0 ? RingSheet.Colon : RingSheet.Digits[d]).W + 6f;
+            float at = x - w * size * 0.5f;
+            foreach (int d in digits)
             {
-                if (k + 1 <= gone) continue;
-                float from = Mathf.Max(k, gone);  // (the one that's half gone turned on, under the next)
-                _batch.Image(new Rect(at.x, at.y - s.H, s.W, s.H), s.Uv, c, from >= parts - 1 ? 360f - 360f / parts : from * 360f / parts, at);
-            }
-            Mid(RingSheet.PieLines, at.x, at.y, 1f, White(a));
-            if (_flash[i] > 0f)
-            {
-                float edge = (1f - _pieHealth[i]) * 6.2832f;
-                var glow = Color.Lerp(i == 0 ? Yours : Theirs, Color.white, 0.6f);
-                glow.a = _flash[i];
-                Mid(RingSheet.Glow, at.x + 62f * Mathf.Sin(edge), at.y - 62f * Mathf.Cos(edge), 0.6f + 0.6f * _flash[i], glow, Time.unscaledTime * 90f);
+                var p = d < 0 ? RingSheet.Colon : RingSheet.Digits[d];
+                Mid(p, at + p.W * size * 0.5f, y, size, c);
+                at += (p.W + 6f) * size;
             }
         }
 
-        /// <summary>The word of fire: it comes at you out of white, stands there burning, and is gone.</summary>
+        /// <summary>The word: it jumps out, stands, and is gone.</summary>
         public void Word()
         {
             if (!WordShows) return;
             float t = _wordAge, left = _wordFor - _wordAge;
-            float big = 1f + 1.1f * Mathf.Exp(-t * 11f) + (left < 0.2f ? (0.2f - left) * 1.2f : 0f) + 0.02f * t;
-            float a = Mathf.Clamp01(t / 0.10f) * Mathf.Clamp01(left / 0.2f);
-            float size = Mathf.Min(1.32f, _w * 0.62f / _word.W) * big;
-            Mid(_word, _w * 0.5f, 432f, size, White(a * 0.94f));
+            float pop = 1f + 0.75f * Mathf.Exp(-t * 14f) * Mathf.Cos(t * 26f), out_ = Mathf.Clamp01(left / 0.14f);
+            float size = (_counts ? 1.25f : 1.15f) * pop * Mathf.Lerp(0.7f, 1f, out_);
+            Mid(_word, _w * 0.5f, _counts ? 330f : 360f, size, White(Mathf.Clamp01(t / 0.05f) * out_));
         }
 
-        /// <summary>Before a bout: who boxes whom.</summary>
-        public void Versus(int opponent, float t, float left)
+        /// <summary>What one can do now, shown by the small person at the side: ready, and the move, by turns.</summary>
+        public void Teach(RingLessons.Move move, float alpha, float t)
         {
-            float a = Mathf.Clamp01(left / 0.2f), slide = Mathf.Exp(-t * 9f);
-            // the lightning, flickering
-            float flick = 0.86f + 0.14f * Mathf.Sin(t * 47f) * Mathf.Sin(t * 31f);
-            var b = RingSheet.Bolt;
-            float wide = b.W * 1.0f, x = _w * 0.5f;
-            _batch.Image(new Rect(x - wide * 0.5f, -40f, wide * (Mathf.Repeat(t, 0.16f) < 0.08f ? 1f : -1f), 1180f), b.Uv, White(a * flick * Mathf.Clamp01(t / 0.12f)), 13f);
-            float y = 700f;
-            var you = RingSheet.PlateYou;
-            var them = RingSheet.PlateThem;
-            float px = _w * 0.5f - 18f;
-            Put(you, px - you.W - slide * 900f, y, 1f, a);
-            Put(them, _w * 0.5f + 18f + slide * 900f, y, 1f, a);
-            // and on to the screen's edge: the plate's own last column, drawn out
-            float col = 4f / you.W * you.Uv.width;
-            _batch.Image(new Rect(px - you.W - slide * 900f - 600f, y, 600f, you.H), new Rect(you.Uv.x + col, you.Uv.y, 0f, you.Uv.height), White(a));
-            _batch.Image(new Rect(_w * 0.5f + 18f + them.W + slide * 900f, y, 600f, them.H), new Rect(them.Uv.xMax - col, them.Uv.y, 0f, them.Uv.height), White(a));
-            var mine = Said(RingSheet.NameYouSq, RingSheet.NameYouEn);
-            Put(mine, px - 130f - mine.W * 1.45f - slide * 900f, y + 60f, 1.45f, a);
-            Put(RingSheet.Names[opponent], _w * 0.5f + 148f + slide * 900f, y + 60f, 1.45f, a);
-            float pop = 1f + 1.4f * Mathf.Exp(-t * 10f);
-            Mid(RingSheet.Versus, x, 540f, 1.25f * pop, White(a * Mathf.Clamp01(t / 0.12f)));
-        }
-
-        /// <summary>After it: the word on a white band, then how to go on (two gloves: two punches) and against whom.</summary>
-        public void Over(int winner, int next, float t)
-        {
-            float come = 1f - Mathf.Exp(-t * 8f), y = 500f, h = 230f;
-            float open = Mathf.Clamp01(t / 0.22f);
-            var r = new Rect(0f, y + h * 0.5f * (1f - open), _w, h * open);
-            Fill(r, new Color(0.93f, 0.95f, 0.97f, 0.60f));
-            for (int k = 0; k < 3; k++)  // the band's fine edges
+            if (move == RingLessons.Move.None || alpha <= 0.01f) return;
+            bool does = Mathf.Repeat(t, 1.15f) > 0.5f;
+            var p = !does ? (move == RingLessons.Move.Guard ? RingSheet.MoveStand : RingSheet.MoveGuard) : move switch
             {
-                Fill(new Rect(0f, r.yMin - 9f - k * 9f, _w, 5f - k), new Color(0.95f, 0.97f, 0.98f, (0.6f - k * 0.16f) * open));
-                Fill(new Rect(0f, r.yMax + 4f + k * 9f, _w, 5f - k), new Color(0.95f, 0.97f, 0.98f, (0.6f - k * 0.16f) * open));
-            }
-            var word = winner == 0 ? Said(RingSheet.WonSq, RingSheet.WonEn) : winner == 1 ? Said(RingSheet.LostSq, RingSheet.LostEn) : Said(RingSheet.DrawSq, RingSheet.DrawEn);
-            Mid(word, _w * 0.5f, y + h * 0.5f + 6f, 1.55f * (1f + 0.5f * (1f - come)), White(open));
-            float a = Mathf.Clamp01((t - 1.6f) / 0.4f);
-            if (a <= 0f) return;
-            Them(next, (1f - a) * 120f, a, 1f);
-            // two gloves on a card, knocking together twice: two punches and it goes on
-            float beat = Mathf.Repeat(t, 1.6f);
-            float Knock(float at) => Mathf.Max(0f, Mathf.Sin(Mathf.Clamp01((beat - at) / 0.24f) * Mathf.PI));
-            float hit = Mathf.Max(Knock(0.15f), Knock(0.5f));
-            float gx = _w - 440f, gy = 826f + (1f - a) * 60f;
-            Frame(new Rect(gx - 132f, gy - 62f, 264f, 124f), a);
-            var g = RingSheet.Punch;
-            const float size = 1.45f;
-            foreach (int s in new[] { -1, 1 })
-                _batch.Image(new Rect(gx + s * (52f - 12f * hit) + s * g.W * size * 0.5f, gy - g.H * size * 0.5f, -s * g.W * size, g.H * size), g.Uv, White(a), -s * 8f);
-            if (hit > 0.05f) Mid(RingSheet.Glow, gx, gy - 4f, 0.55f + 0.35f * hit, new Color(1f, 0.85f, 0.35f, hit * a));
+                RingLessons.Move.Guard => RingSheet.MoveGuard, RingLessons.Move.Lean => RingSheet.MoveLean, RingLessons.Move.Hook => RingSheet.MoveHook,
+                RingLessons.Move.Body => RingSheet.MoveBody, RingLessons.Move.Upper => RingSheet.MoveUpper, _ => RingSheet.MoveJab,
+            };
+            // (its feet stay where they are)
+            float s = 1.05f, foot = 1030f + (1f - alpha) * 330f;
+            _batch.Image(new Rect(230f - p.W * s * 0.5f, foot - p.H * s, p.W * s, p.H * s), p.Uv, White(alpha));
         }
 
-        void Frame(Rect r, float alpha)
-        {
-            var card = RingSheet.Card;
-            _batch.Nine(r, 26f, card.Uv, new Vector2(card.Uv.width * 26f / card.W, card.Uv.height * 26f / card.H), White(alpha), fromSheet: true);
-        }
-
-        /// <summary>Nobody there: a card that says where to stand.</summary>
-        public void StepIn(float alpha)
+        /// <summary>Nobody there (in this half, 0 or 1; -1 = one person's whole screen): the small person steps in between two arrows.</summary>
+        public void StepIn(int half, float alpha)
         {
             if (alpha <= 0.01f) return;
-            var says = Said(RingSheet.BackSq, RingSheet.BackEn);
-            var p = RingSheet.Person;
-            float w = Mathf.Max(p.W * 1.25f, says.W) + 90f, h = p.H * 1.25f + says.H + 84f, x = (_w - w) * 0.5f, y = 260f;
-            Frame(new Rect(x, y, w, h), alpha);
-            Put(p, _w * 0.5f - p.W * 0.625f, y + 34f, 1.25f, alpha);
-            Put(says, _w * 0.5f - says.W * 0.5f, y + p.H * 1.25f + 50f, 1f, alpha);
+            float x = half < 0 ? _w * 0.5f : _w * (half == 0 ? 0.25f : 0.75f), beat = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 4f);
+            Panel(new Rect(x - 260f, 380f, 520f, 330f), alpha * 0.96f);
+            Mid(RingSheet.StepIn, x, 542f, 1.08f + 0.04f * beat, White(alpha));
+        }
+
+        // ---- the pictures round it
+
+        /// <summary>When a boss's belt comes down, seconds into the picture before the bout.</summary>
+        public const float BeltAt = 0.35f;
+
+        /// <summary>Before a bout: who it is.</summary>
+        public void Versus(int opponent, float t, float left)
+        {
+            float a = Mathf.Clamp01(left / 0.2f), slide = Mathf.Exp(-t * 8f);
+            for (int i = 0; i < 2; i++)
+            {
+                float s = i == 0 ? -1f : 1f, x = _w * 0.5f + s * (560f + slide * 900f), y = 850f;
+                var c = ColourOf(i, opponent);
+                if (i == 0 || opponent < 0) { Face(FaceOf(i, opponent), x, y, 1.6f, c, a); continue; }
+                Pill(new Rect(x - 246f, y - 62f, 492f, 124f), White(a));
+                Pill(new Rect(x - 236f, y - 52f, 472f, 104f), With(c, a));
+                Face(FaceOf(i, opponent), x + 180f, y, 1.42f, c, a);
+                Mid(RingSheet.Names[opponent], x - 60f, y, 1.5f, White(a));
+            }
+            // a boss: what it is about comes down between them
+            if (opponent < 0 || !RingProgress.IsBoss(opponent) || t < BeltAt) return;
+            float b = t - BeltAt, drop = Mathf.Exp(-b * 9f) * Mathf.Cos(b * 16f);
+            Mid(RingSheet.Soft, _w * 0.5f, 210f, 8f, new Color(1f, 0.86f, 0.45f, 0.75f * a * Mathf.Clamp01(b * 5f)));
+            Mid(RingSheet.Belts[RingProgress.PlaceOf(opponent)], _w * 0.5f, 210f - 260f * drop, 1.7f, White(a));
+        }
+
+        /// <summary>The title: the name, one or two people, and the way up (or the two who are about to box).</summary>
+        public void Title(int people, int pick, RingProgress progress, RingSeries series, bool[] there, bool[] ready, bool close, bool remote)
+        {
+            float t = Time.unscaledTime;
+            Mid(RingSheet.Title, _w * 0.5f, 138f, 0.76f + 0.006f * Mathf.Sin(t * 1.8f), Color.white);
+            // one or two: up and down
+            for (int i = 0; i < 2; i++)
+            {
+                bool on = people == i + 1;
+                float x = 128f, y = 430f + i * 150f, s = on ? 1f : 0.86f;
+                Panel(new Rect(x - 74f * s, y - 62f * s, 148f * s, 124f * s), on ? 1f : 0.55f);
+                Mid(i == 0 ? RingSheet.One : RingSheet.Two, x, y - 3f, s, White(on ? 1f : 0.55f));
+            }
+            if (remote)
+            {
+                Mid(RingSheet.Chevron, 128f, 336f - 4f * Mathf.Sin(t * 4f), 1f, White(people == 2 ? 1f : 0.35f), -90f);
+                Mid(RingSheet.Chevron, 128f, 674f + 4f * Mathf.Sin(t * 4f), 1f, White(people == 1 ? 1f : 0.35f), 90f);
+            }
+            if (people == 1) Ladder(pick, progress, remote, t);
+            else Pair(series, there, ready, close, t);
+        }
+
+        void Ladder(int pick, RingProgress progress, bool remote, float t)
+        {
+            const float slot = 112f, gap = 34f;
+            float wide = slot * 12f + gap * 2f, x0 = (_w - wide) * 0.5f, y = 944f;
+            Panel(new Rect(x0 - 40f, y - 92f, wide + 80f, 190f), 0.97f);
+            for (int i = 0; i < RingRoster.Opponents.Length; i++)
+            {
+                float x = x0 + (i + 0.5f) * slot + i / RingProgress.InPlace * gap;
+                bool open = progress.Open(i), on = i == pick;
+                float lift = on ? 14f + 3f * Mathf.Sin(t * 4f) : 0f, s = on ? 1.08f : 0.74f;
+                if (on) Face(RingSheet.Faces[i], x, y - 16f - lift, s, Of(i));
+                else Mid(RingSheet.Faces[i], x, y - 16f, s, open ? Color.white : new Color(0.26f, 0.21f, 0.32f, 0.42f));
+                if (!open) Mid(RingSheet.Lock, x, y - 14f, 0.9f, Color.white);
+                if (progress.Beaten(i))
+                    for (int k = 0; k < 3; k++) Mid(k < progress.StarsOf(i) ? RingSheet.Star : RingSheet.StarOff, x + (k - 1) * 27f, y + 58f + (k == 1 ? 4f : 0f), 0.66f, Color.white);
+                if (RingProgress.IsBoss(i))
+                {
+                    // what they keep until they are beaten
+                    int place = RingProgress.PlaceOf(i);
+                    if (!progress.Belt(place)) Mid(RingSheet.Belts[place], x, y + 60f, 0.40f, White(0.9f));
+                }
+            }
+            Go(x0 + wide + 40f + 70f, y, t);
+            if (!remote) return;
+            float nudge = 4f * Mathf.Sin(t * 5f);
+            Mid(RingSheet.Chevron, x0 - 70f - nudge, y, 1f, White(pick > 0 ? 1f : 0.35f), 0f, true);
+        }
+
+        /// <summary>OK goes on.</summary>
+        void Go(float x, float y, float t) => Mid(RingSheet.Ok, Mathf.Min(x, _w - 70f), y, 1f + 0.05f * Mathf.Sin(t * 5f), Color.white);
+
+        void Pair(RingSeries series, bool[] there, bool[] ready, bool close, float t)
+        {
+            float y = 930f;
+            for (int i = 0; i < 2; i++)
+            {
+                float s = i == 0 ? -1f : 1f, x = _w * 0.5f + s * 360f;
+                Panel(new Rect(x - 250f, y - 116f, 500f, 232f), 0.97f);
+                Face(i == 0 ? RingSheet.FaceYou : RingSheet.FaceYou2, x + s * 140f, y - 2f, 1.3f, i == 0 ? Red : Blue);
+                // step in; hands up; ready
+                if (ready[i]) Mid(RingSheet.Tick, x - s * 90f, y - 2f, 2f, Color.white);
+                else
+                {
+                    var p = !there[i] ? RingSheet.StepIn : close ? RingSheet.MoveStand : Mathf.Repeat(t, 1.2f) < 0.6f ? RingSheet.MoveStand : RingSheet.MoveReady;
+                    float size = there[i] ? 0.78f : 0.66f, foot = y + 96f;
+                    if (there[i]) _batch.Image(new Rect(x - s * 90f - p.W * size * 0.5f, foot - p.H * size, p.W * size, p.H * size), p.Uv, Color.white);
+                    else Mid(p, x - s * 90f, y - 2f, size, Color.white);
+                    if (there[i] && close) Mid(RingSheet.Chevron, x + s * (20f + 6f * Mathf.Sin(t * 6f)), y, 1.3f, Color.white, 0f, i == 0);
+                }
+            }
+            if (series.Won[0] + series.Won[1] > 0) Score(series, y);
+            if (there[0] && there[1]) Go(_w * 0.5f + 710f, y, t);
+        }
+
+        void Score(RingSeries series, float y)
+        {
+            Mid(RingSheet.Clock, _w * 0.5f, y, 1.1f, Color.white);
+            Number(new[] { Mathf.Min(9, series.Won[0]), -1, Mathf.Min(9, series.Won[1]) }, _w * 0.5f, y - 2f, 1.15f, Color.white);
+        }
+
+        /// <summary>After it: the word, the stars it gave, perhaps a belt, and how to go on: two punches (or OK), against whom.</summary>
+        public void Over(int winner, int opponent, int next, int stars, int fresh, int belt, RingSeries series, float t)
+        {
+            bool two = opponent < 0, champion = belt == 2;
+            var word = winner < 0 ? RingSheet.WordDraw.Now : two ? (winner == 0 ? RingSheet.WordWinsRed : RingSheet.WordWinsBlue).Now :
+                winner == 1 ? RingSheet.WordLost.Now : champion ? RingSheet.WordChampion.Now : RingSheet.WordWon.Now;
+            float pop = 1f + 0.6f * Mathf.Exp(-t * 11f) * Mathf.Cos(t * 20f);
+            Mid(word, _w * 0.5f, 120f, 1.1f * pop, White(Mathf.Clamp01(t / 0.06f)));
+            if (!two && winner == 0)
+                for (int k = 0; k < 3; k++)
+                {
+                    float at = t - 0.7f - k * 0.32f;
+                    bool has = k < stars;
+                    float s = has && at > 0f ? 1f + 0.7f * Mathf.Exp(-at * 12f) : 1f;
+                    float x = _w * 0.5f + (k - 1) * 138f, y = 262f + (k == 1 ? 14f : 0f);
+                    Mid(RingSheet.BigStarOff, x, y, 1f, White(Mathf.Clamp01((t - 0.4f) / 0.2f)));
+                    if (has && at > 0f) Mid(RingSheet.BigStar, x, y, s, Color.white);
+                }
+            if (belt >= 0 && t > 1.9f)
+            {
+                float b = t - 1.9f, s = 1.9f * (1f + 0.8f * Mathf.Exp(-b * 10f) * Mathf.Cos(b * 18f));
+                Mid(RingSheet.Soft, _w * 0.5f, 900f, 9f, new Color(1f, 0.86f, 0.45f, 0.7f * Mathf.Clamp01(b * 4f)));
+                Mid(RingSheet.Belts[belt], _w * 0.5f, 900f, s, White(Mathf.Clamp01(b / 0.08f)));
+            }
+            float a = Mathf.Clamp01((t - (belt >= 0 ? 3.2f : 1.8f)) / 0.3f);
+            if (a <= 0f) return;
+            if (two)
+            {
+                float sx = 330f, sy = 920f + (1f - a) * 240f;
+                Panel(new Rect(sx - 250f, sy - 118f, 500f, 236f), a);
+                Face(RingSheet.FaceYou, sx - 158f, sy, 1.2f, Red, a);
+                Face(RingSheet.FaceYou2, sx + 158f, sy, 1.2f, Blue, a);
+                Number(new[] { Mathf.Min(9, series.Won[0]), -1, Mathf.Min(9, series.Won[1]) }, sx, sy, 1.4f, White(a));
+            }
+            // the small person punches, twice: so do you
+            float px = _w - 330f, py = 920f + (1f - a) * 240f;
+            Panel(new Rect(px - 250f, py - 118f, 500f, 236f), a);
+            var p = Mathf.Repeat(t, 1.7f) is < 0.25f or > 0.55f and < 0.8f ? RingSheet.MoveJab : RingSheet.MoveGuard;
+            const float size = 0.76f;
+            _batch.Image(new Rect(px - 172f - p.W * size * 0.5f, py + 98f - p.H * size, p.W * size, p.H * size), p.Uv, White(a));
+            Mid(RingSheet.Chevron, px - 40f + 5f * Mathf.Sin(t * 5f), py, 1.2f, White(a));
+            if (two) Mid(RingSheet.Two, px + 124f, py, 1.3f, White(a));
+            else Face(RingSheet.Faces[next], px + 124f, py, 1.36f, Of(next), a);
         }
     }
 }

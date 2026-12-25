@@ -67,11 +67,16 @@ namespace MoveIt.Games.Tennis.Tests
             int whiffs = 0, missed = 0;
             // the Wii-style touches (2026-12-06): a bounce's mark on the player's half, sweat deep in a rally
             double bounceAt = -1, sweatAt = -1;
+            var theHandsWay = new List<float>();
+            var another = new List<float>();
             _game.Practice = true;
             _game.SwingHandled += (s, at, r) =>
             {
                 swings.Add((s, at, r));
                 if (s.Speed >= 8f) lastSwing = at;
+                // (2026-12-25, user: "the left to right swing isnt working": the toy strokes the way the hand went)
+                if (r == SwingResult.Hit && !s.Gentle && Mathf.Abs(s.Direction.x) > 0.6f)
+                    (_game.Match.Human.SwingStroke == (s.Direction.x > 0f ? Stroke.Backhand : Stroke.Forehand) ? theHandsWay : another).Add(s.Direction.x);
                 Log($"swing {s.Speed:0.0} torso/s ({s.Direction.x:0.0}, {s.Direction.y:0.0}) at {at:0.00}: {r}");
             };
             _game.MatchEvents += e =>
@@ -141,6 +146,9 @@ namespace MoveIt.Games.Tennis.Tests
             Assert.GreaterOrEqual(rally.Count, 11, "feed after feed came back off a swing as it came near");
             Assert.IsTrue(rally.Exists(h => h.Stroke == Stroke.Forehand) && rally.Exists(h => h.Stroke == Stroke.Backhand),
                           "the same swing hits balls on either side");
+            Log($"strokes at the ball: {theHandsWay.Count(x => x > 0f)} left to right, {theHandsWay.Count(x => x < 0f)} right to left, {another.Count} drawn another way");
+            Assert.IsTrue(theHandsWay.Exists(x => x > 0f) && theHandsWay.Exists(x => x < 0f), "strokes both ways hit");
+            Assert.IsEmpty(another, "every stroke at the ball is drawn the way the hand went");
             Assert.IsTrue(rally.Exists(h => h.Kind == ShotKind.Topspin), "the scoop up across drives the ball (topspin)");
             Assert.IsTrue(rally.Exists(h => h.Kind == ShotKind.Slice), "the chop down slices");
             Assert.IsFalse(swings.Exists(s => s.result == SwingResult.Vertical && s.swing.Direction.y > 0f),
@@ -441,7 +449,51 @@ namespace MoveIt.Games.Tennis.Tests
                 Log($"{name}: the racket's head came within {closest:0.000} m of the ball");
                 Assert.Less(closest, 0.12f, $"{name}: the racket's head meets the ball (closest {closest:0.00} m)");
             }
-            Log($"reaching: the racket head's biggest step between two frames: {worst:0.000} m ({worstAt})");
+            // the player swings left to right with the ball on the toy's right (and the other way round): the racket sweeps the hand's
+            // way, through the ball all the same; back there already, or coming from the wrong side with the ball there
+            foreach (var (name, stroke, back, offset, contactIn, shot) in new[]
+            {
+                ("across: left to right, the racket back on the left", Stroke.Backhand, Stroke.Backhand, new Vector3(0.75f, 1.05f, 0.25f), 0.12, "racket_across_ltr"),
+                ("across: left to right, the racket back on the wrong side", Stroke.Backhand, Stroke.Forehand, new Vector3(0.75f, 1.05f, 0.25f), -0.05, "racket_across_ltr_late"),
+                ("across: right to left, the ball on the left", Stroke.Forehand, Stroke.Forehand, new Vector3(-0.75f, 1.05f, 0.25f), 0.12, "racket_across_rtl"),
+            })
+            {
+                p.Preparing = true;
+                p.PrepareStroke = back;
+                Run($"{name}: ready", 0.6f);
+                p.Preparing = false;
+                var point = toy + offset;
+                p.SwingHits = true;
+                Swing(stroke, contactIn, point: point);
+                phase = name;
+                float closest = float.MaxValue, before = float.NaN;
+                int met = -1;
+                var path = new List<Vector3>();
+                for (int i = 0; i < 30; i++)
+                {
+                    Frame();
+                    path.Add(view.RacketWorld);
+                    float d = Vector3.Distance(view.RacketWorld, point);
+                    if (d < closest) { closest = d; met = i; }
+                    if (i == 3 || i == 7 || i == 11 || i == 16 || i == 24)
+                    {
+                        var marker = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                        marker.transform.position = point;
+                        marker.transform.localScale = Vector3.one * 0.2f;
+                        yield return Shot($"{shot}_{i:00}.png");
+                        Object.Destroy(marker);
+                    }
+                }
+                float way = stroke == Stroke.Backhand ? 1f : -1f;   // a right-hander's, on the screen (the camera is behind)
+                before = path[Mathf.Max(0, met - 4)].x;
+                Log($"{name}: the head within {closest:0.000} m of the ball after {(met + 1) / 60f:0.00} s, coming from x {before:0.00} to {path[met].x:0.00}, on to {path[Mathf.Min(29, met + 5)].x:0.00}");
+                Assert.Less(closest, 0.15f, $"{name}: the racket's head meets the ball");
+                Assert.Greater((path[met].x - before) * way, 0.2f, $"{name}: it comes the hand's way");
+                Assert.Less((met + 1) / 60f, 0.3f, $"{name}: soon");
+                Run($"{name}: follow-through and back", 0.8f);
+                p.SwingHits = false;
+            }
+            Log($"reaching: the racket head's biggest step between two frames: {worst:0.000} m ({worstAt}); " + string.Join(", ", byPhase.Select(kv => $"{kv.Key} {kv.Value:0.00}")));
             Assert.Less(worst, jump, $"the reaching racket jumped {worst:0.00} m in one frame during: {worstAt}");
 
             // the player's own swings (the rules show each one: quick from wherever the racket is, as hard as the hand)

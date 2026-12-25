@@ -99,13 +99,18 @@ namespace MoveIt.Games
                 _time = _worst = 0f;
                 _main = _wait = _render = _gpu = 0;
                 _collections = GC.CollectionCount(0);
+                FramePacer.Describe();   // (counts from here)
+                FramePacer.SleepPerFrame();
             }
 
             void Write()
             {
+                double slept = FramePacer.SleepPerFrame();   // the pacer's wait at a frame's start isn't work
                 string timing = _timed == 0 ? "" :
-                    $" | main {_main / _timed:0.0} ms, present wait {_wait / _timed:0.0} ms, render {_render / _timed:0.0} ms, " +
+                    $" | main {Math.Max(0, _main / _timed - slept):0.0} ms, present wait {_wait / _timed:0.0} ms, render {_render / _timed:0.0} ms, " +
                     (_gpuTimed > 0 ? $"GPU {_gpu / _gpuTimed:0.0} ms" : "GPU -");
+                string screen = FramePacer.Describe();
+                if (screen != "") timing += " | " + screen;
                 int target = Application.targetFrameRate > 0 ? Application.targetFrameRate : 60;
                 Debug.Log($"[Perf] {_scene}{(_tag == "" ? "" : $" [{_tag}]")}: {_frames / _time:0.0} fps (target {target}{(BoxGraphics.Idle ? " idle" : "")}, " +
                           $"{100f * _missed / _frames:0.0}% missed), worst {_worst * 1000f:0} ms, " +

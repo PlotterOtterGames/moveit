@@ -183,7 +183,7 @@ namespace MoveIt.Games.Dress.Tests
 
         // ---------------------------------------------------------------- the rig
 
-        static OutfitPose Pose(float t = 200f, Action<Vector2[]> change = null)
+        public static OutfitPose Pose(float t = 200f, Action<Vector2[]> change = null)
         {
             var joints = new Vector2[Skeleton.JointCount];
             var vis = new float[Skeleton.JointCount];
@@ -195,178 +195,7 @@ namespace MoveIt.Games.Dress.Tests
             return pose;
         }
 
-        static PieceDef Piece(Rig rig, Layer layer = Layer.Top) => new PieceDef
-        {
-            Name = "test", Item = "test", Rig = rig, Layer = layer, W = 300f, H = 300f, OriginX = 150f, OriginY = 150f, Ppt = 100f,
-        };
-
-        [Test]
-        public void Rig_Torso_PutsTheTemplateShouldersAndHipsOnTheJoints()
-        {
-            var pose = Pose();
-            var f = new RigFrame();
-            Assert.IsTrue(OutfitRig.Build(Piece(Rig.Torso), pose, new OutfitMotion(), false, f));
-            AssertNear(pose.J[(int)Joint.LeftShoulder], f.Map(new Vector2(-0.40f, 0f)), "left shoulder");
-            AssertNear(pose.J[(int)Joint.RightShoulder], f.Map(new Vector2(0.40f, 0f)), "right shoulder");
-            AssertNear(pose.J[(int)Joint.LeftHip], f.Map(new Vector2(-0.24f, 1f)), "left hip");
-            AssertNear(pose.J[(int)Joint.RightHip], f.Map(new Vector2(0.24f, 1f)), "right hip");
-            Assert.Greater(f.Map(new Vector2(0f, -0.1f)).y, f.Map(new Vector2(0f, 0.5f)).y, "template y down = screen down");
-        }
-
-        [Test]
-        public void Rig_SkirtStartsWhereTheTopsWaistIs_AndKneesTogetherDontPinchIt()
-        {
-            var pose = Pose();
-            var torso = new RigFrame();
-            var skirt = new RigFrame();
-            var motion = new OutfitMotion();
-            OutfitRig.Build(Piece(Rig.Torso), pose, motion, false, torso);
-            OutfitRig.Build(Piece(Rig.Skirt, Layer.Bottom), pose, motion, false, skirt);
-            foreach (float x in new[] { -0.272f, 0f, 0.272f })
-                AssertNear(torso.Map(new Vector2(x, 0.8f)), skirt.Map(new Vector2(x, 0.8f)), $"waist x {x}");
-            float hem = (skirt.Map(new Vector2(0.9f, 2.9f)) - skirt.Map(new Vector2(-0.9f, 2.9f))).magnitude;
-
-            var together = Pose(change: j =>
-            {
-                j[(int)Joint.LeftKnee].x += 40f;
-                j[(int)Joint.RightKnee].x -= 40f;
-                j[(int)Joint.LeftAnkle].x += 40f;
-                j[(int)Joint.RightAnkle].x -= 40f;
-            });
-            OutfitRig.Build(Piece(Rig.Skirt, Layer.Bottom), together, new OutfitMotion(), false, skirt);
-            float hem2 = (skirt.Map(new Vector2(0.9f, 2.9f)) - skirt.Map(new Vector2(-0.9f, 2.9f))).magnitude;
-            Assert.AreEqual(hem, hem2, hem * 0.02f, "a ball gown keeps its width when the knees meet");
-        }
-
-        [Test]
-        public void Rig_Sleeve_FollowsTheArm_AndTheLeftOneIsMirrored()
-        {
-            var pose = Pose(change: j =>
-            {
-                j[(int)Joint.RightElbow] = j[(int)Joint.RightShoulder] + new Vector2(120f, 30f);   // arm out to the side
-                j[(int)Joint.RightWrist] = j[(int)Joint.RightElbow] + new Vector2(110f, 60f);
-            });
-            var f = new RigFrame();
-            OutfitRig.Build(Piece(Rig.Arm, Layer.Sleeve), pose, new OutfitMotion(), false, f);
-            AssertNear(pose.J[(int)Joint.RightShoulder], f.Map(new Vector2(0f, 0f)), "shoulder");
-            AssertNear(pose.J[(int)Joint.RightElbow], f.Map(new Vector2(0f, 0.64f)), "elbow");
-            AssertNear(pose.J[(int)Joint.RightWrist], f.Map(new Vector2(0f, 1.21f)), "wrist");
-            float width = (f.Map(new Vector2(0.1f, 0.3f)) - f.Map(new Vector2(-0.1f, 0.3f))).magnitude;
-            Assert.AreEqual(0.2f * pose.T, width, 1f, "sleeve width scales with the torso length");
-
-            var left = new RigFrame();
-            OutfitRig.Build(Piece(Rig.Arm, Layer.Sleeve), pose, new OutfitMotion(), true, left);
-            var outside = left.Map(new Vector2(0.1f, 0.3f)) - left.Map(new Vector2(0f, 0.3f));
-            Assert.Less(outside.x, 0f, "the left sleeve's outer side (template +x) faces the screen's left");
-        }
-
-        [Test]
-        public void Rig_HeadItems_SitOnTheEyes_AndTiltWithTheHead()
-        {
-            var pose = Pose();
-            var f = new RigFrame();
-            OutfitRig.Build(Piece(Rig.Face, Layer.Face), pose, new OutfitMotion(), false, f);
-            AssertNear(pose.J[(int)Joint.LeftEye], f.Map(new Vector2(-0.064f, -0.47f)), "left eye", 2f);
-            AssertNear(pose.J[(int)Joint.RightEye], f.Map(new Vector2(0.064f, -0.47f)), "right eye", 2f);
-
-            var tilted = Pose(change: j =>
-            {
-                Vector2 c = (j[(int)Joint.LeftEye] + j[(int)Joint.RightEye]) * 0.5f;
-                foreach (var e in new[] { Joint.Nose, Joint.LeftEye, Joint.RightEye, Joint.LeftEar, Joint.RightEar })
-                {
-                    Vector2 d = j[(int)e] - c;
-                    float a = 20f * Mathf.Deg2Rad;
-                    j[(int)e] = c + new Vector2(d.x * Mathf.Cos(a) - d.y * Mathf.Sin(a), d.x * Mathf.Sin(a) + d.y * Mathf.Cos(a));
-                }
-            });
-            Assert.AreEqual(20f, tilted.HeadRoll * Mathf.Rad2Deg, 1.5f, "the head's roll");
-            OutfitRig.Build(Piece(Rig.Head, Layer.Head), tilted, new OutfitMotion(), false, f);
-            Vector2 across = f.Map(new Vector2(0.15f, -0.8f)) - f.Map(new Vector2(-0.15f, -0.8f));
-            Assert.AreEqual(20f, Mathf.Atan2(across.y, across.x) * Mathf.Rad2Deg, 2f, "a crown tilts with the head");
-        }
-
-        [Test]
-        public void Rig_Balloon_FloatsAboveTheHand_ABagHangsBelowIt()
-        {
-            var pose = Pose();
-            var motion = new OutfitMotion();
-            for (int k = 0; k < 120; k++) motion.Update(pose, 1f / 60f);
-            Vector2 grip = OutfitMotion.Grip(pose, true);
-            var balloon = Piece(Rig.Hand, Layer.Hand);
-            balloon.Mode = HandMode.Float;
-            balloon.Knot = new Vector2(0f, 0.24f);
-            var f = new RigFrame();
-            OutfitRig.Build(balloon, pose, motion, false, f);
-            Vector2 knot = f.Map(balloon.Knot);
-            Assert.AreEqual(pose.T, (knot - grip).magnitude, 1f, "the string is one torso length");
-            Assert.Greater(knot.y, grip.y + 0.8f * pose.T, "the balloon floats up");
-            var bag = Piece(Rig.Hand, Layer.Hand);
-            bag.Mode = HandMode.Hang;
-            OutfitRig.Build(bag, pose, motion, false, f);
-            Assert.Less(f.Map(new Vector2(0f, 0.3f)).y, grip.y - 0.25f * pose.T, "the bag hangs below the hand");
-        }
-
         // ---------------------------------------------------------------- turning
-
-        [Test]
-        public void Turn_SheetsNeverFold_CoverTheWholeSilhouette_AndMoveSmoothly()
-        {
-            foreach (float k in new[] { OutfitRig.TorsoDepth, OutfitRig.SkirtDepth, 1f })
-                for (int deg = -180; deg <= 180; deg += 3)
-                {
-                    float yaw = deg * Mathf.Deg2Rad;
-                    float prevF = float.NegativeInfinity, prevB = float.PositiveInfinity;
-                    float minF = 9f, maxF = -9f, minB = 9f, maxB = -9f;
-                    for (int i = 0; i <= 60; i++)
-                    {
-                        float s = -1.2f + i * 0.04f;
-                        float f = Turn.Wrap(s, yaw, k), b = Turn.WrapBack(s, yaw, k, out _);
-                        Assert.GreaterOrEqual(f, prevF - 1e-4f, $"the front never folds (k {k}, {deg} deg, s {s})");
-                        Assert.LessOrEqual(b, prevB + 1e-4f, $"the back is mirrored and never folds (k {k}, {deg} deg, s {s})");
-                        prevF = f;
-                        prevB = b;
-                        if (Mathf.Abs(s) <= 1f)
-                        {
-                            minF = Mathf.Min(minF, f); maxF = Mathf.Max(maxF, f);
-                            minB = Mathf.Min(minB, b); maxB = Mathf.Max(maxB, b);
-                        }
-                    }
-                    float sil = Turn.Silhouette(yaw, k);
-                    Assert.AreEqual(-sil, Mathf.Min(minF, minB), 0.01f, $"covers the silhouette's left (k {k}, {deg} deg)");
-                    Assert.AreEqual(sil, Mathf.Max(maxF, maxB), 0.01f, $"and its right (k {k}, {deg} deg)");
-                    Assert.LessOrEqual(Mathf.Max(minF, minB), Mathf.Min(maxF, maxB) + 0.01f, $"no gap between front and back (k {k}, {deg} deg)");
-                    // the horizon (where the renderer puts a column) is where a sheet starts to collapse
-                    foreach (bool back in new[] { false, true })
-                    {
-                        float h = Turn.Horizon(yaw, k, back);
-                        bool Hidden(float x)
-                        {
-                            bool b;
-                            if (back) Turn.WrapBack(x, yaw, k, out b);
-                            else Turn.Wrap(x, yaw, k, out b);
-                            return b;
-                        }
-                        if (Mathf.Abs(h) < 0.97f)
-                            Assert.AreNotEqual(Hidden(h - 0.02f), Hidden(h + 0.02f), $"{(back ? "back" : "front")} horizon (k {k}, {deg} deg)");
-                    }
-                }
-            // facing: the front as drawn, the back folded away; from behind: the front folded away, the back mirrored
-            for (float s = -1f; s <= 1f; s += 0.25f)
-            {
-                Assert.AreEqual(s, Turn.Wrap(s, 0f, 0.62f), 1e-4f);
-                Assert.AreEqual(-s, Turn.WrapBack(s, Mathf.PI, 0.62f, out _), 1e-4f);
-            }
-            // a degree more turn moves every point a little (no jumps), except where a whole sheet is folded to nothing
-            for (int deg = -179; deg < 179; deg++)
-                for (float s = -1.2f; s <= 1.2f; s += 0.1f)
-                {
-                    float a = deg * Mathf.Deg2Rad, b = (deg + 1) * Mathf.Deg2Rad;
-                    if (Mathf.Abs(deg) < 176)
-                        Assert.Less(Mathf.Abs(Turn.Wrap(s, b, 0.62f) - Turn.Wrap(s, a, 0.62f)), 0.06f, $"front, {deg} deg, s {s}");
-                    if (Mathf.Abs(deg) > 3)
-                        Assert.Less(Mathf.Abs(Turn.WrapBack(s, b, 0.62f, out _) - Turn.WrapBack(s, a, 0.62f, out _)), 0.06f, $"back, {deg} deg, s {s}");
-                }
-        }
 
         /// <summary>
         /// The doll seen by the camera while it turns in 3D: a second facing the camera, then half a second turning by
@@ -375,7 +204,7 @@ namespace MoveIt.Games.Dress.Tests
         /// front of the head's axis, the rest on the body's axis plane. <paramref name="world"/>: the camera AI's world
         /// joints give the turn; else only the picture.
         /// </summary>
-        static OutfitPose Turned(float yawDeg, float headDeg = 0f, bool world = true, Action<Vector2[]> change = null)
+        public static OutfitPose Turned(float yawDeg, float headDeg = 0f, bool world = true, Action<Vector2[]> change = null)
         {
             const float t = 200f, cx = 800f;
             var flat = new Vector2[Skeleton.JointCount];
@@ -430,90 +259,6 @@ namespace MoveIt.Games.Dress.Tests
             var look = Turned(0f, 40f);
             Assert.AreEqual(0f, look.Yaw * Mathf.Rad2Deg, 3f, "only the head turns");
             Assert.AreEqual(40f, look.HeadYaw * Mathf.Rad2Deg, 8f, "the head's turn from the nose and the ears");
-        }
-
-        /// <summary>How wide a piece is on the screen at template height <paramref name="y"/> (both sheets together), where
-        /// its front middle is (from <paramref name="from"/>), and whether either sheet folds over itself.</summary>
-        static float Span(PieceDef def, OutfitPose pose, float y, float half, Vector2 from, out float front, out bool folds)
-        {
-            var f = new RigFrame();
-            float min = float.PositiveInfinity, max = float.NegativeInfinity;
-            folds = false;
-            front = 0f;
-            for (int sheet = 0; sheet < 2; sheet++)
-            {
-                OutfitRig.Build(def, pose, new OutfitMotion(), false, f);
-                f.BackSheet = sheet == 1;
-                float prev = sheet == 0 ? float.NegativeInfinity : float.PositiveInfinity;
-                for (float x = -half; x <= half + 1e-4f; x += half / 20f)
-                {
-                    float px = f.Map(new Vector2(x, y)).x;
-                    if (sheet == 0 ? px < prev - 0.01f : px > prev + 0.01f) folds = true;
-                    prev = px;
-                    min = Mathf.Min(min, px);
-                    max = Mathf.Max(max, px);
-                }
-                if (sheet == 0) front = f.Map(new Vector2(0f, y)).x - from.x;
-            }
-            return max - min;
-        }
-
-        [Test]
-        public void Rig_TurnedDress_KeepsItsWidth_ItsFrontSlides_AndItNeverFolds()
-        {
-            var skirt = Piece(Rig.Skirt, Layer.Bottom);
-            skirt.Profile = new[] { 0.3f, 0.9f };
-            skirt.ProfileY0 = 0.8f;
-            skirt.ProfileY1 = 2.9f;
-            var facing = Pose();
-            float width = Span(skirt, facing, 2.9f, 0.9f, facing.HipC, out float front0, out _);
-            Assert.AreEqual(0f, front0, 1f, "facing: the front in the middle");
-            foreach (float deg in new[] { 30f, 60f, 90f, -45f, 135f, 180f })
-            {
-                var turned = Turned(deg);
-                float span = Span(skirt, turned, 2.9f, 0.9f, turned.HipC, out float front, out bool folds);
-                Assert.IsFalse(folds, $"{deg} deg: no folds");
-                Assert.AreEqual(width * Turn.Silhouette(deg * Mathf.Deg2Rad, OutfitRig.SkirtDepth), span, width * 0.06f,
-                                $"{deg} deg: as wide as a turned round skirt");
-                if (Mathf.Abs(deg) < 90f)
-                    Assert.AreEqual(Mathf.Sign(deg), Mathf.Sign(front), $"{deg} deg: the front slides the way the chest turns");
-            }
-            // a top doesn't shrink with the shoulders in the picture: turned 60 degrees (seen only in the picture) it is
-            // as wide as a turned chest, much wider than the picture's shoulders
-            var top = Piece(Rig.Torso);
-            top.Profile = new[] { 0.45f, 0.3f };
-            top.ProfileY0 = -0.1f;
-            top.ProfileY1 = 1.1f;
-            float topWidth = Span(top, facing, 0.1f, 0.42f, facing.ShoulderC, out _, out _);
-            var side = Turned(60f, world: false);
-            float topSpan = Span(top, side, 0.1f, 0.42f, side.ShoulderC, out _, out bool topFolds);
-            Assert.IsFalse(topFolds, "a turned top doesn't fold");
-            Assert.AreEqual(topWidth * Turn.Silhouette(60f * Mathf.Deg2Rad, OutfitRig.TorsoDepth), topSpan, topWidth * 0.08f,
-                            "a top turned 60 deg is as wide as a turned chest");
-            Assert.Greater(topSpan, 1.3f * topWidth * Mathf.Cos(60f * Mathf.Deg2Rad), "not squashed like the picture's shoulders");
-        }
-
-        [Test]
-        public void Rig_TurnedHead_HatsAndGlassesStayOnTheFace()
-        {
-            var look = Turned(0f, 40f);
-            var f = new RigFrame();
-            Vector2 eyes = (look.J[(int)Joint.LeftEye] + look.J[(int)Joint.RightEye]) * 0.5f;
-            Vector2 ears = (look.J[(int)Joint.LeftEar] + look.J[(int)Joint.RightEar]) * 0.5f;
-            Assert.Greater(eyes.x, ears.x + 5f, "the test head looks to the right");
-            OutfitRig.Build(Piece(Rig.Face, Layer.Face), look, new OutfitMotion(), false, f);
-            Assert.AreEqual(eyes.x, f.Map(new Vector2(0f, OutfitPose.TemplateEyeY)).x, 0.05f * look.HeadScale, "glasses between the eyes");
-            OutfitRig.Build(Piece(Rig.Head, Layer.Head), look, new OutfitMotion(), false, f);
-            float crown = f.Map(new Vector2(0f, -0.8f)).x;
-            Assert.That(crown, Is.InRange(ears.x, eyes.x + 0.03f * look.HeadScale), "a crown's front turns with the face");
-            Assert.IsTrue(Turn.HasBack(f.Wrap, f.WrapYaw), "and shows its back on the far side");
-
-            // from behind: the head is the right way up and turned away (no glasses, the crown's back)
-            var back = Turned(160f);
-            Assert.AreEqual(0f, Mathf.DeltaAngle(0f, back.HeadRoll * Mathf.Rad2Deg), 5f, "the head upright seen from behind");
-            Assert.AreEqual(160f, Mathf.DeltaAngle(0f, back.HeadYaw * Mathf.Rad2Deg), 12f, "the head faces away with the body");
-            OutfitRig.Build(Piece(Rig.Head, Layer.Head), back, new OutfitMotion(), false, f);
-            Assert.Greater(f.Map(new Vector2(0f, -0.8f)).y, f.Map(new Vector2(0f, -0.5f)).y, "a crown's top is up");
         }
 
         // ---------------------------------------------------------------- poses

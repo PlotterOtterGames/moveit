@@ -76,6 +76,10 @@ Shader "Tundu/Glass"
             back = (half)smoothstep(_Cut + aa, _Cut - aa, f);
             half inner = (half)smoothstep(_Cut - _RimWidth + aa, _Cut - _RimWidth - aa, f);
             rim = back * (1.0h - inner);
+            // a broad stripe from the forehead over the crown to the neck
+            float3 q = normalize(normalOS);
+            float w = max(fwidth(q.x), 1e-4);
+            rim = max(rim, back * (half)smoothstep(0.17 + w, 0.17 - w, abs(q.x)));
         }
         ENDHLSL
 

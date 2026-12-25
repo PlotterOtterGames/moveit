@@ -164,6 +164,31 @@ namespace MoveIt.Games.Dress.Tests
         }
 
         [Test]
+        public void AFirstLookWithTheSidesSwapped_IsPutRightAgain()
+        {
+            // the pose model has the sides swapped just as someone comes in: compared with that first look every right one after it seems swapped
+            var tracker = new OutfitTracker { Lookahead = 2 };
+            var j = new Vector3[17];
+            var v = new float[17];
+            var w = new Vector3[17];
+            float yaw = 0f;
+            for (int f = 0; f < 120; f++)
+            {
+                Body(j, v, w, 0.6f, 0.7f);
+                if (f < 6)
+                    foreach (var (a, b) in new[] { (1, 2), (3, 4), (5, 6), (7, 8), (9, 10), (11, 12), (13, 14), (15, 16) })
+                    {
+                        (j[a], j[b]) = (j[b], j[a]);
+                        (w[a], w[b]) = (w[b], w[a]);
+                    }
+                tracker.Add(f * Frame, j, v, w);
+                if (f == 60 && tracker.WorldYawAt(tracker.ShowTime, out yaw)) Assert.Greater(Mathf.Abs(yaw * Mathf.Rad2Deg), 90f, "two seconds in it still goes by the first look");
+            }
+            Assert.IsTrue(tracker.WorldYawAt(tracker.ShowTime, out yaw));
+            Assert.AreEqual(0f, yaw * Mathf.Rad2Deg, 5f, "facing the camera again");
+        }
+
+        [Test]
         public void FacingTheCamera_SmallTurnsReadAsNone_RealOnesKeepTheirSize()
         {
             float dead = 15f * Mathf.Deg2Rad;

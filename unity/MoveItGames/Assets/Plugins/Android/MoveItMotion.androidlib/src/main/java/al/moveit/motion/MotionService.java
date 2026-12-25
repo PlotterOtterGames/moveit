@@ -67,6 +67,8 @@ public final class MotionService implements LifecycleOwner {
     private boolean lastAnalysedIdle = true, lastFound;
     private float frameIntervalMs, shortestGapMs;   // the camera's frame interval: the shortest gap between analysed frames
     private int skippedFrames, peopleLost;
+    private int poseGaps, longGaps;        // the time between two pictures the AI looked at: how many, over 40 ms, their sum
+    private float poseGapSum;
     private float worstMs;
     private volatile int lastSkipped = -1, lastLost = -1;   // the last stats window's counts, for getStatus()
     private volatile float frameAgeMs;                       // capture to the start of the analysis, smoothed
@@ -161,13 +163,26 @@ public final class MotionService implements LifecycleOwner {
     private static final float POSE_RATE = 36f;
     private static volatile float poseRate;
     private long lastTakenNs;              // analysis thread only
+    private long paidUntilNs;              // the pictures taken so far, each worth 1 / rate s: up to when they pay (analysis thread)
+    /** How much longer than its crop a picture may wait for the NPU, as a share of the time to the next picture. Until
+     *  2026-12-22 it was 1 ms: with the NPU at 28-31 ms a pose in a game and a picture every 15.6 ms, a picture that would have
+     *  waited 3 ms was left for the next one, and the poses came 31 or 47 ms apart by turns (41 % of the user's bout that evening
+     *  over 40 ms, 26 poses a second; in dimmer light, a picture every 20.8 ms, all of them 42). Waiting a little costs less than
+     *  another picture: 31 a second, 7 % over 40 ms, and the newest pose no older (docs/hardware.md). */
+    private static final float MAY_WAIT = 0.6f;
 
-    /** Whether the pose AI should look at this frame of a fast camera (frames fastMs apart): not before the next is due, and
-     *  not while the NPU is still busy for longer than this one's crop takes (a fresher one will be there then). */
+    /** Whether the pose AI should look at this frame of a fast camera (frames fastMs apart): not before the next is due, not
+     *  more than the rate on average, and not while the NPU is busy for so long that the next one is the better choice. */
     private boolean due(long captureNs, float fastMs) {
         float gap = (captureNs - lastTakenNs) / 1e6f, rate = poseRate > 0 ? poseRate : POSE_RATE;
+        long each = (long) (1e9 / rate);
         if (gap >= 0 && gap < 1000f / rate - 0.5f * fastMs) return false;
-        if (gap >= 0 && gap < 60f && engine.tooEarly()) return false;
+        if (gap >= 0 && gap < 60f) {
+            if (captureNs < paidUntilNs - each) return false;
+            if (engine.tooEarly(MAY_WAIT * fastMs)) return false;
+        }
+        paidUntilNs = Math.max(paidUntilNs, captureNs) + each;
+        if (paidUntilNs > captureNs + 4 * each) paidUntilNs = captureNs + each;   // (the camera's clock jumped)
         lastTakenNs = captureNs;
         return true;
     }
@@ -422,13 +437,16 @@ public final class MotionService implements LifecycleOwner {
                             + (detail.isEmpty() ? "" : " (" + detail + ")") + ", " + state + (idle ? " (idle)" : "")
                             + ", frame " + image.getWidth() + "x" + image.getHeight() + (fastMs > 0 ? " fast" : "") + (light.isEmpty() ? "" : ", " + light)
                             + ", gaps: " + skippedFrames + " camera frames skipped, " + peopleLost + " lost, "
+                            + (poseGaps > 0 ? "poses " + round(poseGapSum / poseGaps) + " ms apart (" + Math.round(100f * longGaps / poseGaps)
+                               + "% over 40), " : "")
                             + engine.takeDips() + " dips, " + engine.takeGhosts() + " ghosts, worst "
                             + round(worstMs) + " ms, frame age " + round(frameAgeMs) + " ms (" + frameClock + " clock)");
                     lastSkipped = skippedFrames;
                     lastLost = peopleLost;
                     if (shortestGapMs > 0) frameIntervalMs = shortestGapMs;
                     shortestGapMs = 0;
-                    skippedFrames = peopleLost = 0;
+                    skippedFrames = peopleLost = poseGaps = longGaps = 0;
+                    poseGapSum = 0;
                     worstMs = 0;
                 }
             }
@@ -582,6 +600,9 @@ public final class MotionService implements LifecycleOwner {
         if (!idle && !lastAnalysedIdle && lastAnalysedNs > 0) {
             float gapMs = (captureNs - lastAnalysedNs) / 1e6f;
             if (gapMs > 0 && gapMs < 250) {
+                poseGaps++;
+                poseGapSum += gapMs;
+                if (gapMs > 40f) longGaps++;
                 shortestGapMs = shortestGapMs <= 0 ? gapMs : Math.min(shortestGapMs, gapMs);
                 float interval = frameIntervalMs > 0 ? frameIntervalMs : shortestGapMs;
                 skippedFrames += Math.max(0, Math.round(gapMs / interval) - 1);

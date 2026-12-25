@@ -18,6 +18,19 @@ namespace MoveIt.Games.Tests
         }
 
         [Test]
+        public void DueliVolejbollAndLunapark_AreGamePasss_TheOthersFree_TheCatalogMaySayOtherwise()
+        {
+            foreach (string id in new[] { "blade", "volley", "arcade" })
+            {
+                Assert.AreEqual(Access.Locked, GameAccess.For(id, null, 10203, Now, passActive: false), id);
+                Assert.AreEqual(Access.Play, GameAccess.For(id, null, 10203, Now, passActive: true), id);
+                Assert.AreEqual(Access.Play, GameAccess.For(id, Catalog(new GameRule { Id = id, Tier = GameTier.Free }), 10203, Now, false), id);
+            }
+            foreach (string id in new[] { "runner", "dress", "paint", "iks", "ring", "tennis" })
+                Assert.AreEqual(Access.Play, GameAccess.For(id, null, 10203, Now, passActive: false), id);
+        }
+
+        [Test]
         public void PassGamesAreLockedUntilGamePassIsActive()
         {
             var catalog = Catalog(new GameRule { Id = "fly", Tier = GameTier.Pass }, new GameRule { Id = "runner", Tier = GameTier.Free });

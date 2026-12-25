@@ -3212,6 +3212,250 @@ read 19 cuts where 16 are allowed, then 15 and 16 on two more runs; the cuts are
 **The fast camera mode in the evening, first look** (lamps on, 21:40): the picture is bright enough (mean 122-125) at brightness level 9, whose
 exposure is 20 ms: 41-48 pictures a second instead of 64. Nobody was boxing: how a real player is followed in that light is still open.
 
+### What was still laggy (2026-12-22, branch `look-ahead`)
+
+The user after playing with the hands drawn ahead: "it feels better but a bit laggy. see if you can improve something". Their bout and
+their painting that evening read back from the box (`ring-poses`, logcat; tools and data in `unity/captures/lag2-20261222`, gitignored).
+Five causes, none of them the hands' drawing. (The bouts of the evening before with a pose every 33 ms like a clock were the scripted player's.)
+
+| From a frame's start to the screen (Android's own times) | Before | Now |
+|---|---|---|
+| Boks! | 54.5 ms, 52 fps | **41-42 ms**, 57-58 fps |
+| Dueli! | 53.5 ms, 59 fps | **33.5 ms**, 59 fps |
+| Tenis! | 47.8 ms, 30 fps | **42.3 ms**, 30 fps |
+| Pikturo! (painting) | 54.4 ms, 52 fps, or 30 fps for 20 s and more | **48-50 ms**, 53-55 fps, from its first seconds |
+
+1. **The poses came unevenly.** In the fast camera mode a picture comes every 15.6 ms; the NPU needs 28-31 ms a pose while a game draws, and
+   `MotionService.due` left a picture that would have waited more than 1 ms for the next one: poses 31 or 47 ms apart by turns (41 % of that
+   bout over 40 ms, 26 a second; the noon before 30 %). In lamp light (20.8 ms a picture) every pose was 42 ms after the last: 24 a second.
+   Now a picture may wait 0.6 of the time to the next, judged by the last few runs, not the last one. Simulated (`pick.py`, which gives that
+   bout's own numbers for the old rule): 26.6 -> 31 a second, over 40 ms 41 -> 7 %; in lamp light 24 -> 33; the newest pose is no older. On the
+   box, the AI loaded like one person, Boks! went from 28.6-29 poses a second to 31-32 with 4-8 % over 40 ms, Dueli! to 32.4 with none. At most 36 a second on average (`paidUntilNs`: in
+   lamp light the lite model could have run every picture, 48 a second, for nothing but heat). The stats line says "poses 31 ms apart (4% over 40)".
+2. **Android collected each frame a refresh late.** Its compositor woke 1 ms after a refresh, took what was ready and let it lie for the ~11 ms
+   to the next one. `BoxDisplay.collectAfter` wakes it 9.5 ms after the refresh (its work takes 2.5-4 ms, 5.5 at most): ready -> shown 24 -> 15
+   ms on paper, a frame handed over -> HDMI 26 -> 19-20 measured, in every game. It is SurfaceFlinger's call 1019 (Android 11 only, root), asked
+   again on every scene; nothing is stored, a restart of the box undoes it. PerfLab `collect=1` = the firmware's own.
+3. **A game that kept a steady 60 had a finished frame waiting all the time**: 28 ms from ready to shown where 11 will do, whatever
+   `maxQueuedFrames`, `vSyncCount` or the target rate say. **`FramePacer`** starts each frame as late as it can be: never sooner than a frame's
+   time after the last, and later, once, when frames lie there for more than 7.5 ms (`PaceClock`, engine-free, `PaceClockTests` on a simulated
+   box). Android says when each frame was ready, collected and shown (EGL_ANDROID_get_frame_timestamps, `frame_pace.cpp`). A game that can't
+   keep up is left alone. PerfLab `pace=0`. The [Perf] line now ends in "start to screen 41.0 ms (finished for 15.0 of it, 17 moves)": the
+   delay of every game, live, without a trace; `main` leaves the pacer's wait out.
+4. **The CPU at 1.416 GHz was too slow for 60 frames**: Boks!'s two threads need 22 ms a frame. `BoxGraphics.Power.Quick`, 1.608 GHz, for Boks!,
+   Dueli! and Pikturo!: 49.5 -> 56.3 fps, main 12.9 -> 10.6 ms; 1.8 GHz the same as 1.608. Heat: 8 minutes of
+   Boks! boxing itself with the AI at one person's work under the app's own policy settled at 70 °C (70.6 at 1.416 GHz on 2026-12-17), 57-59
+   fps to the end, the clocks never trimmed.
+5. **Pikturo! fell to 30 fps by itself**: `BoxGraphics.Struggling` puts a 60 fps scene at 30 for 20 s (then 40, 80, 160) when 30 % of its frames in
+   2 s are late, and the scene's own loading was enough. Its log says 28-31 fps all the while the user painted. Now half of them must be late, and
+   the first 4 s don't count.
+
+**Tried, no use**: the NPU at 800 / 900 MHz instead of 600 (27.2 -> 26.8 ms a tracked frame at best: it waits for the memory; the DDR's clock is
+the firmware's); the AI's threads at a higher priority (nice -10: the same); Pikturo! at 0.8 of the resolution (4 ms sooner, softer: left).
+**The screen itself**: that evening's was an office monitor (HP, 1080p60): no television's game mode to look for. Frames go to it as they are
+(a hardware layer, no composition on the GPU).
+
+### Dueli!'s own look on the box (2026-12-23)
+
+The box as a family's runs it (the app's own heat policy, `Power.Quick`: CPU at most 1.608 GHz, GPU at most 600 MHz), the game playing itself, the NPU loaded like
+one followed person (`unity/captures/blade-20261222`: `box.sh`, `live.sh`, `heat.sh`). Before = the grey core of 12-16 in the build before, the same morning:
+
+| | fps (60 wanted) | frames late | main / render / GPU ms | a frame's start to the screen |
+|---|---|---|---|---|
+| Dueli!, before the art | 59.0-59.8 | 0.3-1.7 % | 7.6-8.7 / 4.7-5.2 / 8.7-9.2 | 30.8-32.1 ms |
+| Dueli, the drum | 58.4-59.6 | 0.7-2.7 % | 8.4-9.9 / 5.6-6.7 / 8.5-10.4 | 33.6-37.2 ms |
+| Prerja, the mill's yard | 56.8-59.8 | 0.3-5.6 % | 8.7-9.8 / 6.2-6.8 / 10.5-11.2 | 33.9-36.8 ms |
+| Kalaja, stages 4 and 6 | 56.7-59.2 | 1.4-5.8 % | 9.1-11.0 / 6.3-7.6 / 9.1-11.0 | 36.4-39.6 ms |
+| two people, the screen split (30 wanted) | 29.7-30.0 | 0-2.0 % | 15.1-17.5 / 13.2-16.1 / 16.1-18.3 | 37.1-43.8 ms |
+| a duel with fake_sender's swordsman over Wi-Fi (its first window, with the loading: 54.2) | 56.5-59.0 | 1.7-6.0 % | 10.5-11.4 / 6.9-7.3 / 10.4-10.9 | 37.5-39.8 ms |
+| the menu (30 wanted) | 30.0 | 0 % | 6.5-6.9 / 4.5 / 13.4-13.6 | 27.8-30.0 ms |
+
+A screenshot (`screencap`) costs 2-3 fps in the 10 s window it falls in: the lowest numbers are those. **Heat**: ten minutes of duels one after another went from
+65 to 70 °C, slower and slower, 58-59.6 fps all the way, the CPU's clock never trimmed (the limit is 78 °C). But for one half minute near the end: **Google's Play Store on the box
+woke up (its `Finsky` lines, 289 in 20 s) and the duel fell to 49.6, 36.1 and 50.6 fps for three 10 s windows**. That would be felt in any game: another reason to switch the store
+off on families' boxes (`tools/provision/disable-packages.txt`). **Off on the dev box since 2026-12-23** (the user's yes; `pm disable-user --user 0 com.android.vending`, back on with
+`pm enable com.android.vending`): it stays off after a restart, its apps no longer update. No errors. The main thread's profile
+(`builds/profiles/blade_main.txt` in the worktree): URP ~34 %, the game's own step ~12 %, the screen's batch ~5 %: nothing cheap left to take. Fixed on the way: the menu opened
+at its resting 10 fps when nobody stood in view (it rests after 30 s now).
+
+### Dueli!'s plain look on the box (2026-12-23, midday)
+
+Two games, plain people, the sea and a lawn (`builds/android/Tundu-dueli-plain.apk`), measured as above (the box under the app's own heat policy, the game playing
+itself, the NPU loaded like one followed person, 57-62 °C):
+
+| | fps (60 wanted) | frames late | main / render / GPU ms | a frame's start to the screen |
+|---|---|---|---|---|
+| Dueli (its first window, with the loading: 54.2) | 57.5-59.5 | 0.8-4.3 % | 9.2-9.9 / 6.3-6.5 / 9.3-9.7 | 35.0-37.1 ms |
+| Dueli against the last opponent | 55.9-59.2 | 1.4-7.2 % | 9.9-11.7 / 6.3-7.6 / 9.2-10.4 | 35.9-41.0 ms |
+| Prerja, the lawn | 56.5-59.4 | 1.0-6.2 % | 10.0-10.4 / 5.9-7.0 / 10.0-10.8 | 37.0-39.5 ms |
+| two people, the screen split (30 wanted) | 29.8-30.0 | 0-1.3 % | 11.2-18.2 / 8.2-16.0 / 13.5-18.1 | 32.6-42.2 ms |
+| a duel with fake_sender's swordsman over Wi-Fi | 55.1-58.8 | 1.8-8.5 % | 9.7-11.5 / 6.6-7.5 / 9.6-10.7 | 37.7-41.8 ms |
+| the menu (30 wanted) | 30.0 | 0 % | 6.8 / 4.1 / 13.3 | 27.3 ms |
+
+The same as the carved look within the runs' spread; a screenshot costs 2-3 fps in the window it falls in. The scripted swordsman's eight cuts were all read, and one
+move of two hands going up into a guard. No errors. **Heat** (`heat.sh 16`): eight minutes of duels one after another went from
+63.9 to 68.1 °C, the last minute and a half without rising, 57.4-59.5 fps all the way, the CPU at its 1.608 GHz, the GPU 22-32 % busy at 600 MHz (the limit is 78 °C). The scripts' check for somebody playing had read the app's own focus change after an install as a key press
+(`dumpsys input`'s RecentQueue lists both): it looks at `KeyEvent` lines only now.
+
+### Vrapo! rebuilt, on the box (2026-12-23)
+
+The box of the measurements above (the app's own heat policy, the game playing itself, the NPU loaded like one followed person, 58-61 °C at the start). The old
+Vrapo! (2026-11-18, `unity/captures/runner-20261223/before`), then the new one (`builds/android/Tundu-vrapo.apk`):
+
+| | fps | frames late | main / render / GPU ms | a frame's start to the screen |
+|---|---|---|---|---|
+| the old one as it ran (30 wanted) | 29.8-30.0 | 0-1 % | 15-20 / 11-13.5 / 22-25 | 42-50 ms |
+| the old one, 60 wanted | 35.5-43.6 | 38-64 % | 18-22 / 13.5-16 / 24-28 | 53-62 ms |
+| **the new one** (60 wanted), CPU 1.416 GHz | 57.4-58.0 | 3.4-4.5 % | 11.8-12.3 / 6.8-7.2 / 9.7-10.5 | 38.6-41.8 ms |
+| without its screen (`hud=0`) | 58.7-59.1 | 1.5-2.2 % | 10.6-11.4 / 5.7-5.8 / 8.5-8.7 | 37.3-38.3 ms |
+| **CPU 1.608 GHz (`Power.Quick`, what it runs with)** | 59.4-59.7 | 0.5-1.0 % | 8.7-9.2 / 5.3-5.5 / 7.9-8.3 | 32.0-32.4 ms |
+| fake_sender's player over Wi-Fi, 1.608 GHz | 57.7-58.4 | 2.7-4.0 % | 9.9-10.4 / 5.9-6.1 / 8.7-9.2 | 33.9-34.4 ms |
+
+What makes the difference: no lamp, shadow map, texture or post on the valley (its light is worked out in Blender and stored in the corners), a stretch of 24 m is one
+mesh (six or seven draws for the whole valley instead of a draw per kind of plant), the eggs instanced, the screen one draw. The main thread's profile
+(`builds/profiles/vrapo_main.txt`): the game's own code 9 % (Update 4.1, OnGUI 4.5), URP's fixed work for a camera 36 %, culling 6 %, the skinned Dino 4 %: nothing
+cheap left there, hence the clock.
+
+**From the body to the HDMI** (`ab.sh "vrapo_new|scene=Runner\nnosave=1|runner"`, medians): the picture is 16 ms old when the AI gets it, the AI takes 24, the pose in the
+game -> HDMI 50: **90 ms** (2026-12-21: 43 + 24 + 63 = 130, before that 154). On top comes how early the move is read (`tools/motion/runner_bench/bench.sh`, simulated bodies at
+36 poses a second, from the feet leaving the floor): a usual jump -7 ms (the old rule +54), a small one +11 (+65), without a dip +47 (+57).
+
+**Heat** (`unity/captures/vrapo/heat.sh 16`): eight minutes of one run after a warm start, 59.2-59.8 fps all the way (0.3-1.4 % late), 64.4 -> 67.5 °C, the last minute and a half without
+rising, the CPU at its 1.608 GHz, the GPU 20-29 % busy at 400-600 MHz (the limit is 78 °C; the lean valley of 2026-12-04 ran at 77.6 °C at 30 fps).
+
+### Vrapo!'s lush look (2026-12-23, afternoon and evening)
+
+The old painted jungle on the new models (art/vrapo). Measured with `unity/captures/vrapo/long.sh 19 "name|settings" ...`: a script that runs on the box itself (other sessions' Unity
+restarts adb), the game playing itself, the NPU loaded like one followed person; fps and ms from [Perf], the GPU's work as load x clock (its ms in [Perf] mislead), every thread's
+share of a core. The script itself costs about half a frame a second, and for some minutes after an install Google's services cost up to six: **compare only runs of the same quarter of an
+hour, `hide=things` beside them**.
+
+| (evening, 64-68 °C) | fps | frames late | main / render ms | GPU's work (of 600 MHz) | a frame's start to the screen |
+|---|---|---|---|---|---|
+| the plain build of midday | 58.1 | 3.1 % | 9.7 / 5.7 | 154 | 38.0 ms |
+| the afternoon's lush build (`clock.sh`, no script beside it) | 57.0-57.6 | 4.2-5.3 % | 11.3 / 7.4 | 340 | 44.4-46.7 ms |
+| half the triangles beside the path, a tighter floor shader | 56.0 | 7 % | 11.8 / 7.7 | 285 | 43.4 ms |
+| nothing drawn that's behind the bend of the world, one stretch fewer | 55.3 | 8.3 % | 12.1 / 7.7 | 265 | 44.1 ms |
+| **fewer corners from 26 m on (what it runs)** | **56.7** | 5.9 % | 11.1 / 7.2 | **252** | 42.9 ms |
+| the same without anything standing in the valley (`hide=things`) | 58.1 | 3.2 % | 9.6 / 6.2 | 164 | 38.4 ms |
+
+**Why corners cost the processor.** `simpleperf stat` on Unity's threads: **10-12 cycles an instruction** (`unity/captures/vrapo/onprof.sh`): they wait for memory nearly all the time, and the
+GPU, the NPU and the camera read from the same one (a plain loop in the shell takes 1.4). And the box's firmware runs that memory at a fixed 780 MHz, its clock control switched off
+(docs/box-os.md item 21): that holds for every game here. With the plants hidden *every* thread on the box gets cheaper (276 -> 237 % of a core in all), the pose AI's and the
+camera's too. So it isn't the draws or the GPU's time that make frames late (it is busy 42 %), but how much is read; a corner less is worth it even where the GPU has time.
+
+What was done, each looked at in pictures before and after: `export.py` `pieces` (beside the path half of a plant's triangles, flowers and ferns 70-100 %: `FINE`, thinned
+like bushes their petals became triangles); from 26 m on half of the plain twins, from 50 m a third, and only what's big; `bake.seen` leaves out what faces away from every place
+the camera can be in, is under the ground, inside a neighbour, or behind the bend of the world (the world falls away 0.9 mm a square metre: from ~100 m on only trees and
+walls look over it, `Stretch<n>Over`); things on the path beyond 108 m and their shade beyond 45 m aren't drawn; seven stretches instead of eight, the haze full at 130 m.
+**A long run** (`heat.sh 14`, nothing measured beside it): seven minutes at 57.9-59.2 fps with 1.3-3.6 % of frames late, one half minute at 53.6 (11.7 %; not looked into), main 9.3-10.2 / render
+6.2-6.7 ms, 38-43 ms to the screen, 67.5 -> 70.5 °C and hardly rising any more, the CPU at 1.608 GHz and the GPU at 600 MHz throughout (the plain build: 59.2-59.8 fps, 67.5 °C). No errors.
+
+Without effect, measured: corners packed from 24 to 16 bytes (kept), triangles sorted near to far (taken out), the CPU at 1.8 GHz (56.9 fps, 2 °C warmer: not used), 0.6 of the
+screen instead of 0.7 (56.7 against 56.0: not worth the blur).
+
+### Vishu!'s 3D wardrobe on the box (2026-12-23, night)
+
+The new Vishu! (every garment a mesh with its light baked, carried by 24 bones on the graphics chip; no full-screen effects) against the drawn one, both builds installed one after the other, the same
+saved look on (top, ball gown, galaxy hair, crown, mask), a scripted player over Wi-Fi (`fake_sender --script idle`), the NPU loaded like one followed person. `unity/captures/dress-20261223`.
+
+| at a hot box's clocks (GPU 200 MHz, CPU 1.104 GHz, uncapped, lite) | the drawn clothes | 3D, first build | 3D, after the show's round |
+|---|---|---|---|
+| the doll (nobody there) | 22.4 fps | 35-40 | - |
+| the mirror with a player | 14.0 | 31-35 | **36.3** |
+| the runway | 12.2 | 25.7-27.6 | **33.3-34.4** |
+| the judges | 11.9 | 21.6 | **28.4-28.5** |
+
+As a family's box runs it (the 30 fps cap, the app's own policy): the mirror, the runway and the judges 29.9-30.0 fps with 0-0.3 % of frames late once loaded, main 14-16 / render 7.5-9.6 ms, the GPU at 200-300
+MHz, 40-70 % busy; the drawn clothes in the same minutes needed 533-600 MHz. Six minutes of the mirror on end: 29.9-30.0 fps, 66 -> 69 °C and hardly rising (the limit is 78), the clocks never trimmed.
+
+**What the show's pieces cost** at 200 MHz (`parts.sh`; the judges' frame was 41 ms, the runway's 36): the curtains 3.9 ms, the two spotlights 3.3, the audience's two rows 4.8 (and nobody could see them
+behind the judges' desk), the three judges 8.1, all of the HUD 10-12, four samples a pixel instead of one 3-5 (two are no cheaper than four). So: the open curtains and the darker edges are painted into the
+stage's picture (`stage_open.png`), the spotlights are shapes with their light in the corners (no picture, behind the player), the audience is one picture and gone behind the desk, Mimi and Lumi lost
+the shoes and tails the desk hides. The look is the same (`dress_runway.png`, `dress_judges.png`). The mirror's picture of the player costs little: without its grain filter 37.1 instead of 36.3 fps.
+
+The main thread (`box-profile.sh`, 17 ms at 1.104 GHz): URP 27 %, the game's Update 21 % (fitting the joints 5, the clothes 7), the HUD 13, culling 7: nothing stands out.
+The second [Perf] window of `box-cpu-ab.sh`'s runs is always worse (28-29 fps, 7-18 % late): the script's own reading of every thread. Look at the last window.
+
+## Pikturo!'s hand, measured on the game's own code (2026-12-24)
+
+The user: "great hand tracking". `tools/motion/paint_bench/bench.sh` (13 s) runs the game's own C# (`HandInterpolator`, `CursorRope`, `PaintPen`, `StrokeRecorder`, `StrokeShaper`) on the user's
+arms in front of the box (`paint-close-20261121`: ~2.5 m, a black T-shirt; `paint-front-20261121`: 4 m, then 2; the spells of 2026-11-17; the full model's answers) against the heavy teacher on the same
+pictures. Late: how far the brush shown is behind the hand; uneven: a frame's step against the hand's own; jumps: steps over 25 px the hand didn't make; false rests: a stroke cut where the hand didn't
+rest; off: how far the settled strokes lie from the hand's way (px on the paper, 480 a torso length, 9 of 10 under).
+
+| close / front / spells | late, ms | uneven, % | jumps a minute | false rests a minute | strokes off, px |
+|---|---|---|---|---|---|
+| as it was (a parabola through 0.25 s, a camera picture's wait, a rope of 6 px) | 120 / 130 / 130 | 19 / 19 / 16 | 19 / 6 / 0 | 0.7 / 1.1 / 3.2 | 23 / 23 / 22 |
+| half a picture's wait | 90 / 100 / 100 | 21 / 22 / 18 | 55 / 33 / 5 | 0 | 22 / 20 / 22 |
+| **chosen: no wait** (1.2 / 3 / 3, a rope of 3 px) | **80 / 90 / 90** | 24 / 25 / 21 | 102 / 61 / 5 | **0** | 23 / 20 / 22 |
+| the same, 20 ms ahead | 70 / 70 / 70 | 32 / 35 / 28 | 189 / 97 / 36 | 0 | 23 / 20 / 22 |
+
+- The brush shown and the stroke are two things now: the brush is quick, the stroke is made of the camera's own samples (30 a second, each with how sure the model was), so the brush's unevenness never
+  gets into the paint. The line seen while drawing is the brush's own way (`Hand.Trail`): made of the samples it ran ahead of the brush.
+- **Raw samples need smoothing in time before they're shaped** (`StrokeShaper.Even`; the shaper was made for 60 smooth points a second). How often a shape is found again, simulated hands, 3 % of a torso
+  length of noise on each sample and two jumps (from the brush shown as before / raw / evened over 40 ms): line 60 / 0 / 100, circle of 220 px 86 / 0 / 100, of 110 px 46 / 0 / 76, triangle 50 / 0 / 86,
+  zigzag 23 / 0 / 70, square 13 / 0 / 26 (without noise 56). A wider bell rounds squares and zigzags off. A hand that stands still before or after drawing gave lines a hook: that is one point now.
+- **The scripted player alone hid two faults**: camera mode's framing froze halfway when a hand painted at once (a smeared edge, the tools off the screen). `PaintGameTests.ARealPerson_Draws` plays a recording
+  into the game (PAINT_CLIP, PAINT_POSES): look at `paint_real_*.png` after changing the hand or camera mode. The pictures show the user at home: they stay on this computer.
+
+### Pikturo! and the new Vishu! on the box (2026-12-24)
+
+One build with both (`builds/android/Tundu-pikturo-3.apk`), as a family's box runs it (the app's own heat policy), the player scripted over Wi-Fi. `unity/captures/pikturo-box-20261224`.
+
+| | fps (aimed at) | frames late | main / render | start to screen |
+|---|---|---|---|---|
+| Pikturo!, the title, nobody there | 30.0 (30) | 0 % | 7.6 / 4.0 ms | 27 ms |
+| Pikturo!, painting | 58.3-60.0 (60) | 0-2.9 % | 9.0-11.0 / 5.0-6.0 | 34-39 |
+| Pikturo!, camera mode (before the circle's fix below) | 57.9-58.2 (60) | 1.2-1.6 % | 8.3-8.8 / 4.6 | 33-34 |
+| Vishu!, the doll | 30.0 (30) | 0 % | 9.8 / 4.9 | 35 |
+| Vishu!, the mirror | 30.0 (30) | 0 % | 11.6 / 6.1 | 40 |
+| Vishu!, the runway / the judges | 30.0 / 30.0 (30) | 0-0.3 % | 10.6-11.9 / 4.9-5.9 | 35-38 |
+
+- Five minutes of painting on end, twice, with the build before (the NPU loaded like one person's): 65 -> 68 and 66 -> 71 °C (the limit is 78), the CPU's clock never trimmed.
+- The same build: Yjet!'s first planet flying itself 59.4 fps of 60, no errors in any of the three games.
+- A finished stroke is worked out in 6-8 ms for a circle, 3 ms for a line (the most 11).
+- **A stroke's start still had the hand's way in on it.** Seen as one odd stroke in 16 on the box and once in the tests; ten clean strokes had looked like proof, and a first fix (short strokes thrown away) was
+  the wrong one. `tools/motion/paint_bench/script_csv.py` makes the scripted painter's samples without waiting (240 circles and lines in 15 s): 224 of 240 lines were read as lines, 236 now. Simulated shapes after
+  0.1 s of way in and a stop of 0.23 s (120 each; line / circle 220 px / circle 110 / triangle / zigzag; noise 2 % of a torso, one jump): 12 / 0 / 0 / 0 / 11 % -> 90 / 92 / 84 / 88 / 80; without a way in as
+  before. The way: the stop is looked for anywhere in the stroke's first 0.15 s, and a sample or two off it doesn't end it. What came before it only goes if the hand stood 0.22 s without drifting: the first
+  version took any 0.18 s and cut the beginning off one stroke in 60 (up to 120 px: an open circle, a short line; 72 of 600 with heavy noise, now 3). It showed in the game's test, not in the replay, which
+  only counted what kind each stroke was read as (`PAINT_ENDS=1` prints where they begin now). On the recorded people nothing changed (strokes 23 / 20 / 22 px from the hand's way). On the box none of the last 47 strokes was odd.
+- **A circle turning round was a slideshow**: five or six frames of 60-100 ms each time, now one of 50 ms in two and a half minutes. `Blend` looked for each of ~480 points from the start of both lines. It had been so since brush strokes came in November, and this morning's five minutes ("59-60 fps") missed
+  it: a reading every 30 s is two of the scripted painter's 14.7 s cycles, always the same moment of it. **Read every `[Perf]` window, or the frames themselves** (`frames.sh`: SurfaceFlinger's own times).
+- The first strokes of a visit stuttered (100 ms at worst): each new sound and each of undo's pictures was made when first needed. In the editor none of it shows.
+
+## Yjet!'s little plane on the box (2026-12-24)
+
+`builds/android/Tundu-yjet-1.apk` under the app's own heat policy, the game flying itself, the NPU loaded like one followed person (`unity/captures/yjet-20261224/box.sh auto <planet> <seconds>`); four windows of 10 s a
+world, the first with the world still being made. 0.7 of the screen's resolution, 60 fps asked for.
+
+| World | fps | Frames a refresh late | main / render ms | Frame's start to the screen, ms |
+|---|---|---|---|---|
+| 0, the first (sea, trees, houses) | 52.4 while it is made, then 57.0-58.0 | 3.4-4.9 % | 10.8-11.2 / 6.9-7.5 | 37-40 |
+| 21, the jungle | 54.8-56.0 | 7.1-9.5 % | 11.7-12.4 / 7.5-8.0 | 39-42 |
+| 22, the crystals (1964 things, the most) | 54.5-56.2 | 6.7-8.5 % | 11.5-12.2 / 7.1-7.6 | 39-41 |
+
+- One long frame while a world is made (170-450 ms), under the cover; after it at most 0.4 % of a window's frames over 34 ms (50 and 67 ms at worst). No errors. 216 MB native, 17 MB managed.
+- The Pikturo! session's build an hour later: the first planet 59.4 fps.
+- **Not measured**: the heat of a long flight (40 s a world says nothing about it), two people (the split screen), the arms read by the camera.
+- Seen on the TV and fixed after, not on the box yet: the pilot's tail came out at the plane's side.
+
+## Zana!'s wand, measured on the game's own code (2026-12-24)
+
+The user: "the staff doesnt follow the hand well". `tools/motion/wand_bench/bench.sh` (8-20 s) runs the game's own `Wand` pipeline on the user's arms recorded in front of the box (the spells of 2026-11-17, Pikturo!'s two
+recordings of 2026-11-21; the full model's answers) against the heavy teacher on the same pictures. Late: how far the wand shown is behind the hand; jumps: steps the hand didn't make; uneven: a frame's step against the hand's own.
+
+| spells / close / front | late, ms | jumps a minute | uneven, % |
+|---|---|---|---|
+| the old garden's wand (30 fps, a camera picture's wait) | 130 / 120 / 130 | 10 / 33 / 28 | 38 / 36 / 38 |
+| the same at 60 fps | 120 / 110 / 120 | 2 / 34 / 24 | 39 / 40 / 44 |
+| **chosen: no wait** (2 / 6 / 3), a rope of 4 px, unsure samples skipped | **80 / 70 / 80** | 5 / 60 / 51 | 64 / 71 / 80 |
+| 15 ms ahead, a rope of 5 px | 70 / 70 / 70 | 10 / 91 / 50 | 76 / 86 / 90 |
+
+- The jumps are paid for here because nothing is painted with this wand: the signs are read from the camera's own samples (`SignReader`), never from the wand shown.
+- **Nothing of the new Zana! was measured on the box** (nobody had it that evening, nor on 2026-12-25 when her look was made anew): no frame rate, heat, or start-to-screen. The commands are in CLAUDE.md's Zana! bullet.
+
 ## Recognition benchmarks (fill in as devices are tested)
 
 | Device | Backend | Model | Camera fps | AI fps | AI time | Capture→game latency | Notes |

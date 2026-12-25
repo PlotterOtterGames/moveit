@@ -6,14 +6,12 @@ namespace MoveIt.Games.Dress
     public static class DressStrings
     {
         public static string Title => T("Vishu!", "Dress Up!");
-        public static string Tagline => T("Vishu me rroba magjike, pastaj dil në sfilatë!", "Dress up in magic clothes, then walk the runway!");
         public static string HowTo => T("Mbaj dorën mbi një flluskë për ta zgjedhur", "Hold your hand on a bubble to choose it");
         public static string HowToColor => T("Zgjidh të njëjtën rrobë sërish dhe ndërron ngjyrë", "Choose the same thing again to change its colour");
         public static string WaitingCamera => T("Po hapet kamera…", "Starting the camera…");
         public static string NoPlayer => StepIn;
         public static string KeyboardHelp => T("Tastiera: 1-7 kategoritë, shigjetat + ENTER, F foto, R surprizë, E magji, S sfilatë",
                                                "Keys: 1-7 categories, arrows + ENTER, F photo, R surprise, E magic, S show");
-        public static string CoverIssue(string theme) => T($"Numri special: {theme}", $"Special issue: {theme}");
 
         public static string Magic => T("Magji", "Magic");
         public static string Surprise => T("Surprizë", "Surprise");
@@ -40,7 +38,6 @@ namespace MoveIt.Games.Dress
         public static string Beautiful => T("Bukur!", "Beautiful!");
         public static string Wonderful => T("Shkëlqyeshëm!", "Wonderful!");
         public static string NeverMind => T("S'ka gjë!", "Never mind!");
-        public static string JudgesSay => T("Gjyqtarët thonë…", "The judges say…");
         public static string Total(int stars) => T($"Gjithsej {stars} yje!", $"{stars} stars in total!");
         public static string StarsTo(int stars, string finish) => T($"Edhe {stars} yje dhe hapet: {finish}", $"{stars} more stars to unlock: {finish}");
         public static string AllFinishes => T("I hape të gjitha rrobat magjike!", "You unlocked every magic fabric!");

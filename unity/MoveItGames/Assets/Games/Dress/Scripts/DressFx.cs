@@ -134,11 +134,11 @@ namespace MoveIt.Games.Dress
             _systems[(int)shape].Emit(emit, 1);
         }
 
-        /// <summary>Something was just put on: a burst of sparkles and stars, a soft flash.</summary>
+        /// <summary>Something was just put on: a few sparkles, a soft light.</summary>
         public void Poof(Vector2 at, Color color, float scale)
         {
-            Emit(Shape.Glow, at, Vector2.zero, 260f * scale, 0.45f, new Color(1f, 1f, 1f, 0.8f));
-            for (int i = 0; i < 16; i++)
+            Emit(Shape.Glow, at, Vector2.zero, 230f * scale, 0.35f, new Color(1f, 1f, 1f, 0.35f));
+            for (int i = 0; i < 7; i++)
             {
                 Vector2 dir = Random.insideUnitCircle.normalized;
                 var c = i % 3 == 0 ? Color.white : Color.Lerp(color, Color.white, 0.35f);
@@ -150,44 +150,12 @@ namespace MoveIt.Games.Dress
         /// <summary>A big celebratory burst (a whole new look, a pose that counted).</summary>
         public void Burst(Vector2 at, float scale)
         {
-            for (int i = 0; i < 26; i++)
+            for (int i = 0; i < 14; i++)
             {
                 Vector2 dir = Random.insideUnitCircle.normalized;
                 Emit(i % 3 == 0 ? Shape.Star : i % 3 == 1 ? Shape.Heart : Shape.Sparkle, at, dir * Random.Range(250f, 650f) * scale,
                      Random.Range(30f, 64f) * scale, Random.Range(0.6f, 1.1f), Rainbow[i % Rainbow.Length], Random.Range(-200f, 200f));
             }
-        }
-
-        /// <summary>A button pressed (screen point: HUD pixels, y up): a flash of light, sparkles and stars thrown out.</summary>
-        public void ScreenBurst(Vector2 at, Color color)
-        {
-            Emit(Shape.Glow, at, Vector2.zero, 170f, 0.3f, new Color(1f, 1f, 1f, 0.7f), 0f, true);
-            for (int i = 0; i < 12; i++)
-            {
-                Vector2 dir = Random.insideUnitCircle.normalized;
-                Emit(i % 3 == 0 ? Shape.Star : Shape.Sparkle, at + dir * 22f, dir * Random.Range(170f, 380f), Random.Range(18f, 36f), Random.Range(0.35f, 0.6f),
-                     i % 2 == 0 ? Color.white : Color.Lerp(color, Color.white, 0.3f), Random.Range(-240f, 240f), true);
-            }
-        }
-
-        readonly Vector2[] _handLast = new Vector2[2];
-        readonly float[] _handTrail = new float[2];
-
-        /// <summary>Sparkles trailing a hand's pointer (0 = the left hand; a screen point, HUD pixels, y up): more the
-        /// faster it moves, a few while it rests.</summary>
-        public void Trail(int hand, Vector2 at, Color tint, float dt)
-        {
-            float speed = dt > 0f ? (at - _handLast[hand]).magnitude / dt : 0f;
-            if (speed > 5000f) speed = 0f;   // it just appeared
-            _handTrail[hand] += dt * Mathf.Clamp(speed / 60f, 1.2f, 26f);
-            while (_handTrail[hand] >= 1f)
-            {
-                _handTrail[hand] -= 1f;
-                Vector2 p = Vector2.Lerp(_handLast[hand], at, Random.value) + Random.insideUnitCircle * 6f;
-                Emit(Random.value < 0.3f ? Shape.Star : Shape.Sparkle, p, Random.insideUnitCircle * 30f + Vector2.down * 30f, Random.Range(12f, 26f),
-                     Random.Range(0.35f, 0.65f), Color.Lerp(tint, Color.white, 0.45f), Random.Range(-160f, 160f), true);
-            }
-            _handLast[hand] = at;
         }
 
         float _transform = -1f, _spiral;
@@ -213,7 +181,7 @@ namespace MoveIt.Games.Dress
             Vector2 at = Vector2.Lerp(feet, head, p * p * (3f - 2f * p));
             float px = t * ToWorld.m00;   // a torso on the screen
             Emit(Shape.Glow, at, Vector2.zero, 1.1f * px, 0.18f, new Color(1f, 0.94f, 0.86f, 0.22f));
-            _spiral += dt * 80f;
+            _spiral += dt * 30f;
             while (_spiral >= 1f)
             {
                 _spiral -= 1f;
@@ -233,12 +201,12 @@ namespace MoveIt.Games.Dress
                      Rainbow[i % Rainbow.Length], Random.Range(-500f, 500f), true);
         }
 
-        /// <summary>Glints on the worn gems and sequins, the wand's trail, the magic effect (positions in body space).</summary>
+        /// <summary>Glints on metal and magic fabrics, the wand's trail, the magic effect (positions in body space).</summary>
         public void Tick(OutfitRenderer outfit, OutfitPose pose, Effect effect, float dt, float width)
         {
             TickTransformation(pose, dt);
-            // glints: a few twinkles a second on random sparkle points of what is worn
-            _glint += dt * 7f;
+            // a twinkle now and then where metal or a magic fabric catches the light
+            _glint += dt * 2f;
             while (_glint >= 1f)
             {
                 _glint -= 1f;

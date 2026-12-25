@@ -38,11 +38,12 @@ namespace MoveIt.Games.Ring
 
         static void Play(string name, float volume, float pitch = 1f) => GameAudio.Sfx("ring_" + name, volume, pitch, 0.05f);
 
-        /// <summary>Something happened in the bout, which runs at <paramref name="speed"/> (1, less in a slow moment).</summary>
-        public void On(in FightEvent e, float speed)
+        /// <summary>Something happened in the bout, which runs at <paramref name="speed"/> (1, less in a slow moment);
+        /// <paramref name="two"/>: both are people, neither is "the other".</summary>
+        public void On(in FightEvent e, float speed, bool two = false)
         {
             float low = Mathf.Lerp(0.72f, 1f, speed);
-            bool them = e.Fighter == 1;
+            bool them = e.Fighter == 1 && !two;
             switch (e.Kind)
             {
                 case FightEventKind.Thrown:
@@ -106,6 +107,17 @@ namespace MoveIt.Games.Ring
 
         /// <summary>A punch goes past the one it was meant for.</summary>
         public void Past() => Play("by", 0.6f);
+
+        /// <summary>Gloves together before the bout.</summary>
+        public void Touch() => Play("block", 0.6f, 1.12f);
+
+        /// <summary>A boss comes: the crowd's on its feet.</summary>
+        public void Boss()
+        {
+            Play("bell_ko", 0.7f);
+            Play("cheer", 0.7f);
+            _excited = 1f;
+        }
 
         /// <summary>Someone lands on the mat.</summary>
         public void Mat() => Play("mat", 0.95f);

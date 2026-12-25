@@ -94,9 +94,10 @@ namespace MoveIt.Games
         // text a touch softer (docs/hardware.md "Tenis!'s frame on the box")
         public static Settings For(string scene) => scene switch
         {
-            // the ordinary camera mode here and in Gara! (2026-12-21): the fast one costs about a quarter of a core more, and
-            // these two sit at the box's heat limit (docs/hardware.md "Fixed clocks and the heat they hold")
-            "Runner" => new Settings(0.8f, false, 30, model: "lite", screenScale: true, camera: "1024x768"),
+            // Vrapo! (rebuilt 2026-12-23: the light painted into the valley, no lamps, no shadows worked out, one draw for the screen): 60 frames and the
+            // camera's fast mode, because the jump has to be there with the player's; it holds its own pace (RunnerGame.KeepPace). Lite: it only
+            // reads the shoulders and the hips
+            "Runner" => new Settings(0.7f, false, 60, shadows: false, model: "lite", screenScale: true),
             // Shpata! (the overhaul of 2026-11-24): Superboks!'s shape (a platform, two chibis with their swords and shields,
             // the place one mesh lit at the vertices, its halos), so Superboks!'s settings: the full pose model (auto) because
             // the shield arm and the cuts are hands in front of the body, where lite's wrists jump most; two players' NPU
@@ -113,10 +114,11 @@ namespace MoveIt.Games
             // Boks! (2026-12-14, bare bones: primitives and a debug HUD): Superboks!'s settings, the full pose model (the
             // guard holds the hands in front of the body, where lite's wrists jump most). 60 frames while it's only primitives
             // (2026-12-15 night): the gloves follow the hands ~30 ms closer than at 30, and the TV shows each frame sooner; it holds them itself (RingGame.KeepPace)
-            "Ring" => new Settings(0.65f, false, 60, model: "full", screenScale: true),
-            // Dueli! (2026-12-16, bare bones: primitives): Boks!'s settings (the guard holds both hands before the body, where
-            // lite's wrists jump most; 60 frames while it's only primitives: it holds them itself, BladeGame.KeepPace)
-            "Blade" => new Settings(0.65f, false, 60, model: "full", screenScale: true),
+            "Ring" => new Settings(0.7f, false, 60, shadows: false, model: "full", twoPlayerRuns: 30f, splitScale: 0.6f, screenScale: true),
+            // Dueli! (its look since 2026-12-22): Boks!'s settings (the guard holds both hands before the body, where lite's
+            // wrists jump most; no lamps, no shadows worked out: it holds its 60 itself, BladeGame.KeepPace); two people's
+            // halves a little softer
+            "Blade" => new Settings(0.65f, false, 60, shadows: false, model: "full", splitScale: 0.55f, screenScale: true),
             // Tenis!: Wii's camera looks down on the court, so nearly every pixel is shadow-receiving grass: without
             // real-time shadows (blob shadows under the players instead) 28.8-29 fps against 27.5 at 80 degrees C with
             // four chibis and the camera AI tracking (2026-11-05). Two players: the NPU's runs shared (30 a second: as
@@ -127,30 +129,25 @@ namespace MoveIt.Games
             // twice; a live two-player match at the hot box's 200 MHz, uncapped: 19.6 fps at 0.75, 26.5 at 0.6, 29.9 at
             // 0.6 without the crowd; docs/hardware.md "Two players on a hot box")
             "Tennis" => new Settings(0.75f, false, 30, shadows: false, model: "lite", twoPlayerRuns: 30f, splitScale: 0.6f, screenScale: true),
-            // Volejboll! (2026-11-07): Tenis!'s settings (four chibis, the sun's shadows drawn as soft shapes, two players'
-            // NPU runs shared, the split screen at 0.6), on Sporte!'s beach (its crowd, the sea)
-            "Volley" => new Settings(0.75f, false, 30, shadows: false, model: "lite", twoPlayerRuns: 30f, splitScale: 0.6f, screenScale: true),
-            // Gara! (2026-11-08): Volejboll!'s settings (six chibis in karts, the computer's in low detail, the sun's shadows
+            // Volejboll! (made anew 2026-12-25: the light painted into the beach, no lamps, no shadows worked out, no post): Dueli!'s settings, because the arms on the screen are the
+            // player's own; it holds its own pace (VolleyGame.KeepPace). Lite as before: the moves are both wrists beside the body or over it. Not measured on the box yet
+            "Volley" => new Settings(0.7f, false, 60, shadows: false, model: "lite", twoPlayerRuns: 30f, splitScale: 0.55f, screenScale: true),
+            // Gara! (2026-11-08): Tenis!'s settings (six chibis in karts, the computer's in low detail, the sun's shadows
             // drawn as soft shapes, two players' NPU runs shared, the split screen at 0.6 as the screen's resolution: it was
             // 0.7 as URP's render scale, a texture copied to the screen on top)
             "Kart" => new Settings(0.75f, false, 30, shadows: false, model: "lite", twoPlayerRuns: 30f, splitScale: 0.6f, screenScale: true, camera: "1024x768"),
-            // Lunapark! (2026-11-09): sprites over the camera picture like Vishu! (one sheet, three batches, no 3D), so the
-            // full pose model (steadier hands: the booths are all about where the hands are); not measured on the box yet
-            "Arcade" => new Settings(0.8f, false, 30, screenScale: true),
-            // Yjet! (2026-11-14): a 3D chase like Vrapo! and Gara! (lite pose model, no post, 30 fps), but mostly sky: the
-            // planets one texture read a pixel, the stars one mesh, the things instanced; two players share one view (no
-            // split screen), their NPU runs shared. Not measured on the box yet
-            "Space" => new Settings(0.8f, false, 30, shadows: false, model: "lite", twoPlayerRuns: 30f, screenScale: true),
-            // Zana! (2026-11-15): a 3D chase like Yjet! (lite pose model, no post, 30 fps; the creatures one mesh each,
-            // the props instanced, the ground in chunks); two fairies share one view (no split screen), their NPU runs
-            // shared. The shapes drawn in the air need the hands: full would be steadier, lite keeps the frame. On the box
-            // (2026-11-16, the hot box's 200 MHz, uncapped, the game playing itself): 10.4 fps with the lands lit per pixel
-            // at 0.8; lit per vertex ~17.5; the sky's two-octave clouds +20 %, 0.7 of the screen +28 % on top of that.
-            // Tenis!'s 0.75 and the lighter clouds (the text keeps its outlines). The full pose model since 2026-11-17 (the
-            // user: "hand tracking is not working correctly, especially when the hand goes over the body"): the wand is the
-            // whole game, and on the box's own recording of the routine full put the wand > 150 px off the heavy model's
-            // answer in 0.6 % of the frames over the body against lite's 3.3 % (tools/motion/wand_replay.py)
-            "Fairy" => new Settings(0.75f, false, 30, shadows: false, model: "auto", twoPlayerRuns: 30f, screenScale: true, liteSky: true),
+            // Lunapark! (made anew 2026-12-25: a roller coaster, its fair one mesh a stretch with the light worked out beforehand; no lamps, no shadows, no post): Volejboll!'s settings, 60 frames
+            // because the rider's arms are the player's own; it holds its own pace (RideGame.KeepPace). Lite: hands beside and over the body, where lite is as good. Not measured on the box yet
+            "Arcade" => new Settings(0.7f, false, 60, shadows: false, model: "lite", twoPlayerRuns: 30f, screenScale: true),
+            // Yjet! (the voyage, 2026-12-25): no lamps, no shadows worked out, no post: 60 frames and the camera's fast mode, because the jetpack has to follow the
+            // arms; it holds its own pace (VoyageGame.KeepPace). Lite: it reads the shoulders and the arms held out to the sides, where lite is as good
+            "Space" => new Settings(0.7f, false, 60, shadows: false, model: "lite", twoPlayerRuns: 30f, splitScale: 0.55f, screenScale: true),
+            // Zana! (made anew 2026-12-24): the garden is a picture, a few small things in it, the wand and the signs one mesh: 60 frames a second for the
+            // hand's sake, as Boks! and Dueli!; the full pose model (a hand over the body is put wrong 5 times less often than with lite). Two players share the view
+            "Fairy" => new Settings(0.75f, false, 60, shadows: false, model: "full", twoPlayerRuns: 30f, screenScale: true),
+            // Iks! (2026-12-25): the camera's picture is the game, so its sharp size and its own 30 pictures a second; two pictures, a few strokes of paint and the
+            // paintbrush over them. The full pose model: a photo is judged on the arms. Not measured on the box yet
+            "Iks" => new Settings(0.75f, false, 30, shadows: false, model: "full", twoPlayerRuns: 30f, screenScale: true, camera: "1024x768"),
             // Sporte!: every surface sampling the shadow map cost ~14 ms a frame (the athletes get blob shadows instead),
             // and up to nine athletes in a full stadium need a little less resolution. (The sky's lighter clouds were tried
             // on 2026-11-26: the football's sky is ~7 ms of a frame at the hot box's 200 MHz, but its clouds' four octaves
@@ -190,7 +187,7 @@ namespace MoveIt.Games
         /// The box's heat policy (docs/hardware.md "Fixed clocks and the heat they hold", 2026-12-04): the CPU's top
         /// clock in kHz and the GPU's in MHz (0 = the box's own top), the kernel power allocator's weights for the CPU and
         /// the GPU (1024 = the box's), its switch-on and target temperatures and its integral cutoff (millidegrees).
-        /// Every scene runs <see cref="Product"/>: the SoC held at ~78 °C at most, the CPU never above 1.416 GHz, the GPU
+        /// Every scene runs <see cref="Product"/> (or <see cref="Quick"/>, one CPU clock more, <see cref="PowerFor"/>): the SoC held at ~78 °C at most, the CPU never above 1.416 GHz, the GPU
         /// never above 600 MHz. Set through the box's su (BoxPower.java) on every start: the stock firmware of the
         /// X98K Pro lets apps use it, so no firmware of the box maker's is needed; a box without one keeps its own policy.
         /// PerfLab's cpumax=, gpumax=, wcpu=, wgpu=, tripon=, target=, icut= and power=box|product|off change it.
@@ -222,6 +219,10 @@ namespace MoveIt.Games
             public static readonly Power Product = new Power(1416000, gpuMaxMhz: 600, switchOnMilli: 68000, targetMilli: 78000,
                                                              integralCutoffMilli: ProductIntegralCutoff);
 
+            /// <summary><see cref="Product"/> with the CPU's next clock (<see cref="PowerFor"/>).</summary>
+            public static readonly Power Quick = new Power(1608000, gpuMaxMhz: 600, switchOnMilli: 68000, targetMilli: 78000,
+                                                           integralCutoffMilli: ProductIntegralCutoff);
+
             /// <summary>The integral cutoff of <see cref="Product"/> (m°C): the box's 0 lets the integral only grow while
             /// the SoC is over the target, so after a heavy game a light one stayed trimmed for 20 minutes and more.</summary>
             public const int ProductIntegralCutoff = 3000;
@@ -242,8 +243,32 @@ namespace MoveIt.Games
         public static bool PowerUntouched;
 
         /// <summary>The power policy for the loaded scene (and the split screen, which draws everything twice): the
-        /// product's everywhere.</summary>
-        public static Power PowerFor(string scene, bool split) => Power.Product;
+        /// product's, and a CPU clock more for the games that draw 60 frames a second for the hands' sake (2026-12-22): at
+        /// 1.416 GHz their two threads needed 22 ms a frame and Boks! ran 49-50 fps, at 1.608 it runs 56 and the camera AI's
+        /// own CPU part is a little quicker; 1.8 adds nothing. They are light enough for it (docs/hardware.md "What was still
+        /// laggy"), and the target temperature holds whatever the clocks.</summary>
+        public static Power PowerFor(string scene, bool split) => scene is "Ring" or "Blade" or "Paint" or "Runner" or "Fairy" or "Space" or "Volley" ? Power.Quick : Power.Product;
+
+        /// <summary>When Android collects the finished frames, in ms after each refresh of the screen (BoxDisplay.java: the
+        /// firmware's own 1 ms made every frame wait 7 ms longer), and PerfLab's say over it (collect=).</summary>
+        public const float CollectAfterDefault = 9.5f;
+        public static float CollectAfterMs = CollectAfterDefault;
+
+        /// <summary>Asks for <see cref="CollectAfterMs"/> (Android 11 with root only, nothing elsewhere): on every scene, the
+        /// compositor forgets it when the TV is plugged in anew.</summary>
+        public static void ApplyCollect()
+        {
+            if (Application.platform != RuntimePlatform.Android) return;
+            try
+            {
+                using var display = new AndroidJavaClass("al.moveit.motion.BoxDisplay");
+                display.CallStatic("collectAfter", Mathf.RoundToInt(CollectAfterMs * 1e6f));
+            }
+            catch (System.Exception e)
+            {
+                Debug.LogWarning($"[BoxGraphics] Frame collection not set: {e.Message}");
+            }
+        }
 
         static bool _powerChanged;
 
@@ -320,13 +345,16 @@ namespace MoveIt.Games
         /// least a quarter of a frame late. 60 is tried again after <see cref="StruggleRetry"/> s, then after twice as long
         /// each time it fails again (up to 8x: a box that stays hot would otherwise judder for 2 s every 22 s); a window
         /// that keeps 60, or a new scene, starts over.
+        /// Until 2026-12-22 it took 0.3 of them and a scene's first seconds counted: loading Pikturo! was enough to put it at 30
+        /// for 20 s, while the user painted. 45-55 frames a second show a hand sooner than 30, with <see cref="FramePacer"/>
+        /// evenly enough; the first <see cref="StruggleGrace"/> s of a scene don't count.
         /// </summary>
         public static bool Struggling { get; private set; }
         static int _struggles;
 
         /// <summary>PerfLab set the frame rate itself (fps=): neither idling nor <see cref="Struggling"/> touch it.</summary>
         public static bool FpsSetElsewhere;
-        public const float StruggleWindow = 2f, StruggleShare = 0.3f, StruggleRetry = 20f;
+        public const float StruggleWindow = 2f, StruggleShare = 0.5f, StruggleRetry = 20f, StruggleGrace = 4f;
         static float _windowStart, _struggleUntil;
         static int _windowFrames, _windowLate;
 
@@ -521,6 +549,7 @@ namespace MoveIt.Games
             ApplyScreen();
             ApplyLite();
             ApplyPower();
+            ApplyCollect();
             if (GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urp) urp.renderScale = RenderScale;
             Application.targetFrameRate = _appliedFps = Current.Fps;
             Idle = false;
@@ -528,7 +557,7 @@ namespace MoveIt.Games
             GameAudio.Rest(false);
             Struggling = false;
             _struggles = 0;
-            _windowStart = Time.unscaledTime;
+            _windowStart = Time.unscaledTime + StruggleGrace;
             _windowFrames = _windowLate = 0;
             _lastActive = _lastPresent = Time.unscaledTime;
             foreach (var cam in Camera.allCameras)
@@ -653,6 +682,7 @@ namespace MoveIt.Games
                     ResetWindow(now);
                     return;
                 }
+                if (now < _windowStart) return;   // (the scene has only just loaded)
                 _windowFrames++;
                 if (Time.unscaledDeltaTime > 1.25f / _appliedFps) _windowLate++;
                 if (now - _windowStart < StruggleWindow) return;

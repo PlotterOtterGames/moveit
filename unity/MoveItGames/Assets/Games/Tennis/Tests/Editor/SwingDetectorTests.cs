@@ -49,7 +49,7 @@ namespace MoveIt.Games.Tennis.Tests
         /// AI looks at each in turn, or at the one with the focus two frames in three).</summary>
         static List<SwingEvent> Run(Func<double, (Vector2 left, Vector2 right, Vector2 shoulders)> pose, float seconds, int seed = 1,
                                     float visibility = 0.95f, float fps = 30f, Glitch[] glitches = null, SwingDetector detector = null,
-                                    Func<int, bool> keep = null)
+                                    Func<int, bool> keep = null, List<double> told = null)
         {
             var d = detector ?? new SwingDetector();
             var rng = new System.Random(seed);
@@ -78,7 +78,9 @@ namespace MoveIt.Games.Tennis.Tests
                 var lw = Shoulders + l * Torso + N(0.009f);
                 var rw = Shoulders + r * Torso + N(0.009f + Mathf.Min(0.08f, speed * 0.01f));
                 if (keep != null && !keep(i + seed)) continue;
-                if (d.Update(t, sh, Torso, lw, visibility, rw, vis, out var e)) swings.Add(e);
+                if (!d.Update(t, sh, Torso, lw, visibility, rw, vis, out var e)) continue;
+                swings.Add(e);
+                told?.Add(t);
             }
             return swings;
         }
@@ -210,10 +212,11 @@ namespace MoveIt.Games.Tennis.Tests
                 ("jumping", Move(new Vector2(0.45f, -0.95f), new Vector2(0.45f, -0.95f), 1f,
                     body: t => new Vector2(0f, 0.8f * Mathf.Max(0f, Mathf.Sin((float)t * 5f)))), false),
             };
+            foreach (bool quick in new[] { false, true })
             foreach (var (name, pose, gentleAllowed) in cases)
             for (int seed = 1; seed <= 10; seed++)
             {
-                var swings = Run(pose, 8f, seed);
+                var swings = Run(pose, 8f, seed, detector: new SwingDetector { Quick = quick });
                 Assert.AreEqual(0, swings.FindAll(s => !s.Gentle).Count, $"{name}, seed {seed}: strong swings");
                 if (!gentleAllowed) Assert.AreEqual(0, swings.Count, $"{name}, seed {seed}");
                 else foreach (var s in swings) Assert.GreaterOrEqual(Mathf.Abs(s.Direction.y), 0.77f, $"{name}, seed {seed}: up, not across");
@@ -237,6 +240,7 @@ namespace MoveIt.Games.Tennis.Tests
                 ("collapse onto the elbow, four frames", Vector2.zero, 0.8f, 4),
             };
             var still = Move(new Vector2(0.1f, -0.75f), new Vector2(0.1f, -0.75f), 1f);
+            foreach (bool quick in new[] { false, true })
             foreach (var (name, offset, collapse, frames) in kinds)
             for (int seed = 1; seed <= 20; seed++)
             {
@@ -245,8 +249,8 @@ namespace MoveIt.Games.Tennis.Tests
                     new Glitch { Frame = Frame(1f, seed), Frames = frames, Offset = offset, Collapse = collapse },
                     new Glitch { Frame = Frame(2f, seed), Frames = frames, Offset = -offset, Collapse = collapse },
                 };
-                var d = new SwingDetector();
-                Assert.AreEqual(0, Run(still, 3f, seed, glitches: glitches, detector: d).Count, $"{name}, seed {seed}");
+                var d = new SwingDetector { Quick = quick };
+                Assert.AreEqual(0, Run(still, 3f, seed, glitches: glitches, detector: d).Count, $"{name}, quick {quick}, seed {seed}");
             }
         }
 
@@ -254,15 +258,101 @@ namespace MoveIt.Games.Tennis.Tests
         [Test]
         public void AOneFrameGlitch_InTheMiddleOfASwing_KeepsIt()
         {
-            int kept = 0, runs = 0;
-            foreach (float at in new[] { 1.05f, 1.1f, 1.15f })
+            foreach (bool quick in new[] { false, true })
+            {
+                int kept = 0, runs = 0;
+                foreach (float at in new[] { 1.05f, 1.1f, 1.15f })
+                for (int seed = 1; seed <= 20; seed++)
+                {
+                    var glitch = new[] { new Glitch { Frame = Frame(at, seed), Frames = 1, Offset = new Vector2(-0.2f, -0.57f) } };
+                    kept += Run(Move(new Vector2(0.55f, -0.75f), new Vector2(0.05f, -0.65f), 0.25f), 2.5f, seed, glitches: glitch,
+                                detector: new SwingDetector { Quick = quick }).Count == 1 ? 1 : 0;
+                    runs++;
+                }
+                Assert.GreaterOrEqual(kept, runs - 4, $"kept {kept} of {runs}, quick {quick}");
+            }
+        }
+
+        /// <summary>
+        /// Tenis!'s way (<see cref="SwingDetector.Quick"/>, 2026-12-25; the user: "multiplayer is a bit slow, some shots are not
+        /// triggered"): a clear stroke is told while the hand still moves, once, its own way, also from two pictures in three
+        /// (the box shares its pose AI between two players), and a player's backswing and the stroke after it are two.
+        /// </summary>
+        [Test]
+        public void Quick_AStrokeIsToldAtOnce_Once_ItsOwnWay()
+        {
+            var strokes = new (string name, Vector2 from, Vector2 to, Func<Vector2, bool> way)[]
+            {
+                ("right to left", ForehandBack, ForehandFront, d => d.x < -0.8f), ("left to right", new Vector2(-0.9f, -0.2f), new Vector2(1.6f, 0f), d => d.x > 0.8f),
+                ("down", new Vector2(0.3f, 1.2f), new Vector2(0f, -0.8f), d => d.y < -0.8f), ("up", new Vector2(0.8f, -1.3f), new Vector2(0.4f, 1f), d => d.y > 0.8f),
+            };
+            foreach (var (rate, keep, soonest) in new (string, Func<int, bool>, double)[] { ("every picture", null, 0.04), ("two in three", i => i % 3 != 2, 0.04) })
+            {
+                double[] late = new double[2];
+                foreach (bool quick in new[] { false, true })
+                {
+                    var after = new List<double>();
+                    foreach (var (name, from, to, way) in strokes)
+                    for (int seed = 1; seed <= 20; seed++)
+                    {
+                        var told = new List<double>();
+                        var swings = Run(Move(from, to, 0.3f), 2.5f, seed, fps: 31f, keep: keep, detector: new SwingDetector { Quick = quick }, told: told);
+                        if (!quick && swings.Count != 1) continue;   // the slow way loses some to its glitch rules
+                        Assert.AreEqual(1, swings.Count, $"{rate}, {name}, seed {seed}");
+                        Assert.IsTrue(way(swings[0].Direction), $"{rate}, {name}, seed {seed}: {swings[0].Direction}");
+                        Assert.IsFalse(swings[0].Gentle);
+                        after.Add(told[0] - 1.15);   // its fastest moment
+                    }
+                    after.Sort();
+                    late[quick ? 1 : 0] = after[after.Count / 2];
+                }
+                Assert.Less(late[1], late[0] - soonest, $"{rate}: told {late[1] * 1000:0} ms after the fastest moment, the slow way {late[0] * 1000:0}");
+            }
+
+            // back, then through the ball
+            int two = 0;
+            for (int seed = 1; seed <= 30; seed++)
+            {
+                var hand = Path((1f, Front), (1.3f, ForehandBack), (1.38f, ForehandBack), (1.66f, ForehandFront));
+                var swings = Run(t => (Hanging, hand(t), Vector2.zero), 3f, seed, fps: 31f, detector: new SwingDetector { Quick = true });
+                Assert.Less(swings[swings.Count - 1].Direction.x, -0.8f, $"seed {seed}: the stroke is the last one, across");
+                if (swings.Count == 2 && swings[0].Direction.x > 0.6f) two++;
+            }
+            Assert.GreaterOrEqual(two, 25, "the backswing and the stroke");
+        }
+
+        /// <summary>A swing the detector is still looking at isn't settled: the rules wait for it before they call a ball missed
+        /// (<see cref="TennisMatch.SawUntil(int, double)"/>).</summary>
+        [Test]
+        public void SettledUntil_NeverPassesASwingStillToBeTold()
+        {
+            foreach (bool quick in new[] { false, true })
+            foreach (var (from, to, secs) in new[] { (ForehandBack, ForehandFront, 0.3f), (new Vector2(0.5f, -0.75f), new Vector2(0.15f, -0.7f), 0.25f) })
             for (int seed = 1; seed <= 20; seed++)
             {
-                var glitch = new[] { new Glitch { Frame = Frame(at, seed), Frames = 1, Offset = new Vector2(-0.2f, -0.57f) } };
-                kept += Run(Move(new Vector2(0.55f, -0.75f), new Vector2(0.05f, -0.65f), 0.25f), 2.5f, seed, glitches: glitch).Count == 1 ? 1 : 0;
-                runs++;
+                var d = new SwingDetector { Quick = quick };
+                var pose = Move(from, to, secs);
+                var settled = new List<(double at, double until)>();
+                SwingEvent? swing = null;
+                double told = 0;
+                var rng = new System.Random(seed);
+                for (int i = 0; i < 80 && swing == null; i++)
+                {
+                    double t = i / 31.0 + seed * 0.0049;
+                    var (l, r, _) = pose(t);
+                    Vector2 N() => new Vector2((float)rng.NextDouble() - 0.5f, (float)rng.NextDouble() - 0.5f) * (0.02f * Torso);
+                    if (d.Update(t, Shoulders, Torso, Shoulders + l * Torso + N(), 0.95f, Shoulders + r * Torso + N(), 0.95f, out var e))
+                    {
+                        swing = e;
+                        told = t;
+                    }
+                    else settled.Add((t, d.SettledUntil));
+                }
+                Assert.IsTrue(swing.HasValue, $"seed {seed}: seen");
+                foreach (var (at, until) in settled)
+                    Assert.Less(until, swing.Value.Time + 1e-6, $"quick {quick}, seed {seed}: at {at:0.000} it called everything up to {until:0.000} settled, " +
+                                                               $"then told a swing at {swing.Value.Time:0.000} (told at {told:0.000})");
             }
-            Assert.GreaterOrEqual(kept, runs - 4, $"kept {kept} of {runs}");
         }
 
         [Test]

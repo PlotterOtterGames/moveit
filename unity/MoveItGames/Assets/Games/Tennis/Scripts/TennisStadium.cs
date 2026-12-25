@@ -43,7 +43,7 @@ namespace MoveIt.Games.Tennis
 
         readonly List<Section> _sections = new List<Section>();
         float _cheer, _t;
-        GameObject _nearEnd;
+        GameObject _nearEnd, _doubles;
         // the light crowd (LiteCrowd): the stands' people as one mesh each, heads of 6 vertices; the near end's has only
         // this one (only the split screen shows it)
         Transform _lite, _liteNear;
@@ -54,6 +54,15 @@ namespace MoveIt.Games.Tennis
         public void ShowNearEnd(bool on)
         {
             if (_nearEnd != null && _nearEnd.activeSelf != on) _nearEnd.SetActive(on);
+        }
+
+        /// <summary>
+        /// The doubles court's own lines (the alleys): only when doubles is played. In singles the court shows the singles
+        /// lines alone, so a ball beside them is plainly out (2026-12-25, user: "it looks inside bounds but it says outside").
+        /// </summary>
+        public void ShowDoublesLines(bool on)
+        {
+            if (_doubles != null && _doubles.activeSelf != on) _doubles.SetActive(on);
         }
 
         /// <summary>
@@ -133,11 +142,16 @@ namespace MoveIt.Games.Tennis
             const float w = 0.08f, y = 0.002f;
             void LineX(float z, float half) => Box(new Vector3(0f, y, z), new Vector3(half * 2f + w, 0.004f, w), Line);
             void LineZ(float x, float from, float to) => Box(new Vector3(x, y, (from + to) * 0.5f), new Vector3(w, 0.004f, Mathf.Abs(to - from) + w), Line);
+            var doubles = new PartMesh { Srgb = true };
             foreach (float s in new[] { -1f, 1f })
             {
-                LineX(s * Court.HalfLength, Court.HalfWidth);
+                LineX(s * Court.HalfLength, Court.SinglesHalfWidth);
                 LineX(s * Court.ServiceLine, Court.SinglesHalfWidth);
-                LineZ(s * Court.HalfWidth, -Court.HalfLength, Court.HalfLength);
+                // the alleys, a mesh of their own (ShowDoublesLines): the sidelines and what they add to the baselines
+                doubles.Add(PrimitiveType.Cube, new Vector3(s * Court.HalfWidth, y, 0f), new Vector3(w, 0.004f, Court.HalfLength * 2f + w), Line, 0.05f);
+                foreach (float end in new[] { -1f, 1f })
+                    doubles.Add(PrimitiveType.Cube, new Vector3(s * (Court.HalfWidth + Court.SinglesHalfWidth) * 0.5f, y, end * Court.HalfLength),
+                                new Vector3(Court.HalfWidth - Court.SinglesHalfWidth, 0.004f, w), Line, 0.05f);
                 LineZ(s * Court.SinglesHalfWidth, -Court.HalfLength, Court.HalfLength);
                 Box(new Vector3(0f, y, s * (Court.HalfLength - 0.15f)), new Vector3(w, 0.004f, 0.3f), Line);   // centre mark
             }
@@ -230,6 +244,7 @@ namespace MoveIt.Games.Tennis
             var court = PartMesh.Show("Court", transform, m.Build("Tennis stadium"), toon);
             court.receiveShadows = true;
             court.gameObject.isStatic = true;
+            _doubles = PartMesh.Show("Doubles lines", transform, doubles.Build("Tennis doubles lines"), toon).gameObject;
 
             var net = new GameObject("Net");
             net.transform.SetParent(transform, false);

@@ -292,7 +292,7 @@ def shine(name, stuff, colour="#FFFFFF", decal=None, tile=None, alpha=1.0, lit_d
     L.new(math_("ADD", math_("MULTIPLY", sep.outputs[0], 0.49), 0.5), comb.inputs[0])
     L.new(math_("ADD", math_("MULTIPLY", sep.outputs[1], 0.49), 0.5), comb.inputs[1])
     ball = node("ShaderNodeTexImage")
-    ball.image = bpy.data.images.load(os.path.join(ART, "ring_light.png"), check_existing=True)
+    ball.image = bpy.data.images.load(os.path.join(ART, globals().get("LIGHT", "ring_light.png")), check_existing=True)
     ball.image.colorspace_settings.name = "Non-Color"
     ball.image.alpha_mode = "CHANNEL_PACKED"
     ball.extension = "EXTEND"
@@ -334,7 +334,7 @@ def render(path, eye, look, fov, size=(1280, 720), back="#1A1512", clear=False):
     cam.sensor_fit = "VERTICAL"
     cam.angle = math.radians(fov)
     cam.clip_start = 0.02
-    cam.clip_end = 200
+    cam.clip_end = globals().get("FAR", 200)
     sc.camera = ob
     engines = [e.identifier for e in bpy.types.RenderSettings.bl_rna.properties["engine"].enum_items]
     for e in ("BLENDER_EEVEE", "BLENDER_EEVEE_NEXT"):

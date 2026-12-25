@@ -94,8 +94,12 @@ def wordmark(lift=0.5, arm_tilt_deg=16.0):
     cy_f = BASE + r_f + lift
     left_tip = (cx_f - reach, cy_f + arm * math.cos(tilt))
     right_tip = (cx_f + reach, cy_f + arm * math.cos(tilt))
-    els.append(Path("figure", "figure", left_tip).line(cx_f - r_f, cy_f).arc(cx_f, cy_f, r_f, 180, 360)
-               .line(*right_tip))
+    # (the arms leave the bowl where it already leans as they do: no corner in the line)
+    reach = r_f * math.cos(tilt) + arm * math.sin(tilt)
+    y_0 = cy_f - r_f * math.sin(tilt)
+    left_tip, right_tip = [(cx_f + q * reach, y_0 + arm * math.cos(tilt) + r_f * math.sin(tilt)) for q in (-1, 1)]
+    els.append(Path("figure", "figure", left_tip).line(cx_f - r_f * math.cos(tilt), y_0)
+               .arc(cx_f, cy_f, r_f, 180 + arm_tilt_deg, 360 - arm_tilt_deg).line(*right_tip))
     els.append(Dot("figure", "head", cx_f, cy_f + 1.95, 0.78))
     return els, bbox(els)
 

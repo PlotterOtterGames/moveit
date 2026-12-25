@@ -79,6 +79,7 @@ final class PoseEngine {
     private Future<?> inFlight;                     // analysis thread
     private volatile boolean jobFailed;
     private volatile float lastRunMs, lastCropMs;
+    private volatile float usualRunMs;              // the last few runs' (one slow one doesn't put the next picture off)
     private volatile long runStartedNs;
     private final Pose pipelinedPose = new Pose();  // the NPU thread's
 
@@ -340,14 +341,14 @@ final class PoseEngine {
     }
 
     /**
-     * Too early for the next frame: the NPU still has the frame before for longer than the next one's crop takes, so a
-     * frame taken now would only wait and get old. With a camera that delivers every 8 ms a fresher one is there when the
-     * NPU is free (MotionService). Analysis thread.
+     * Too early for the next frame: the NPU still has the frame before for more than mayWaitMs longer than the next one's
+     * crop takes, so a frame taken now would only wait and get old. With a fast camera a fresher one is there when the NPU
+     * is free (MotionService). Analysis thread.
      */
-    boolean tooEarly() {
+    boolean tooEarly(float mayWaitMs) {
         Future<?> job = inFlight;
         if (job == null || job.isDone()) return false;
-        return lastRunMs - (System.nanoTime() - runStartedNs) / 1e6f > lastCropMs + 1f;
+        return usualRunMs - (System.nanoTime() - runStartedNs) / 1e6f > lastCropMs + mayWaitMs;
     }
 
     /** The NPU thread's part of a pipelined frame. */
@@ -362,6 +363,7 @@ final class PoseEngine {
             return;
         }
         lastRunMs = engine.landmarkMs;
+        usualRunMs = usualRunMs <= 0 ? lastRunMs : usualRunMs + 0.25f * (Math.min(lastRunMs, 1.5f * usualRunMs) - usualRunMs);
         lastCropMs = engine.cropMs;
         ghosts.addAndGet(engine.rejected);
         dips.addAndGet(engine.coasting);

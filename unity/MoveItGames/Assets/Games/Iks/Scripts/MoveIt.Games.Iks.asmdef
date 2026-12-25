@@ -1,0 +1,19 @@
+{
+    "name": "MoveIt.Games.Iks",
+    "rootNamespace": "MoveIt.Games.Iks",
+    "references": [
+        "MoveIt.Motion",
+        "MoveIt.Games.Common",
+        "MoveIt.Games.Paint",
+        "Unity.InputSystem"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

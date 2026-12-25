@@ -32,6 +32,9 @@ namespace MoveIt.Games.Paint
         /// <summary>The line drawn heals into its smoothed path over this long behind the tip (seconds).</summary>
         public float HealSeconds = 0.3f;
 
+        /// <summary>The camera's samples come at most this far apart (seconds); a longer gap is a hand it lost for a moment, not one that rests.</summary>
+        const float LongestStep = 0.1f;
+
         /// <summary>A stroke is being drawn.</summary>
         public bool Recording { get; private set; }
         /// <summary>The hand rests after a stroke (the brush still down): moving on begins the next from <see cref="RestPoint"/>.</summary>
@@ -39,6 +42,10 @@ namespace MoveIt.Games.Paint
         public Vector2 RestPoint { get; private set; }
         /// <summary>This stroke began where the last one rested (they join).</summary>
         public bool FromRest { get; private set; }
+        /// <summary>The hand came to rest within this long of the brush going down (seconds): what lies between is the last of its way in, nothing drawn.</summary>
+        public const float ArrivingSeconds = 0.15f;
+        /// <summary>The rest just reached is the hand arriving (on the TV box 1 stroke in 15 began with a tiny one like that).</summary>
+        public bool JustArrived => Resting && !FromRest && _anchorTime - StartTime < ArrivingSeconds;
         /// <summary>HUD pixels drawn in this stroke.</summary>
         public float Length { get; private set; }
         public float StartTime { get; private set; }
@@ -105,6 +112,7 @@ namespace MoveIt.Games.Paint
                 if (Recording) _anchorTime += since;   // the rest's clock stands still
                 return StrokeEvent.None;
             }
+            if (Recording && since > LongestStep) _anchorTime += since - LongestStep;   // ...as it does while the camera didn't see the hand at all
             float radius = PauseRadius * _unit;
             if (Resting)
             {

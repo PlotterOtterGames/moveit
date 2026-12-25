@@ -12,9 +12,9 @@ namespace MoveIt.Games.Dress
 {
     /// <summary>
     /// "Vishu!": dress up on yourself. The screen is a mirror (the camera picture, framed on the player like Pikturo's
-    /// camera mode), and the clothes stick to the body: each piece of art follows the skeleton
-    /// (<see cref="OutfitRig"/>), drawn for the exact moment of the camera picture on the screen
-    /// (<see cref="PoseTimeline"/>), with skirts, capes and hair swinging, wings flapping, sparkles on the gems.
+    /// camera mode), and the clothes are on the body: real 3D garments (<see cref="Wardrobe"/>, art/dress) carried by the
+    /// joints the camera sees (<see cref="OutfitBody"/>), drawn for the exact moment of the camera picture on the screen
+    /// (<see cref="OutfitTracker"/>), with skirts, capes and hair swinging and wings beating.
     ///
     /// Modelled on the camera dress-up mirrors (Barbie's Kinect "Dream Closet": browse the closet with the hands, the
     /// outfit scaled onto the body, a photo; the Disney / Zero10 princess mirror: dresses with animated magic) and the
@@ -60,30 +60,31 @@ namespace MoveIt.Games.Dress
 
         [Header("Scene")]
         [SerializeField] Camera cam;
-        [SerializeField, Tooltip("Tundu/Outfit")] Material outfitMaterial;
-        [SerializeField, Tooltip("Tundu/BodyMask")] Material maskMaterial;
-        [SerializeField, Tooltip("Tundu/Fx (particles; the camera picture in scenes built before the mirror)")] Material fxMaterial;
-        [SerializeField, Tooltip("Tundu/Mirror: the camera picture as a flattering mirror")] Material mirrorMaterial;
-        [SerializeField, Tooltip("Hidden/Tundu/MirrorPrep: its denoise, blur and person passes")] Material mirrorPrepMaterial;
+        [SerializeField, Tooltip("Tundu/Dress: the garments")] Material garmentMaterial;
+        [SerializeField, Tooltip("Tundu/DressBody: the doll, or the clothes' shade on a player")] Material bodyMaterial;
+        [SerializeField, Tooltip("Tundu/DressPerson: the camera's picture in the player's shape")] Material personMaterial;
+        [SerializeField, Tooltip("Tundu/DressBackdrop: the painted room")] Material roomMaterial;
+        [SerializeField, Tooltip("Tundu/Fx (particles, a balloon's string)")] Material fxMaterial;
+        [SerializeField, Tooltip("Hidden/Tundu/MirrorPrep: takes the grain out of the camera's picture")] Material cleanMaterial;
 
-        [Header("Art (tools/dress)")]
-        [SerializeField] TextAsset atlasJson;
+        [Header("The garments (art/dress/run.sh --export)")]
+        [SerializeField] TextAsset wardrobeJson;
+        [SerializeField] TextAsset wardrobeMeshes;
+        [SerializeField, Tooltip("A picture an item, named like it")] Texture2D[] garmentPictures;
+
+        [Header("Interface art (tools/dress/hud_art.py)")]
         [SerializeField] TextAsset uiJson;
-        [SerializeField] Texture2D atlas, atlasMask, thumbs, thumbsMask, uiSheet, fxSheet;
+        [SerializeField] Texture2D uiSheet, fxSheet;
         [SerializeField, Tooltip("The show's sheet (tools/dress/hud_art.py): the runway, the judges, the cover")] Texture2D showSheet;
         [SerializeField, Tooltip("The painted boutique (hud_art.py): the doll's room, and the room round the player in the mirror")]
         Texture2D boutique;
-        [SerializeField, Tooltip("The stage behind the runway (hud_art.py)")] Texture2D stage;
+        [SerializeField, Tooltip("The stage behind the runway (art/dress/room.py)")] Texture2D stage;
+        [SerializeField, Tooltip("The same with its curtains drawn aside and its darker edges (hud_art.py)")] Texture2D stageOpen;
 
         [Header("Judges: Mimi and Lumi are chibis, Dino comes from Vrapo!")]
         [SerializeField] GameObject dinoModel;
         [SerializeField] RuntimeAnimatorController dinoController;
         [SerializeField] Material dinoMaterial;
-
-        [Header("The mirror")]
-        [SerializeField, Range(0f, 1f), Tooltip("How much of the room round the player becomes the boutique (1: all of it, the camera picture " +
-                                                 "isn't even read there; the room's light still shades it)")]
-        float roomBackdrop = 1f;
 
         [Header("Hands")]
         [SerializeField, Tooltip("Seconds a hand must stay on a bubble to press it.")] float dwellSeconds = 0.6f;
@@ -127,21 +128,26 @@ namespace MoveIt.Games.Dress
         public bool ShowingDoll => _doll;
         public IReadOnlyList<Button> Buttons => _buttons;
         public OutfitArt Art => _art;
+        public Wardrobe Clothes => _wardrobe;
         public bool RightHandHolds { get; private set; } = true;
 
         const string LookKey = "dress.look", ProgressKey = "dress.progress", HandKey = "dress.rightHand";
         const float ImageUnits = 1000f;
 
         OutfitArt _art;
+        Wardrobe _wardrobe;
+        WardrobeThumbs _thumbs;
         OutfitRenderer _outfit;
         DressFx _fx;
         CameraFeed _feed;
         MotionDebugOverlay _mirror;
         bool _mirrorWasVisible;
-        Material _picture, _thumbMaterial;
-        MirrorLook _mirrorLook;
+        Material _room;
+        StageBeams _beams;
+        /// <summary>The show's stage with its curtains drawn aside is one picture now (else the HUD draws the curtains).</summary>
+        bool _stageOpen;
+        MirrorLook _clean;
         int _requestWidthBefore;
-        Texture2D _backdrop;
         RenderTexture _roomLight;
         float _roomLightAt;
         static readonly int RoomLightId = Shader.PropertyToID("_TunduAmbient"), RoomLightOnId = Shader.PropertyToID("_TunduAmbientOn");
@@ -183,34 +189,21 @@ namespace MoveIt.Games.Dress
 
         void Start()
         {
-            _art = OutfitArt.Load(atlasJson, uiJson, atlas, atlasMask, thumbs, thumbsMask, uiSheet, fxSheet, showSheet);
+            SmoothEdges(true);
+            _art = OutfitArt.Load(uiJson, uiSheet, fxSheet, showSheet);
+            _wardrobe = new Wardrobe(wardrobeJson, wardrobeMeshes, garmentPictures);
             useGUILayout = false;
             MakeBatches();
-            _outfit = new OutfitRenderer(_art, outfitMaterial, maskMaterial, transform);
+            _outfit = new OutfitRenderer(_wardrobe, garmentMaterial, bodyMaterial, personMaterial, fxMaterial, transform);
+            _thumbs = new WardrobeThumbs(_wardrobe, garmentMaterial);
             _fx = new DressFx(transform, fxMaterial, fxSheet);
-            _thumbMaterial = new Material(outfitMaterial);
-            _thumbMaterial.SetTexture("_MainTex", thumbs);
-            _thumbMaterial.SetTexture("_MaskTex", thumbsMask);
-            _thumbMaterial.SetFloat("_UseExtra", 0f);
-            _thumbMaterial.SetFloat("_LinearOut", 0f);
-            if (mirrorMaterial != null)
-            {
-                _picture = new Material(mirrorMaterial);
-                if (mirrorPrepMaterial != null) _mirrorLook = new MirrorLook(mirrorPrepMaterial);
-            }
-            else
-            {
-                _picture = new Material(fxMaterial);
-                _picture.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.One);
-                _picture.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.Zero);
-                _picture.EnableKeyword("_VIGNETTE");   // the mirror's darker edges, with the picture (DrawMirrorFrame)
-            }
-            _picture.renderQueue = 2990;
-            _backdrop = boutique != null ? boutique : MakeBackdrop();
+            _clean = new MirrorLook(cleanMaterial);
+            _room = new Material(roomMaterial) { renderQueue = OutfitRenderer.RoomQueue - 1 };
             _orthoNear = cam.nearClipPlane;
             _orthoFar = cam.farClipPlane;
             _judges = new DressJudges(cam, transform, dinoModel, dinoController, dinoMaterial);
-            _pictureQuad = MakeQuad("Camera picture", _picture);
+            _pictureQuad = MakeQuad("The room", _room);
+            _beams = new StageBeams(_pictureQuad, fxMaterial, OutfitRenderer.RoomQueue);
 
             _mirror = MotionSystem.Instance != null ? MotionSystem.Instance.GetComponent<MotionDebugOverlay>() : null;
             if (_mirror != null)
@@ -245,11 +238,26 @@ namespace MoveIt.Games.Dress
             _lastActivity = Time.unscaledTime;
             for (int s = 0; s < _pop.Length; s++) _pop[s] = 1f;
             GameAudio.PlayMusic("dress");
-            Debug.Log($"[Dress] Ready: {_art.PieceCount} pieces, {DressCatalog.All.Count()} items, stars {Progress.Stars}, finishes {Progress.Finishes}");
+            Debug.Log($"[Dress] Ready: {_wardrobe.PieceCount} pieces, {DressCatalog.All.Count()} items, stars {Progress.Stars}, finishes {Progress.Finishes}");
         }
+
+        /// <summary>The garments are real meshes: their edges need smoothing (four samples a pixel; the chip keeps them in its tiles). PerfLab: msaa=1|2|4.</summary>
+        void SmoothEdges(bool on)
+        {
+            if (!(UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline is UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset urp)) return;
+            if (on)
+            {
+                _samplesBefore = urp.msaaSampleCount;
+                urp.msaaSampleCount = int.TryParse(PerfSwitches.Get("msaa"), out int n) ? n : 4;
+            }
+            else if (_samplesBefore > 0) urp.msaaSampleCount = _samplesBefore;
+            QualitySettings.antiAliasing = urp.msaaSampleCount > 1 ? urp.msaaSampleCount : 0;       // the screen itself: the camera draws straight into it
+        }
+        int _samplesBefore;
 
         void OnDestroy()
         {
+            SmoothEdges(false);
             SaveLook();
             if (_feed != null)
             {
@@ -260,16 +268,17 @@ namespace MoveIt.Games.Dress
             _feed = null;
             if (_mirror != null) _mirror.Visible = _mirrorWasVisible;
             _outfit?.Dispose();
-            _mirrorLook?.Dispose();
+            _thumbs?.Dispose();
+            _wardrobe?.Dispose();
+            _clean?.Dispose();
             DisposeBatches();
             _judges?.Dispose();
             if (_photoPreview != null) _photoPreview.Release();
             if (_coverPhoto != null) _coverPhoto.Release();
             if (_requestWidthBefore > 0) CameraFeed.RequestWidth = _requestWidthBefore;
             _fx?.Dispose();
-            if (_picture != null) Destroy(_picture);
-            if (_thumbMaterial != null) Destroy(_thumbMaterial);
-            if (_backdrop != null && _backdrop != boutique) Destroy(_backdrop);
+            if (_room != null) Destroy(_room);
+            _beams?.Dispose();
             Shader.SetGlobalFloat(RoomLightOnId, 0f);
             if (_roomLight != null) _roomLight.Release();
         }
@@ -297,9 +306,9 @@ namespace MoveIt.Games.Dress
             UpdateMode(body, dt);
             Animate(dt);
             var toWorld = ToWorld();
-            _outfit.Build(Look, _pose, _motion, _flash, _pop, _dollUnder, toWorld, _guiWidth);
-            if (_mirrorLook != null && _feed != null && _feed.IsLive && !_doll && _backdropMix < 0.999f && PerfSwitches.Get("mirrorprep") != "0")
-                _mirrorLook.UpdatePerson(_guiWidth, _pictureST);
+            _thumbs.Tidy();
+            if (CurrentMode == Mode.Mirror || CurrentMode == Mode.ShowDressing) _thumbs.Update(Look);
+            _outfit.Build(Look, _pose, _motion, _flash, _pop, _dollUnder, _personShown, toWorld);
             _fx.ToWorld = toWorld;
             for (int s = 0; s < DressCatalog.SlotCount; s++)
                 if (_poofPending[s] && _outfit.SlotDrawn[s] && _pop[s] >= 0f)
@@ -436,74 +445,65 @@ namespace MoveIt.Games.Dress
         }
 
         /// <summary>
-        /// The mirror's picture. Nobody in front of the camera (or no camera picture yet): the painted boutique, where the
-        /// doll poses (the camera picture isn't read at all). Someone steps in: the mirror wakes up over a moment, the
-        /// player in it, the room round them softened and taken toward the boutique (<see cref="roomBackdrop"/>); on the
-        /// runway toward the stage.
+        /// What's behind the clothes. The room: the painted boutique, on the runway the stage; nothing else is drawn over the whole screen. Someone in front of
+        /// the camera: their own picture, cut out softly round their joints (<see cref="OutfitRenderer"/>) and brightened, fading in as they step in;
+        /// the camera's room is never shown.
         /// </summary>
         void UpdatePicture(Body body)
         {
             bool live = _feed != null && _feed.IsLive;
-            float target = live && !_doll ? 0f : 1f;
-            _backdropMix = Mathf.MoveTowards(_backdropMix, target, Time.unscaledDeltaTime / (target > _backdropMix ? 0.9f : 0.6f));
-            float mix = _backdropMix * _backdropMix * (3f - 2f * _backdropMix);
             bool onStage = CurrentMode == Mode.ShowWalk || CurrentMode == Mode.ShowJudges || CurrentMode == Mode.ShowResults;
-            _picture.SetTexture("_Backdrop", onStage && stage != null ? stage : _backdrop);
-            _picture.SetFloat("_BackdropMix", mix);
-            _picture.SetFloat("_RoomBackdrop", PerfSwitches.Get("boutique") == "0" ? 0f : roomBackdrop);
-            if (live && mix < 0.999f)
-            {
-                float imageAspect = body != null ? body.Aspect : _feed.Aspect;
-                Texture tex = _feed.Texture;
-                if (_mirrorLook != null && PerfSwitches.Get("mirrorprep") != "0")   // PerfLab: the picture as it comes
-                {
-                    // the part of the picture on the screen, in its texture coordinates (mirrored: see the offset below)
-                    var shown = PerfSwitches.Get("mirrorcrop") == "0" ? new Rect(0f, 0f, 1f, 1f)
-                        : new Rect(1f - (_crop.xMin + _crop.width) / imageAspect, _crop.yMin, _crop.width / imageAspect, _crop.height);
-                    _mirrorLook.NewFrame(_feed.Texture, _feed.CaptureTime, shown);
-                    if (_mirrorLook.Picture != null) tex = _mirrorLook.Picture;
-                    if (_mirrorLook.Person != null) _picture.SetTexture("_PersonMap", _mirrorLook.Person);
-                    _picture.SetVector("_PersonRect", new Vector4(0f, 0f, 1f / Mathf.Max(1f, _guiWidth), 1f / 1080f));
-                    // only a real player: the paper doll's body mask made a sharp, grainy halo of the room round her
-                    _picture.SetFloat("_PersonOn", _mirrorLook.Person != null && !_doll && _pose.Valid ? 1f : 0f);
-                }
-                _picture.SetFloat("_Live", 1f);
-                _picture.SetTexture("_BaseMap", tex);
-                _pictureST = new Vector4(-_crop.width / imageAspect, _crop.height, 1f - _crop.xMin / imageAspect, _crop.yMin);
-                _picture.SetTextureScale("_BaseMap", new Vector2(_pictureST.x, _pictureST.y));
-                _picture.SetTextureOffset("_BaseMap", new Vector2(_pictureST.z, _pictureST.w));
-            }
-            else if (!live)
-            {
-                _picture.SetFloat("_Live", 0f);
-                _picture.SetTexture("_BaseMap", _backdrop);
-                _picture.SetTextureScale("_BaseMap", Vector2.one);
-                _picture.SetTextureOffset("_BaseMap", Vector2.zero);
-            }
-            _picture.SetColor("_BaseColor", Color.white);
+            // the curtains drawn aside: the picture that has them, and the darker edges, in it (on a 16:9 screen, where it fits exactly)
+            _stageOpen = onStage && stageOpen != null && (CurrentMode != Mode.ShowWalk || _modeTime > 1.25f) && Mathf.Abs(_guiWidth - 1920f) < 8f;
+            _room.SetTexture("_BaseMap", _stageOpen ? stageOpen : onStage && stage != null ? stage : boutique);
+            _beams.Show(onStage && !PerfSwitches.Get("stagehide").Contains("spots"), CurrentMode == Mode.ShowWalk ? Mathf.Clamp01((_modeTime - 0.4f) / 0.9f) : 1f, _guiWidth);
             // darker edges: the dressing-room mirror's, deeper on the stage
             bool mirror = CurrentMode == Mode.Mirror || CurrentMode == Mode.ShowDressing || CurrentMode == Mode.ShowIntro;
-            _picture.SetColor("_VignetteColor", onStage ? new Color(0.08f, 0.03f, 0.12f, 1f) : new Color(16f / 255f, 18f / 255f, 48f / 255f, mirror ? 0.8f : 0f));
+            _room.SetColor("_VignetteColor", onStage ? new Color(0.08f, 0.03f, 0.12f, _stageOpen ? 0f : 1f) : new Color(16f / 255f, 18f / 255f, 48f / 255f, mirror ? 0.8f : 0f));
+
+            _personShown = Mathf.MoveTowards(_personShown, live && !_doll ? 1f : 0f, Time.unscaledDeltaTime / 0.5f);
+            if (!live || _doll || !_pose.Valid) return;
+            float imageAspect = _imageAspect = body != null ? body.Aspect : _feed.Aspect;
+            Texture tex = _feed.Texture;
+            if (PerfSwitches.Get("denoise") != "0")     // PerfLab: the picture as it comes
+            {
+                // only the part of the picture the player is in, in its texture coordinates (mirrored: see the offset below)
+                Vector2 min = _pose.HeadCenter, max = min;
+                foreach (var p in _pose.J)
+                {
+                    min = Vector2.Min(min, p);
+                    max = Vector2.Max(max, p);
+                }
+                float m = 0.42f * _pose.T;
+                float x0 = Mathf.Max((min.x - m) / ImageUnits, _crop.xMin), x1 = Mathf.Min((max.x + m) / ImageUnits, _crop.xMax);
+                float y0 = Mathf.Max((min.y - m) / ImageUnits, _crop.yMin), y1 = Mathf.Min((max.y + m) / ImageUnits, _crop.yMax);
+                _clean.NewFrame(_feed.Texture, _feed.CaptureTime, Rect.MinMaxRect(1f - x1 / imageAspect, y0, 1f - x0 / imageAspect, y1));
+                if (_clean.Picture != null) tex = _clean.Picture;
+            }
+            var person = _outfit.Person;
+            person.SetTexture("_BaseMap", tex);
+            person.SetTextureScale("_BaseMap", new Vector2(-_crop.width / imageAspect, _crop.height));
+            person.SetTextureOffset("_BaseMap", new Vector2(1f - _crop.xMin / imageAspect, _crop.yMin));
+            person.SetVector("_Screen", new Vector4(1f / Mathf.Max(1f, _guiWidth), 1f / 1080f, 0f, 0f));
+            person.SetFloat("_Show", _personShown);
         }
 
-        /// <summary>0 = the camera picture, 1 = the boutique alone (eased in <see cref="UpdatePicture"/>).</summary>
-        float _backdropMix = 1f;
+        /// <summary>How much of the player's picture shows (0..1, eased in <see cref="UpdatePicture"/>).</summary>
+        float _personShown;
+        float _imageAspect = 4f / 3f;
         DressJudges _judges;
 
-        /// <summary>The mirror's mapping from the screen (0..1) to the camera picture's texture coordinates: scale xy, offset zw.</summary>
-        Vector4 _pictureST = new Vector4(1f, 1f, 0f, 0f);
-
-        /// <summary>The camera picture's average colour, for the clothes' light (Tundu/Outfit): a 16 x 9 copy, four
-        /// times a second, whose last mip level is the average.</summary>
+        /// <summary>The camera picture's average colour, for the clothes' light (Tundu/Outfit): a small copy, ten
+        /// times a second, whose last mip level is the average; and the light on the player, for their own picture.</summary>
         void UpdateRoomLight()
         {
             bool live = _feed != null && _feed.IsLive && !_doll;
             Shader.SetGlobalFloat(RoomLightOnId, live ? 1f : 0f);
             if (!live || Time.unscaledTime < _roomLightAt) return;
-            _roomLightAt = Time.unscaledTime + 0.25f;
+            _roomLightAt = Time.unscaledTime + 0.1f;
             if (_roomLight == null)
             {
-                _roomLight = new RenderTexture(16, 9, 0, RenderTextureFormat.ARGB32)
+                _roomLight = new RenderTexture(64, 48, 0, RenderTextureFormat.ARGB32)
                 {
                     name = "Room light", useMipMap = true, autoGenerateMips = true, filterMode = FilterMode.Bilinear,
                     wrapMode = TextureWrapMode.Clamp,
@@ -512,6 +512,7 @@ namespace MoveIt.Games.Dress
                 Shader.SetGlobalTexture(RoomLightId, _roomLight);
             }
             Graphics.Blit(_feed.Texture, _roomLight);
+            if (_pose.Valid) _clean.Meter(_roomLight, new Vector2(1f - _pose.SkullCenter.x / ImageUnits / _imageAspect, _pose.SkullCenter.y / ImageUnits), 0.2f);
         }
 
         /// <summary>
@@ -540,6 +541,8 @@ namespace MoveIt.Games.Dress
                 if (_doll)
                 {
                     _doll = false;
+                    _pose.FrontYaw = PlayerFrontYaw;
+                    _pose.FrontHeadYaw = PlayerFrontHeadYaw;
                     _pose.Reset();
                     _motion.Reset();
                     _lastShown = 0;
@@ -583,14 +586,25 @@ namespace MoveIt.Games.Dress
                 _tracker.Clear();
             }
             _dollUnder = true;
+            _pose.FrontYaw = _pose.FrontHeadYaw = 0.001f;       // she says exactly how she stands: no camera noise to forgive
             // the doll's routine in the boutique (poses, a wave, turns to show the outfit)
-            float dollYaw = DollPoses.Joints(new Vector2((_crop.xMin + _crop.width * 0.5f) * ImageUnits, (_crop.yMin + _crop.height * 0.74f) * ImageUnits),
-                                             _crop.height * ImageUnits * 0.23f, Time.unscaledTime, _camJoints, _vis);
+            float clock = float.IsNaN(DollClock) ? Time.unscaledTime : DollClock;
+            float dollYaw = DollPoses.Joints(new Vector2((_crop.xMin + _crop.width * 0.5f) * ImageUnits, (_crop.yMin + _crop.height * 0.632f) * ImageUnits),
+                                             _crop.height * ImageUnits * 0.200f, clock, _camJoints, _vis);
+            // something new to wear just popped onto her: she's glad
+            for (int s = 0; s < _pop.Length; s++)
+                if (_poofPending[s] && _pop[s] >= 0f && Look.IsWorn((Slot)s)) _dollGiven = Time.unscaledTime - (_pop[s] < 1f ? 0f : DollPoses.Oh);   // (another colour: just the smile)
+            (_outfit.Eyes, _outfit.Mouth) = DollPoses.Face(clock, Time.unscaledTime - _dollGiven);
             _pose.Update(_camJoints, _vis, dt, dollYaw);
         }
 
         /// <summary>Draw the paper doll under the clothes (nobody there, or no camera picture yet).</summary>
         bool _dollUnder = true;
+        static readonly float PlayerFrontYaw = new OutfitPose().FrontYaw, PlayerFrontHeadYaw = new OutfitPose().FrontHeadYaw;
+        /// <summary>When the doll was last given something to wear (her face shows it).</summary>
+        float _dollGiven = -99f;
+        /// <summary>Holds the doll at this second of her routine (tests, pictures); NaN = the clock.</summary>
+        [NonSerialized] public float DollClock = float.NaN;
         /// <summary>A player was just seen: their outfit rises onto them with the transformation's light.</summary>
         bool _wakeUp;
 
@@ -828,14 +842,12 @@ namespace MoveIt.Games.Dress
                     _flash[s] = 1f;
                     _pop[s] = 0f;
                     _poofPending[s] = true;
-                    _wornAt[s] = _chaseAt = Time.unscaledTime;
                     GameAudio.Sfx("dress_poof", 0.9f, 1f + 0.04f * s);
                     ShowToast(DressStrings.ItemName(Look.Worn(slot)));
                     break;
                 case DressLook.Change.Recolored:
                     _flash[s] = 0.7f;
                     _poofPending[s] = true;
-                    _wornAt[s] = _chaseAt = Time.unscaledTime;
                     GameAudio.Sfx("dress_color", 0.9f, 0.9f + 0.06f * (Look.Shade[s] % 6));
                     var finish = Look.FinishOf(slot);
                     ShowToast(finish != Finish.Plain ? DressStrings.FinishName(finish) + "!" : DressStrings.NewColor(DressStrings.ItemName(Look.Worn(slot))));
@@ -954,11 +966,16 @@ namespace MoveIt.Games.Dress
         public void TakePhoto()
         {
             const int w = 1920, h = 1080;
-            var rt = RenderTexture.GetTemporary(w, h, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+            // drawn twice the size and halved: smooth edges on every GPU (a multisampled texture logs an error on the box's)
+            var big = RenderTexture.GetTemporary(w * 2, h * 2, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+            big.filterMode = FilterMode.Bilinear;
             var old = cam.targetTexture;
-            cam.targetTexture = rt;
+            cam.targetTexture = big;
             cam.Render();
             cam.targetTexture = old;
+            var rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+            Graphics.Blit(big, rt);
+            RenderTexture.ReleaseTemporary(big);
             if (_photoPreview == null)
             {
                 _photoPreview = new RenderTexture(640, 360, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB) { name = "Photo preview" };
@@ -1311,12 +1328,24 @@ namespace MoveIt.Games.Dress
             var go = new GameObject(name);
             go.transform.SetParent(transform, false);
             var mesh = new Mesh { name = name };
-            mesh.SetVertices(new[] { new Vector3(-0.5f, -0.5f), new Vector3(0.5f, -0.5f), new Vector3(0.5f, 0.5f), new Vector3(-0.5f, 0.5f) });
-            var corners = new[] { new Vector2(0, 0), new Vector2(1, 0), new Vector2(1, 1), new Vector2(0, 1) };
-            mesh.SetUVs(0, corners);
-            mesh.SetUVs(1, corners);   // 0..1 across the quad for the vignette (uv0 gets the picture's crop)
-            mesh.SetColors(new[] { Color.white, Color.white, Color.white, Color.white });
-            mesh.SetTriangles(new[] { 0, 2, 1, 0, 3, 2 }, 0);
+            // a coarse grid: the room's darker edges are worked out at its corners
+            const int X = 24, Y = 14;
+            var verts = new List<Vector3>();
+            var uvs = new List<Vector2>();
+            var tris = new List<int>();
+            for (int y = 0; y <= Y; y++)
+                for (int x = 0; x <= X; x++)
+                {
+                    var uv = new Vector2(x / (float)X, y / (float)Y);
+                    uvs.Add(uv);
+                    verts.Add(new Vector3(uv.x - 0.5f, uv.y - 0.5f));
+                    if (x == X || y == Y) continue;
+                    int i = y * (X + 1) + x;
+                    tris.AddRange(new[] { i, i + X + 1, i + 1, i + 1, i + X + 1, i + X + 2 });
+                }
+            mesh.SetVertices(verts);
+            mesh.SetUVs(0, uvs);
+            mesh.SetTriangles(tris, 0);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             var r = go.AddComponent<MeshRenderer>();
             r.sharedMaterial = material;
@@ -1324,28 +1353,5 @@ namespace MoveIt.Games.Dress
             r.receiveShadows = false;
             return go.transform;
         }
-
-        /// <summary>The dressing room when there is no camera picture: a night-blue to violet glow with a soft spotlight.</summary>
-        static Texture2D MakeBackdrop()
-        {
-            const int w = 128, h = 72;
-            var tex = new Texture2D(w, h, TextureFormat.RGBA32, false) { name = "Dressing room", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
-            var top = new Color(0.09f, 0.10f, 0.24f);
-            var bottom = new Color(0.36f, 0.20f, 0.48f);
-            var px = new Color[w * h];
-            for (int y = 0; y < h; y++)
-                for (int x = 0; x < w; x++)
-                {
-                    float fy = y / (h - 1f), fx = x / (w - 1f);
-                    var c = Color.Lerp(bottom, top, fy);
-                    float spot = Mathf.Exp(-((fx - 0.5f) * (fx - 0.5f) * 9f + (fy - 0.45f) * (fy - 0.45f) * 6f));
-                    c = Color.Lerp(c, new Color(0.98f, 0.72f, 0.88f), spot * 0.35f);
-                    px[y * w + x] = c;
-                }
-            tex.SetPixels(px);
-            tex.Apply(false, true);
-            return tex;
-        }
-
     }
 }

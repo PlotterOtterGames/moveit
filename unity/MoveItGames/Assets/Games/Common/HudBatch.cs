@@ -278,11 +278,12 @@ namespace MoveIt.Games
         /// </summary>
         public void Nine(Rect r, float border, Rect uv, Vector2 uvBorder, Color tint, bool middle = true, bool fromSheet = false)
         {
-            float[] xs = { r.xMin, r.xMin + border, r.xMax - border, r.xMax };
-            float[] ys = { r.yMin, r.yMin + border, r.yMax - border, r.yMax };
-            float[] us = { uv.xMin, uv.xMin + uvBorder.x, uv.xMax - uvBorder.x, uv.xMax };
+            // (kept, not made anew: a HUD draws a dozen of these a frame)
+            float[] xs = Four(_nineX, r.xMin, r.xMin + border, r.xMax - border, r.xMax);
+            float[] ys = Four(_nineY, r.yMin, r.yMin + border, r.yMax - border, r.yMax);
+            float[] us = Four(_nineU, uv.xMin, uv.xMin + uvBorder.x, uv.xMax - uvBorder.x, uv.xMax);
             // the screen's top row shows the texture's top band
-            float[] vs = { uv.yMax, uv.yMax - uvBorder.y, uv.yMin + uvBorder.y, uv.yMin };
+            float[] vs = Four(_nineV, uv.yMax, uv.yMax - uvBorder.y, uv.yMin + uvBorder.y, uv.yMin);
             for (int j = 0; j < 3; j++)
                 for (int i = 0; i < 3; i++)
                 {
@@ -290,6 +291,17 @@ namespace MoveIt.Games
                     Quad(new Rect(xs[i], ys[j], xs[i + 1] - xs[i], ys[j + 1] - ys[j]),
                          Rect.MinMaxRect(us[i], vs[j + 1], us[i + 1], vs[j]), fromSheet ? 0f : 1f, tint);
                 }
+        }
+
+        readonly float[] _nineX = new float[4], _nineY = new float[4], _nineU = new float[4], _nineV = new float[4];
+
+        static float[] Four(float[] into, float a, float b, float c, float d)
+        {
+            into[0] = a;
+            into[1] = b;
+            into[2] = c;
+            into[3] = d;
+            return into;
         }
 
         // ------------------------------------------------------------------------------------------------ words

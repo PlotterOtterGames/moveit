@@ -343,6 +343,17 @@ namespace MoveIt.Games.Paint
 
         // ---------------------------------------------------------------- undo
 
+        /// <summary>Makes one of the pictures undo needs that isn't there yet (call it every frame): made by the first strokes themselves, each cost the box a hitch.</summary>
+        public void Prepare()
+        {
+            for (int i = 0; i < _undo.Length; i++)
+                if (_undo[i] == null)
+                {
+                    _undo[i] = NewTexture("Paint undo");
+                    return;
+                }
+        }
+
         /// <summary>Remembers the picture as it is now; <see cref="Undo"/> brings it back. Keeps the last <see cref="MaxUndo"/>.</summary>
         public void PushUndo()
         {

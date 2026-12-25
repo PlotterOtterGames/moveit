@@ -310,7 +310,7 @@ namespace MoveIt.Games.Tennis
         /// between two players <see cref="VersusWideFrom"/> (else two good players' rallies went on and on: their shots
         /// always went in and their toys got to every ball).</summary>
         public float WideFrom;
-        public const float VersusWideFrom = 0.75f;
+        public const float VersusWideFrom = 0.65f;   // of a window TwoPlayerWindow times as long (0.75 before that: about the same moment)
         /// <summary>A shot is perfect (15 % faster, the hardest to return) only from a sideways swing at least this strong
         /// (<see cref="SlowSwing"/>..<see cref="FastSwing"/>: 0.35 = 5.5 torso lengths a second) right on time.</summary>
         public float PerfectPower = 0.35f;
@@ -345,8 +345,29 @@ namespace MoveIt.Games.Tennis
         /// camera's lag and the swing detector's confirmation), from where the ball was met, like any swing that reached the
         /// game late.</summary>
         public float HeldSeen = 0.1f;
+        /// <summary>A swing toward the coming ball's side at least this fast sideways (torso lengths per second) with the ball no
+        /// further than this (s) is a stroke, not the racket going back (2026-12-25, user: "the left to right swing isnt
+        /// working": it was always taken for a backswing, so the toy did nothing, then hit late, the other way). It hits as the
+        /// ball arrives, the way the hand went. The user's backswings go at 1.6-3.7, their strokes at 3.3-11 (their logs of
+        /// 2026-11-07), and a backswing comes ~0.3 s before its stroke.</summary>
+        public float StrokeSpeed = 4.2f, StrokeWithin = 0.16f;
+        /// <summary>The hand's own way back (or the stroke of a backswing that already hit) this long (s) after a hit is part of
+        /// that hit: no second swing.</summary>
+        public float SameStroke = 0.28f;
+        /// <summary>The toy changes to the side its player's hand is on (<see cref="HandSide"/>) only while the ball is at least
+        /// this long (s) away.</summary>
+        public float TurnBefore = 0.22f;
         /// <summary>Seconds between the end of a point and the next serve (longer after a game).</summary>
-        public float PointPause = 2.2f, GamePause = 3.2f, MatchPause = 3.5f;
+        public float PointPause = 2f, GamePause = 3f, MatchPause = 3.5f;
+        /// <summary>Two players: every ball flies this much quicker (added to <see cref="PaceFor"/>) and gains
+        /// <see cref="TwoPlayerStep"/> more a hit, up to <see cref="TwoPlayerTop"/> more at the most, the pauses between points are
+        /// this share as long (2026-12-25, user: "multiplayer is a bit slow ... it should be faster"), and a swing may come this
+        /// much earlier or later (each is seen by the camera about two thirds as often as one player alone).</summary>
+        public float TwoPlayerQuicker = 0.17f, TwoPlayerStep = 0.015f, TwoPlayerTop = 0.3f, TwoPlayerPauses = 0.8f, TwoPlayerWindow = 1.2f;
+        /// <summary>A ball that goes out lands at least this far (m) past the line, so nobody has to wonder (2026-12-25, user: "it
+        /// looks inside bounds but it says outside": in singles the wide ones came down 0.5-0.65 m past the singles line, inside
+        /// the doubles alleys the court still showed); past the baseline further, the camera looks along the court.</summary>
+        public const float WideBy = 0.8f, LongBy = 1.4f;
 
         public readonly TennisLevel Level;
         public readonly TennisScore Score;
@@ -438,7 +459,11 @@ namespace MoveIt.Games.Tennis
         /// <summary>The rally's pace after <paramref name="hits"/> hits (the serve is hit 0): the ladder's
         /// <see cref="TennisLevel.ServePace"/>, <see cref="TennisLevel.PaceStep"/> quicker each hit, at most
         /// <see cref="TennisLevel.TopPace"/>.</summary>
-        public float PaceFor(int hits) => Mathf.Min(Level.TopPace, Level.ServePace + Level.PaceStep * Mathf.Max(0, hits));
+        public float PaceFor(int hits)
+        {
+            float pace = Mathf.Min(Level.TopPace, Level.ServePace + Level.PaceStep * Mathf.Max(0, hits));
+            return Humans == 2 ? pace + Mathf.Min(TwoPlayerTop, TwoPlayerQuicker + TwoPlayerStep * Mathf.Max(0, hits)) : pace;
+        }
 
         /// <summary>The pace of the ball in play (1 in the server's hand).</summary>
         public float Pace => BallLive && Ball.Pace > 0f ? Ball.Pace : 1f;
@@ -469,6 +494,13 @@ namespace MoveIt.Games.Tennis
         // a held backswing (SwingResult.Held): hits once the camera has shown past the ball's arrival, unless a stroke
         // replaces it
         bool _heldSoft;
+        // which way the held swing pulls an early ball (court x, the ball's side of the hitter for a stroke the usual way), and
+        // the stroke it is drawn as
+        float _heldPull = 1f;
+        Stroke _heldStroke;
+        // per player: when their last hit met the ball (match time)
+        readonly double[] _hitAt = { double.NegativeInfinity, double.NegativeInfinity };
+        double _swungTossAt = double.NegativeInfinity;
         readonly double[] _sawUntil = { double.NegativeInfinity, double.NegativeInfinity };
         // together: which game the places were last set for, and how many of their team's service games have started
         int _rolesGame = -1, _ourServiceGames;
@@ -770,7 +802,7 @@ namespace MoveIt.Games.Tennis
                 p.Mood = p.Team == winner ? 1 : -1;
                 p.Target = p.Position;
             }
-            _nextPointAt = Time + (call == ScoreCall.Match ? MatchPause : call == ScoreCall.Game ? GamePause : PointPause);
+            _nextPointAt = Time + (call == ScoreCall.Match ? MatchPause : (call == ScoreCall.Game ? GamePause : PointPause) * (Humans == 2 ? TwoPlayerPauses : 1f));
             Raise(new MatchEvent { Kind = MatchEventKind.Point, Team = winner, Player = -1, Position = Ball.Position, Reason = reason, Call = call });
         }
 
@@ -873,9 +905,14 @@ namespace MoveIt.Games.Tennis
                 {
                     // a first swing tosses the ball (like Wii's flick up), unless the toss is planned (practice); the
                     // racket goes back behind the head by itself while it's up
-                    if (!(Practice && PracticeToss != null) && Time - (_tossAt - 0.9) > 0.3) Toss();
+                    if (!(Practice && PracticeToss != null) && Time - (_tossAt - 0.9) > 0.3)
+                    {
+                        Toss();
+                        _swungTossAt = time;
+                    }
                     return SwingResult.Toss;
                 }
+                if (time - _swungTossAt < SameStroke) return SwingResult.Toss;   // the arm coming back from the swing that tossed it
                 double sinceToss = time - _tossStart;
                 if (sinceToss < 0.12) return SwingResult.Early;
                 if (sinceToss > TossCatch - 0.12) return SwingResult.Late;
@@ -913,11 +950,19 @@ namespace MoveIt.Games.Tennis
                 // back already). In reach it holds a hit, which the stroke after it replaces: the player may well have
                 // swung at the ball (their sense of its side is the court's, the toy's where it stands), and a backhand's
                 // backswing is long
+                // swung back at the ball. A quick one is a stroke all the same (StrokeSpeed): the toy swings it the player's way
                 bool towardTheBall = !up && direction.x * c.Side * Court.RightSign(c.Team) > 0f;
-                if (towardTheBall && e > BackswingBefore)
+                bool strong = Mathf.Abs(direction.x) * speed >= StrokeSpeed;
+                // (a weak move well before the ball is the racket going back too, whichever way: a forehand's while the toy has the ball
+                // on its other side)
+                bool goingBack = towardTheBall ? e > (strong ? StrokeWithin : BackswingBefore) : !up && !strong && inReach && e > StrokeWithin;
+                // the toy strokes the way the hand went, whichever side of it the ball is on, and an early ball goes that way too
+                var (stroke, pull) = up || c.Smash || Mathf.Abs(direction.x) < 0.5f || (goingBack && !strong) ? (c.Stroke, c.Side)
+                    : (direction.x * (c.Hitter.RightHanded ? 1f : -1f) < 0f ? Stroke.Forehand : Stroke.Backhand, -Mathf.Sign(direction.x) * Court.RightSign(c.Team));
+                if (goingBack)
                 {
                     if (!inReach) return SwingResult.Backswing;
-                    Hold(c, e, early, late, power, vertical, tempo, soft: true);
+                    Hold(c, e, early, late, power, vertical, tempo, soft: true, stroke, pull);
                     return SwingResult.Held;
                 }
                 // too early (a swing long before the ball is no attempt at it: the arm coming back, getting ready); a gentle
@@ -926,7 +971,8 @@ namespace MoveIt.Games.Tennis
                     return gentle ? SwingResult.NoBall
                         : AirSwing(slot, direction, tempo, Whiff(slot, e <= early + 0.6 ? SwingResult.Early : SwingResult.NoBall));
                 if (-e > late) return gentle || _heldSoft ? SwingResult.NoBall : AirSwing(slot, direction, tempo, Whiff(slot, SwingResult.Late));
-                Hold(c, e, early, late, power, vertical, tempo, soft: false);
+                Hold(c, e, early, late, power, vertical, tempo, soft: false, stroke, pull);
+                c.Stroke = stroke;
                 AirSwing(slot, direction, tempo, SwingResult.Hit, except: c.Hitter);   // a doubles partner swings along
                 if (_ballTime < c.Time)
                 {
@@ -946,9 +992,35 @@ namespace MoveIt.Games.Tennis
                 return HumanHit(launch) ? SwingResult.Hit : SwingResult.TooFar;
             }
             if ((steep && !racketHand) || gentle) return SwingResult.NoBall;
+            if (time - _hitAt[slot] < SameStroke && time - _hitAt[slot] > -SameStroke) return SwingResult.NoBall;   // still the stroke that hit
             // a hit already held (an early swing's, waiting for the ball): its toy keeps its stroke
             var keep = Phase == MatchPhase.Rally && Next.Active && Next.Taken && _heldHit && Next.Hitter.Controller == slot ? Next.Hitter : null;
             return AirSwing(slot, direction, tempo, Whiff(slot, SwingResult.NoBall), except: keep);
+        }
+
+        /// <summary>
+        /// Player <paramref name="slot"/> holds their racket hand out on their <paramref name="side"/> (+1 = their right, -1 = their
+        /// left, 0 = in front: no wish; <see cref="Tennis.HandSide"/>) while a ball comes: their toy gets ready for the stroke from there, the
+        /// racket back on that side and running so that the ball comes past it there, if it gets there in time (else it reaches across)
+        /// (2026-12-25: a player drawing back for a left-to-right stroke saw a toy ready for a forehand).
+        /// </summary>
+        public void HandSide(int slot, int side)
+        {
+            var c = Next;
+            if (side == 0 || Phase != MatchPhase.Rally || !c.Active || c.Taken || c.Missed || c.Volley || c.Smash || c.Hitter.Controller != slot) return;
+            float want = side * Court.RightSign(c.Team);
+            c.Stroke = want * c.Hitter.RacketSide > 0f ? Stroke.Forehand : Stroke.Backhand;   // the racket goes back on that side at any rate
+            if (want == c.Side || c.Time - _ballTime < TurnBefore) return;
+            var spot = Beside(c.Point, c.Team, want, false);
+            double setOff = Math.Max(_ballTime, c.Hitter.RunAt);
+            float speed = Mathf.Max(0.1f, Mathf.Max(c.Hitter.MaxSpeed, c.Hitter.Hurry));
+            // (near enough is enough: the racket reaches the last half metre)
+            double there = setOff + Mathf.Max(0f, Vector2.Distance(c.Hitter.Position, spot) - 0.5f) / speed + RunMargin;
+            if (there > c.Time - ReadyBefore) return;   // no time to go round it: the stroke reaches across instead
+            c.Side = want;
+            c.Spot = spot;
+            c.Reachable = true;
+            c.Lateness = (float)(there - RunMargin - c.Time);
         }
 
         /// <summary>
@@ -956,10 +1028,14 @@ namespace MoveIt.Games.Tennis
         /// on time and strong: <see cref="PerfectPower"/>; a lob never), its power and tilt. A <paramref name="soft"/> one
         /// (a backswing toward the ball's side) only holds it: it hits once the camera has shown <see cref="HeldSeen"/>
         /// past the ball's arrival unless a stroke came, its timing kept within the window's early 60 % (never wide).
+        /// <paramref name="stroke"/>: how the toy swings it; <paramref name="pull"/>: the side an early ball is pulled away from
+        /// (court x).
         /// </summary>
-        void Hold(Contact c, double e, double early, double late, float power, float vertical, float tempo, bool soft)
+        void Hold(Contact c, double e, double early, double late, float power, float vertical, float tempo, bool soft, Stroke stroke, float pull)
         {
             c.Taken = true;
+            _heldStroke = stroke;
+            _heldPull = pull;
             float timing = (float)(e > 0 ? -e / early : -e / late);
             _heldTiming = soft ? Mathf.Max(-0.6f, timing) : timing;
             _heldPerfect = !soft && vertical < LobFrom && power >= PerfectPower && Math.Abs(e) * BallSpeedAt(c) <= PerfectReach;
@@ -1009,7 +1085,8 @@ namespace MoveIt.Games.Tennis
         public void Window(Contact c, out double early, out double late)
         {
             float speed = Mathf.Max(4f, BallSpeedAt(c));
-            float scale = IsHuman(1) ? 1f : Mathf.Max(1f, Level.WindowScale);   // longer against the gentle computer opponents
+            // longer against the gentle computer opponents, and for two players
+            float scale = Mathf.Max(IsHuman(1) ? 1f : Level.WindowScale, Humans == 2 ? TwoPlayerWindow : 1f);
             early = Math.Max(MinEarly, EarlyReach / speed) * scale;
             late = Math.Max(MinLate, LateReach / speed) * scale;
         }
@@ -1056,7 +1133,8 @@ namespace MoveIt.Games.Tennis
             stats.Hits++;
             if (c.Volley) stats.Volleys++;
             if (_heldPerfect) stats.Perfect++;
-            var shot = HumanShot(c, from, _heldTiming, _heldPower, _heldVertical, _heldPerfect);
+            var shot = HumanShot(c, from, _heldTiming, _heldPower, _heldVertical, _heldPerfect, _heldPull);
+            _hitAt[Mathf.Max(0, c.Hitter.Controller)] = launchTime;
             Launch(c.Team, c.Hitter, from, shot);
             return true;
         }
@@ -1079,18 +1157,18 @@ namespace MoveIt.Games.Tennis
 
         /// <summary>The player's shot from their swing: aimed by when it came (early pulls across), powered by its speed;
         /// mistimed (<see cref="MistimedFrom"/>) it loses power, so it's easier to return.</summary>
-        Shot HumanShot(Contact c, Vector3 from, float timing, float power, float vertical, bool perfect)
+        Shot HumanShot(Contact c, Vector3 from, float timing, float power, float vertical, bool perfect, float pull)
         {
             var kind = KindFor(c, power, vertical);
             power *= Mathf.Lerp(1f, MistimedPower, Mathf.InverseLerp(MistimedFrom, 1f, Mathf.Abs(timing)));
-            float x = Mathf.Lerp(from.x, 0f, 0.55f) + c.Side * timing * 3.6f * WidthScale;
+            float x = Mathf.Lerp(from.x, 0f, 0.55f) + pull * timing * 3.6f * WidthScale;
             float speed = SpeedFor(kind, power);
             if (perfect) speed *= 1.15f;
             var target = Target(1 - c.Team, x, DepthFor(kind, power));
             // the strongest (and two players) punish the window's very edge: way too early or late goes wide (Wii); never
             // a smash or a lob
             if (Mathf.Abs(timing) > WideFrom && kind is not (ShotKind.Smash or ShotKind.Lob) && !SureRally)
-                target.x = Mathf.Sign(c.Side * timing) * (HalfWidth + 0.5f + 0.6f * (Mathf.Abs(timing) - WideFrom));
+                target.x = Mathf.Sign(pull * timing) * (HalfWidth + WideBy + 0.6f * (Mathf.Abs(timing) - WideFrom));
             return new Shot { Kind = kind, Team = c.Team, Stroke = c.Stroke, Speed = speed, Power = power, Timing = timing, Perfect = perfect, Target = target };
         }
 
@@ -1369,6 +1447,12 @@ namespace MoveIt.Games.Tennis
         static Vector2 Beside(CourtPlayer p, int team, Vector3 point, bool volley, out float side)
         {
             side = (point.x - p.Position.x) * p.RacketSide >= -0.3f ? p.RacketSide : -p.RacketSide;
+            return Beside(point, team, side, volley);
+        }
+
+        /// <summary>The spot beside the ball with the ball on <paramref name="side"/> (+1 = +x) of the player.</summary>
+        static Vector2 Beside(Vector3 point, int team, float side, bool volley)
+        {
             float behind = Court.Side(team);   // away from the net
             var spot = new Vector2(point.x - side * (volley ? 0.6f : 0.75f), point.z + behind * 0.22f);
             spot.y = volley ? behind * NetDepth : behind * Mathf.Clamp(spot.y * behind, NearestToNet, BackLimit);
@@ -1500,6 +1584,7 @@ namespace MoveIt.Games.Tennis
             if (_heldHit && _heldSoft && _ballTime >= c.Time && SeenUntil(c.Hitter.Controller) >= c.Time + HeldSeen)
             {
                 // a held backswing and no stroke after it: it hits, from where the ball was met (the toy swings through it)
+                c.Stroke = _heldStroke;
                 bool near = Vector2.Distance(c.Hitter.Position, c.Spot) <= ReachTolerance;
                 ShowSwing(c.Hitter, c.Stroke, Time, true, KindFor(c, _heldPower, _heldVertical), _heldTempo,
                           point: near ? LaunchPoint(c.Time) : (Vector3?)null);
@@ -1600,8 +1685,8 @@ namespace MoveIt.Games.Tennis
                 {
                     // a mistake: long, wide or into the net
                     double which = _rng.NextDouble();
-                    if (which < 0.4) target.z = -(Court.HalfLength + 0.8f + (float)_rng.NextDouble());
-                    else if (which < 0.75) target.x = Mathf.Sign(x == 0f ? 1f : x) * (HalfWidth + 0.6f + (float)_rng.NextDouble() * 0.8f);
+                    if (which < 0.4) target.z = -(Court.HalfLength + LongBy + (float)_rng.NextDouble());
+                    else if (which < 0.75) target.x = Mathf.Sign(x == 0f ? 1f : x) * (HalfWidth + WideBy + (float)_rng.NextDouble() * 0.8f);
                     else net = true;
                 }
                 shot = new Shot { Kind = kind, Team = 1, Stroke = c.Stroke, Speed = speed, Power = power, Target = target };

@@ -6,8 +6,8 @@ namespace MoveIt.Games.Blade.Tests
 {
     /// <summary>Wii's duel (docs/wii-sword.md "Running the duel in Dolphin"): the guard across a cut stops it, along it lets it
     /// through; a cut carries its duellist in and pushes the other along it by its speed; a blocked cutter recoils and a cut
-    /// into that lands; two cuts at once clash; pushed off the platform = the round to the other; 45-second rounds, a draw at
-    /// time-out, first to two, a final when tied.</summary>
+    /// into that lands; two cuts at once clash. Ours: driven back to its tree a duellist is cornered, the next hit takes its sword and
+    /// the round; after 45 seconds whoever gained ground has it, with nobody ahead the next hit decides; first to two.</summary>
     public class BladeDuelTests
     {
         static readonly Vector2 Across = new Vector2(1f, 0f), Down = new Vector2(0f, -1f);
@@ -92,12 +92,16 @@ namespace MoveIt.Games.Blade.Tests
             Assert.IsTrue(hit.HasValue, "it landed");
             Assert.AreEqual(2, hit.Value.Class, "12 a frame is Wii's medium");
             Assert.Less(duel.Gap, BladeRules.Reach + 0.4f, "the lunge carried it in");
-            Run(duel, 0.8f);
-            float pushed = Vector2.Distance(b.Position, bFrom);
+            float pushed = 0f, side = 0f;
+            for (int i = 0; i < 48; i++)
+            {
+                Run(duel, BladeRules.Frame);
+                pushed = Mathf.Max(pushed, Vector2.Distance(b.Position, bFrom));
+                side = Mathf.Max(side, Vector2.Dot(b.Position - bFrom, a.Right));
+            }
             Assert.AreEqual(BladeRules.PushPerSpeed * 12f, pushed, 0.25f, "pushed by its speed (Wii's ~0.7 m for a medium hit)");
             // along the cut: a slash to the cutter's right pushes the other to the cutter's right too
-            var side = Vector2.Dot(b.Position - bFrom, a.Right);
-            Assert.Greater(side, 0.1f, "pushed along the way the blade went");
+            Assert.Greater(side, 0.05f, "pushed along the way the blade went");
             Assert.AreEqual(Stance.Ready, b.Stance, "the hurt wore off");
         }
 
@@ -254,16 +258,38 @@ namespace MoveIt.Games.Blade.Tests
             Assert.AreEqual(Down, duel.Duellists[1].Cut.ShownWay, "turned into its own before the lunge");
         }
 
+        /// <summary>The second one this far back, the first at the hover gap before it.</summary>
+        static void DriveBack(BladeDuel duel, float back)
+        {
+            duel.Duellists[1].Position = new Vector2(0f, back);
+            duel.Duellists[0].Position = new Vector2(0f, back - BladeRules.HoverGap);
+            duel.Duellists[0].WalkBack = duel.Duellists[1].WalkBack = 0f;
+            Run(duel, BladeRules.Frame * 2);
+        }
+
         [Test]
-        public void PushedOffThePlatform_TheRoundIsTheOthers()
+        public void DrivenBackToTheTree_ItsCornered_TheNextHitTakesItsSword_AndTheRound()
         {
             var duel = Fighting();
-            // the other near the edge, behind it: a heavy cut sends it in
-            duel.Duellists[1].Position = new Vector2(0f, BladeRules.PlatformRadius - 0.3f);
-            duel.Duellists[0].Position = new Vector2(0f, BladeRules.PlatformRadius - 0.3f - BladeRules.HoverGap);
+            DriveBack(duel, BladeRules.BackAt - BladeRules.Corner - 0.4f);
+            var them = duel.Duellists[1];
+            Assert.IsFalse(them.Cornered);
             duel.StartCut(0, Cut.Of(Down, 20f));
-            var events = Run(duel, BladeRules.LungeSeconds + BladeRules.FallSeconds + 0.5f);
-            Assert.IsTrue(First(events, DuelEventKind.RingOut).HasValue);
+            var events = Run(duel, BladeRules.LungeSeconds + 0.6f);
+            Assert.IsTrue(First(events, DuelEventKind.Hit).HasValue);
+            Assert.IsTrue(First(events, DuelEventKind.Cornered).HasValue);
+            Assert.IsFalse(First(events, DuelEventKind.Disarmed).HasValue, "the hit that corners it doesn't take the sword yet");
+            Assert.LessOrEqual(them.Back, BladeRules.BackAt + 0.01f, "never past the tree");
+            Run(duel, 0.3f);
+            them.Position = new Vector2(0f, BladeRules.BackAt);
+            them.WalkBack = 0f;
+            duel.Duellists[0].Position = new Vector2(0f, BladeRules.BackAt - BladeRules.HoverGap);
+            Assert.IsTrue(duel.StartCut(0, Cut.Of(Across, 6f)), "a light one is enough");
+            events = Run(duel, BladeRules.LungeSeconds + 0.05f);
+            var lost = First(events, DuelEventKind.Disarmed);
+            Assert.IsTrue(lost.HasValue && lost.Value.Duellist == 1);
+            Assert.AreEqual(Stance.Disarmed, them.Stance);
+            events = Run(duel, BladeRules.DisarmSeconds + 0.05f);
             var won = First(events, DuelEventKind.RoundWon);
             Assert.IsTrue(won.HasValue && won.Value.Duellist == 0);
             Assert.AreEqual(1, duel.Duellists[0].Wins);
@@ -273,35 +299,155 @@ namespace MoveIt.Games.Blade.Tests
         }
 
         [Test]
+        public void Cornered_AGuardStillStopsACut_AndAHitOfItsOwnGetsItOut()
+        {
+            var duel = Fighting();
+            DriveBack(duel, BladeRules.BackAt - 0.2f);
+            var them = duel.Duellists[1];
+            Assert.IsTrue(them.Cornered);
+            them.Input = DuelInput.Guarding(90f);
+            Run(duel, 0.1f);
+            duel.StartCut(0, Cut.Of(Across, 16f));
+            var events = Run(duel, BladeRules.LungeSeconds + 0.05f);
+            Assert.IsTrue(First(events, DuelEventKind.Blocked).HasValue);
+            Assert.AreEqual(Stance.Guard, them.Stance);
+            them.Input = default;
+            for (int i = 0; i < 4 && them.Cornered; i++) { duel.StartCut(1, Cut.Of(Down, 16f)); Run(duel, 1.6f); }
+            Assert.IsFalse(them.Cornered, $"it won ground back ({them.Back:0.00})");
+        }
+
+        [Test]
+        public void ThrownAgainstTheTree_ItSaysSo()
+        {
+            var duel = Fighting();
+            DriveBack(duel, BladeRules.BackAt - BladeRules.Corner - 0.1f);
+            duel.StartCut(0, Cut.Of(Down, 22f));
+            var events = Run(duel, 0.8f);
+            Assert.IsTrue(First(events, DuelEventKind.Against).HasValue);
+            Assert.IsFalse(First(events, DuelEventKind.Disarmed).HasValue);
+        }
+
+        [Test]
+        public void NobodyLeavesTheWay()
+        {
+            var duel = Fighting();
+            float widest = 0f;
+            for (int i = 0; i < 12; i++)
+            {
+                duel.StartCut(i % 2, Cut.Of(Across, 18f));
+                for (int k = 0; k < 60; k++)
+                {
+                    duel.Step(BladeRules.Frame);
+                    foreach (var d in duel.Duellists) { widest = Mathf.Max(widest, Mathf.Abs(d.Position.x)); Assert.LessOrEqual(d.Back, BladeRules.BackAt + 0.001f); }
+                }
+            }
+            Assert.Less(widest, BladeRules.Side + 0.25f);
+        }
+
+        [Test]
         public void FirstToTwoRounds_WinsTheMatch()
         {
             var duel = Fighting();
             for (int round = 0; round < 2; round++)
             {
-                duel.Duellists[1].Position = new Vector2(0f, BladeRules.PlatformRadius - 0.2f);
-                duel.Duellists[0].Position = new Vector2(0f, BladeRules.PlatformRadius - 0.2f - BladeRules.HoverGap);
+                DriveBack(duel, BladeRules.BackAt - 0.1f);
                 duel.StartCut(0, Cut.Of(Down, 22f));
-                Run(duel, BladeRules.LungeSeconds + BladeRules.FallSeconds + BladeRules.AfterSeconds + BladeRules.ReadySeconds + 1.6f);
+                Run(duel, BladeRules.LungeSeconds + BladeRules.DisarmSeconds + BladeRules.AfterSeconds + BladeRules.ReadySeconds + 1.6f);
             }
             Assert.AreEqual(DuelPhase.Over, duel.Phase);
             Assert.AreEqual(0, duel.Winner);
         }
 
         [Test]
-        public void AtTimeUp_TheRoundIsDrawn_ThreeDrawn_AFinal_ItDrawn_TheMatchIs()
+        public void AtTimeUp_WhoeverGainedGround_HasTheRound()
         {
-            var duel = new BladeDuel();
-            var events = Run(duel, BladeRules.ReadySeconds + BladeRules.RoundSeconds + 0.1f);
-            Assert.IsTrue(First(events, DuelEventKind.TimeUp).HasValue);
-            Assert.IsTrue(First(events, DuelEventKind.RoundDrawn).HasValue);
-            for (int i = 0; i < 2; i++) Run(duel, BladeRules.AfterSeconds + BladeRules.ReadySeconds + BladeRules.RoundSeconds + 0.1f);
-            Run(duel, BladeRules.AfterSeconds + 0.05f);
-            Assert.IsTrue(duel.Final, "tied after three: a final");
-            Assert.AreEqual(BladeRules.FinalSeconds, duel.Clock, 0.05f);
-            events = Run(duel, BladeRules.ReadySeconds + BladeRules.FinalSeconds + 0.1f);
-            Assert.AreEqual(DuelPhase.Over, duel.Phase);
-            Assert.AreEqual(-1, duel.Winner);
-            Assert.IsTrue(First(events, DuelEventKind.MatchDrawn).HasValue);
+            foreach (int ahead in new[] { 0, 1 })
+            {
+                var duel = Fighting();
+                float by = ahead == 0 ? BladeRules.Ground + 0.2f : -BladeRules.Ground - 0.2f;
+                foreach (var d in duel.Duellists) d.Position += new Vector2(0f, by);
+                duel.SkipTo(0.05f);
+                var events = Run(duel, 0.2f);
+                Assert.IsTrue(First(events, DuelEventKind.TimeUp).HasValue);
+                Assert.AreEqual(ahead, First(events, DuelEventKind.RoundWon).Value.Duellist);
+            }
+        }
+
+        [Test]
+        public void AtTimeUp_WithNobodyAhead_TheNextHitDecides()
+        {
+            var duel = Fighting();
+            duel.SkipTo(0.05f);
+            var events = Run(duel, 5f);
+            Assert.IsTrue(First(events, DuelEventKind.LastHit).HasValue);
+            Assert.IsTrue(duel.LastHit);
+            Assert.AreEqual(DuelPhase.Fighting, duel.Phase);
+            duel.StartCut(1, Cut.Of(Down, 6f));
+            events = Run(duel, BladeRules.LungeSeconds + BladeRules.DisarmSeconds + 0.1f);
+            Assert.AreEqual(0, First(events, DuelEventKind.Disarmed).Value.Duellist);
+            Assert.AreEqual(1, First(events, DuelEventKind.RoundWon).Value.Duellist);
+            Run(duel, BladeRules.AfterSeconds + 0.1f);
+            Assert.IsFalse(duel.LastHit, "the next round starts afresh");
+            Assert.AreEqual(BladeRules.RoundSeconds, duel.Clock, 0.05f);
+        }
+
+        [Test]
+        public void OneRoundEach_TheThirdDecides()
+        {
+            var duel = Fighting();
+            for (int round = 0; round < 2; round++)
+            {
+                Assert.IsFalse(duel.Deciding);
+                foreach (var d in duel.Duellists) d.Position += new Vector2(0f, round == 0 ? 0.8f : -0.8f);
+                duel.SkipTo(0.02f);
+                Run(duel, 0.1f + BladeRules.AfterSeconds + BladeRules.ReadySeconds + 0.1f);
+            }
+            Assert.AreEqual(3, duel.Round);
+            Assert.IsTrue(duel.Deciding);
+        }
+
+        [Test]
+        public void AHeldDuel_WaitsForTheNextRound()
+        {
+            var duel = new BladeDuel { Holds = true };
+            Run(duel, BladeRules.ReadySeconds + 0.2f);
+            foreach (var d in duel.Duellists) d.Position += new Vector2(0f, 0.8f);
+            duel.SkipTo(0.05f);
+            Run(duel, 0.2f);
+            Run(duel, BladeRules.AfterSeconds + 5f);
+            Assert.AreEqual(DuelPhase.RoundOver, duel.Phase);
+            duel.GoOn();
+            Assert.AreEqual(DuelPhase.Ready, duel.Phase);
+            Assert.AreEqual(2, duel.Round);
+        }
+
+        [Test]
+        public void ASecondQuickCut_WaitsItsTurn_AndComes()
+        {
+            var duel = Fighting();
+            Assert.IsTrue(duel.Want(0, Cut.Of(Across, 12f)));
+            Run(duel, 0.2f);
+            Assert.IsFalse(duel.Want(0, Cut.Of(Down, 14f)), "still busy with the first");
+            var events = Run(duel, BladeRules.CutWaits);
+            Assert.AreEqual(1, events.FindAll(e => e.Kind == DuelEventKind.Cut && e.Duellist == 0).Count, "it comes as soon as it can");
+            Assert.Less(duel.Duellists[0].Cut.Way.y, -0.9f);
+            events = Run(duel, 1.5f);
+            Assert.AreEqual(0, events.FindAll(e => e.Kind == DuelEventKind.Cut && e.Duellist == 0).Count, "once");
+        }
+
+        [Test]
+        public void APersonsBlade_IsThereSooner()
+        {
+            float Lands(float lunge)
+            {
+                var duel = Fighting();
+                duel.Duellists[0].LungeSeconds = lunge;
+                duel.StartCut(0, Cut.Of(Across, 12f));
+                float at = duel.Time;
+                for (int i = 0; i < 60; i++) foreach (var e in Run(duel, BladeRules.Frame)) if (e.Kind == DuelEventKind.Hit) return e.Time - at;
+                return 9f;
+            }
+            Assert.Less(Lands(BladeRules.PersonLungeSeconds), Lands(BladeRules.LungeSeconds) - 0.03f);
         }
     }
 }

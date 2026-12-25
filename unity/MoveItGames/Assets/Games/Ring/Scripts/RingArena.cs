@@ -3,67 +3,87 @@ using UnityEngine.Rendering;
 
 namespace MoveIt.Games.Ring
 {
-    /// <summary>The ring and the hall round it (art/ring/arena.py), and its people, who hop as they get worked up. The side of the
-    /// ropes the camera stands at is only there for the pictures taken from inside the ring.</summary>
+    /// <summary>
+    /// Where they box (2026-12-25; art/boks/places.py, scenes.py, bake.py): the neighbourhood's club, the square by the sea, the big night.
+    /// Each is one mesh with its light painted on, the ropes and posts of the two sides one looks over (a camera behind a boxer doesn't see
+    /// its own), the people on each side, who hop as they get worked up, and a sky; and how that light falls on the boxers.
+    /// </summary>
     public sealed class RingArena
     {
-        readonly Transform _root;
-        readonly GameObject[] _near;
-        readonly GameObject _pale, _blue, _lamps;
-        readonly Material _pad;
-        static readonly int Cheer = Shader.PropertyToID("_RingCheer"), Clock = Shader.PropertyToID("_RingClock");
+        sealed class Place
+        {
+            public GameObject Root;
+            public Texture Light;
+        }
+
+        /// <summary>Where the shadows go (across and ahead, a metre for every metre up), and how the canvas looks in them.</summary>
+        static readonly (Vector2 sun, Color shade)[] Lights =
+        {
+            (new Vector2(1.25f, -0.22f), new Color(0.60f, 0.62f, 0.74f)),  // the club: the sun through its tall windows
+            (new Vector2(1.08f, 0.25f), new Color(0.56f, 0.66f, 0.80f)),   // the sea: a low sun
+            (new Vector2(0.02f, 0.26f), new Color(0.60f, 0.52f, 0.66f)),   // the night: the lamps above
+        };
+
+        readonly RingArt _art;
+        readonly Place[] _places;
+        static readonly int Cheer = Shader.PropertyToID("_RingCheer"), Clock = Shader.PropertyToID("_RingClock"), LightId = Shader.PropertyToID("_RingLight"),
+            SunId = Shader.PropertyToID("_RingSun"), ShadeId = Shader.PropertyToID("_RingShade");
         float _cheer, _clock;
+
+        /// <summary>Which place it is now, and how far the ring's middle lies ahead of the bout's.</summary>
+        public int Now { get; private set; } = -1;
+        public float Middle { get; private set; }
 
         public RingArena(RingArt art)
         {
-            _root = new GameObject("Arena").transform;
-            _root.position = new Vector3(0f, 0f, RingStage.RingAhead);
-            _pad = RingBoxer.Stuff(art.shine, RingStuff.Pad);
-            foreach (var name in new[] { "Ring", "Hall" }) Add(art, name, art.hall);
-            foreach (var name in new[] { "Posts", "Ropes" }) Add(art, name, _pad);
-            _pale = Add(art, "PostPale", _pad);
-            _blue = Add(art, "PostBlue", _pad);
-            Corner(false);
-            foreach (var name in new[] { "Crowd_Back", "Crowd_Left", "Crowd_Right" }) Add(art, name, art.people, 1.2f);
-            _lamps = Add(art, "Lamps", art.lamps);
-            _near = new[] { Add(art, "PostsNear", _pad), Add(art, "RopesNear", _pad) };
-            NearSide(false);
+            _art = art;
+            _places = new Place[art.places.Length];
         }
 
-        GameObject Add(RingArt art, string name, Material material, float grows = 0f)
+        Place Built(int i)
         {
-            var go = new GameObject(name);
-            go.transform.SetParent(_root, false);
-            go.AddComponent<MeshFilter>().sharedMesh = RingArt.Piece(art.arena, name);
-            var r = go.AddComponent<MeshRenderer>();
-            r.sharedMaterial = material;
-            r.shadowCastingMode = ShadowCastingMode.Off;
-            r.receiveShadows = false;
-            r.lightProbeUsage = LightProbeUsage.Off;
-            r.reflectionProbeUsage = ReflectionProbeUsage.Off;
-            if (grows > 0f)
+            if (_places[i] != null) return _places[i];
+            var from = _art.places[i];
+            var p = new Place { Root = new GameObject("Place " + i), Light = from.light };
+            foreach (var f in from.model.GetComponentsInChildren<MeshFilter>(true))
             {
-                var b = r.localBounds;  // (they hop in the shader)
-                b.Expand(grows);
-                r.localBounds = b;
+                bool people = f.name.StartsWith("Crowd");
+                var go = new GameObject(f.name);
+                go.transform.SetParent(p.Root.transform, false);
+                go.AddComponent<MeshFilter>().sharedMesh = f.sharedMesh;
+                var r = go.AddComponent<MeshRenderer>();
+                r.sharedMaterial = people ? _art.crowd : from.stage;
+                r.shadowCastingMode = ShadowCastingMode.Off;
+                r.receiveShadows = false;
+                r.lightProbeUsage = LightProbeUsage.Off;
+                r.reflectionProbeUsage = ReflectionProbeUsage.Off;
+                if (people)
+                {
+                    var b = r.localBounds;  // (they hop in the shader)
+                    b.Expand(1f);
+                    r.localBounds = b;
+                }
+                // (the ropes a camera looks over from behind aren't in its picture)
+                if (f.name == "Near") go.layer = RingFigure.LayerOf + 1;
+                if (f.name == "Far") go.layer = RingFigure.LayerOf;
             }
-            return go;
+            return _places[i] = p;
         }
 
-        /// <summary>The far left corner: blue while the two stand before the bout (yours, as the red one is theirs), else pale.</summary>
-        public void Corner(bool yours)
+        /// <summary>To a place. Against the computer they box on the person's side of the ring's middle (the whole ring lies before them),
+        /// <paramref name="two"/> people round it (each has the same).</summary>
+        public void Go(int place, bool two)
         {
-            _pale.SetActive(!yours);
-            _blue.SetActive(yours);
-        }
-
-        /// <summary>The roof's lamps: out of the picture while they box.</summary>
-        public void Lamps(bool shown) => _lamps.SetActive(shown);
-
-        /// <summary>The ropes and posts at the camera's own side.</summary>
-        public void NearSide(bool shown)
-        {
-            foreach (var go in _near) if (go.activeSelf != shown) go.SetActive(shown);
+            Middle = two ? 0f : RingStage.RingAhead;
+            var p = Built(place);
+            p.Root.transform.position = new Vector3(0f, 0f, Middle);
+            if (place == Now) return;
+            Now = place;
+            for (int i = 0; i < _places.Length; i++) _places[i]?.Root.SetActive(i == place);
+            Shader.SetGlobalTexture(LightId, p.Light);
+            var (sun, shade) = Lights[place];
+            Shader.SetGlobalVector(SunId, new Vector4(sun.x, 0f, sun.y, 0f));
+            Shader.SetGlobalColor(ShadeId, shade);
         }
 
         /// <summary><paramref name="excited"/>: how worked up the people are (0..1).</summary>
@@ -74,7 +94,5 @@ namespace MoveIt.Games.Ring
             Shader.SetGlobalFloat(Cheer, _cheer);
             Shader.SetGlobalFloat(Clock, _clock);
         }
-
-        public void Destroy() => Object.Destroy(_pad);
     }
 }

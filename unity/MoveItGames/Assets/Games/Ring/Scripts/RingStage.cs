@@ -18,9 +18,9 @@ namespace MoveIt.Games.Ring
         /// <summary>The rules' heights over this keep their size, lowered; below it they're pressed together down to the floor.</summary>
         const float Waist = 1f, Lower = 0.44f;
 
-        // the boxer's measures (art/ring/boxers.py)
+        // the boxer's measures (art/boks/boxers.py)
         public const float Hips = 0.58f, Head = 1.18f, TorsoLong = 0.36f, ThighLong = 0.2f, ShinLong = 0.2f, Ankle = 0.075f,
-            HeadLow = 0.24f, HeadSize = 1.13f, HipOut = 0.076f, HipDown = 0.1f;
+            HeadLow = 0.24f, HipOut = 0.076f, HipDown = 0.1f;
 
         public static float Height(float y) => y >= Waist ? y - Lower : y * (Waist - Lower) / Waist;
 
@@ -38,14 +38,26 @@ namespace MoveIt.Games.Ring
         public static Vector3 Way(int i, Vector3 d) => i == 0 ? d : new Vector3(-d.x, d.y, -d.z);
     }
 
+    /// <summary>One of the three places the ladder goes through, as the scene holds it (art/boks/bake.py).</summary>
+    [System.Serializable]
+    public sealed class RingPlaceArt
+    {
+        public GameObject model;
+        public Material stage;
+        /// <summary>A white ball standing in this ring: how its light falls on a boxer.</summary>
+        public Texture2D light;
+    }
+
     /// <summary>The art Boks! is made of, as the scene holds it (RingSceneBuilder).</summary>
     [System.Serializable]
     public sealed class RingArt
     {
-        public GameObject boxers, arena;
-        /// <summary>Templates (Tundu/RingShine, with a face, see-through; Tundu/RingDepth; Tundu/RingHall, its people, its lamps;
-        /// Tundu/RingFx in the world and over the screen).</summary>
-        public Material shine, face, ghost, ghostFace, depth, hall, people, lamps, effects, screenEffects;
+        /// <summary>Everybody (art/boks/boxers.blend), and what colour their gloves are.</summary>
+        public GameObject boxers;
+        public TextAsset people;
+        /// <summary>The club, the square by the sea, the big night.</summary>
+        public RingPlaceArt[] places;
+        public Material body, gloves, depth, ghost, shade, crowd, effects, screenEffects;
         public Texture2D sheet;
 
         public static Mesh Piece(GameObject model, string name)

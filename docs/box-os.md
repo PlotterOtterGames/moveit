@@ -18,8 +18,11 @@ we hide it in layers, from "works today" to "factory firmware":
 - `Assets/Plugins/Android/AndroidManifest.xml` declares the app as a **HOME** launcher (`singleTask`, so pressing Home
   never opens a second copy). Once it's the default, Android starts it at boot and the remote's Home button returns to it.
 - The app runs full screen with no Android status or navigation bars, and no Unity splash.
-- **Home screen** (`Assets/Shell/Scripts/MainMenu.cs`): brand bar with name, tagline, Wi-Fi and camera status, and a
-  clock; three game tiles chosen by stepping or ← →; a **Settings** button (↓).
+- **Home screen** (`Assets/Shell/Scripts/MainMenu.cs`, new on 2026-12-25): nine game cards in a row, turned by stepping or
+  ← →; ↑ reaches **Settings** (the gear). A developer's build also shows a key: the shelf with the other games.
+- **The boot has one look from the first moment**: `logo.bmp` (the ball at rest) -> `bootanimation.zip` (it jumps, and
+  at the end lies still) -> the app's window with the same ball -> the app's own start, where it jumps up and
+  makes the name.
 - **Settings** (remote only; families need nothing more):
 
   | Item | What it does |
@@ -148,6 +151,12 @@ Send the ODM `logo.bmp`, `bootanimation.zip`, the release APK and this list. Ask
     app can't change any of this (it needs root, which the shipped firmware must not have, item 15), and Rockchip's power
     HAL only knows "interactive" and a performance boost, so Android's sustained-performance hint would raise the clocks,
     not cap them.
+21. **The memory at its full clock.** Found 2026-12-23: the X98K Pro's firmware runs its memory at a fixed 780 MHz (`clk_scmi_ddr` in
+    `/sys/kernel/debug/clk/clk_summary`) with the memory's own clock control switched off (`/proc/device-tree/dmc/status` = `disabled`);
+    Rockchip has start-up files for this chip at 1056 MHz. Our games wait for the memory more than they compute (11 cycles an instruction;
+    docs/hardware.md "Vrapo!'s lush look"), and the camera, the pose AI and the graphics share it. An app can't change it: the loader sets
+    it for the memory chips on the board. Ask: which memory chips, are they rated for 1056 MHz, and a firmware that runs them so; when
+    comparing sample boxes, read this number first.
 
 With item 3 (a system app signed with the firmware's platform key), MoveIt can later have its **own Wi-Fi screen**
 and restart/power-off buttons. Ask the ODM whether they can sign our APK with their platform key, or whether they'll

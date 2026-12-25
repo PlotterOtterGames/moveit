@@ -283,10 +283,43 @@ namespace MoveIt.Games.Paint
                 return;
             }
             count = Math.Max(2, count);
+            var a = new Walk(from);
+            var b = new Walk(to);
             for (int i = 0; i < count; i++)
             {
                 float s = i / (float)(count - 1);
-                output.Add(Vector2.LerpUnclamped(At(from, s), At(to, s), t));
+                output.Add(Vector2.LerpUnclamped(a.To(s), b.To(s), t));
+            }
+        }
+
+        /// <summary><see cref="At"/> for shares that only grow: goes along the polyline once (from its start for every point, a circle turning round took the TV box 60-100 ms a
+        /// frame).</summary>
+        struct Walk
+        {
+            readonly IReadOnlyList<Vector2> _pts;
+            readonly float _total;
+            float _walked;
+            int _i;
+
+            public Walk(IReadOnlyList<Vector2> pts)
+            {
+                _pts = pts;
+                _total = Length(pts);
+                _walked = 0f;
+                _i = 1;
+            }
+
+            public Vector2 To(float s)
+            {
+                if (_total <= 0f) return _pts[0];
+                float want = Mathf.Clamp01(s) * _total;
+                for (; _i < _pts.Count; _i++)
+                {
+                    float seg = Vector2.Distance(_pts[_i - 1], _pts[_i]);
+                    if (_walked + seg >= want && seg > 0f) return Vector2.Lerp(_pts[_i - 1], _pts[_i], (want - _walked) / seg);
+                    _walked += seg;
+                }
+                return _pts[_pts.Count - 1];
             }
         }
 
@@ -512,6 +545,129 @@ namespace MoveIt.Games.Paint
                 i = j;
             }
             return output;
+        }
+
+        /// <summary>
+        /// The camera's samples of a finished stroke (30 a second, each with the pose model's noise: 1-3 % of a torso length, now and then a jump) as a hand's
+        /// way, <see cref="EvenRate"/> points a second, which is what <see cref="Shape"/> cleans: at every moment a line laid through the samples before and after
+        /// it (weighted by a bell of <paramref name="sigma"/> seconds; the ones far from it count less, then not at all). The stroke is finished, so looking both
+        /// ways costs no time. (2026-12-24, simulated hands with that noise: circles of 110 px found again 76 % of the time, triangles 86 %, lines 100 %; raw none, from the
+        /// brush shown as before 46, 50 and 60 %. A wider bell rounds squares and zigzags off.)
+        /// </summary>
+        public static List<Vector2> Even(IReadOnlyList<Vector2> points, IReadOnlyList<float> times, float unit, float sigma = EvenSigma, List<Vector2> output = null)
+        {
+            var o = output ?? new List<Vector2>();
+            o.Clear();
+            int n = points.Count;
+            if (n < 4 || times[n - 1] - times[0] < 0.1f)
+            {
+                for (int i = 0; i < n; i++) o.Add(points[i]);
+                return o;
+            }
+            float t0 = times[0], t1 = times[n - 1];
+            int count = Math.Max(2, Mathf.CeilToInt((t1 - t0) * EvenRate));
+            var weights = new float[n];
+            for (int i = 0; i < n; i++) weights[i] = 1f;
+            for (int round = 0; round < 2; round++)   // how far each sample lies from the line through its neighbours
+                for (int i = 0; i < n; i++)
+                {
+                    float d = Vector2.Distance(points[i], Local(points, times, weights, times[i], sigma * 1.5f, i)) / (SpikeDistance * 1.6f * unit);
+                    weights[i] = d >= 1f ? 0f : (1f - d * d) * (1f - d * d);
+                }
+            weights[0] = Mathf.Max(weights[0], 0.5f);
+            weights[n - 1] = Mathf.Max(weights[n - 1], 0.5f);
+            for (int k = 0; k <= count; k++) o.Add(Local(points, times, weights, Mathf.Lerp(t0, t1, k / (float)count), sigma, -1));
+            Settle(o, unit, arriving: true);
+            o.Reverse();
+            Settle(o, unit, arriving: false);
+            o.Reverse();
+            return o;
+        }
+
+        public const float EvenRate = 60f, EvenSigma = 0.04f;
+
+        /// <summary>A hand stands while it stays this close (torso lengths) for this long (seconds); samples in a row (<see cref="EvenRate"/>) may lie further off, up to twice that.</summary>
+        const float StillRadius = 0.05f, StillSeconds = 0.18f;
+        const int Excursion = 5;
+        /// <summary>To drop what came before a stop takes a surer one: this long (seconds), its two halves no further apart than this. A slow, noisy start looks like a stop for a
+        /// moment (without this one stroke in 60 lost up to 120 px of its beginning; a drift of 0.04 lets that back in).</summary>
+        const float ArrivedSeconds = 0.22f, StillDrift = 0.03f;
+
+        /// <summary>
+        /// A hand that stood still for a moment before it drew (or after): that is one point, not a knot of noise (a line got a hook from it).
+        /// <paramref name="arriving"/>: it may also have come to that stop in the stroke's first moment, the last of its way in; that goes too.
+        /// </summary>
+        static void Settle(List<Vector2> o, float unit, bool arriving)
+        {
+            int last = arriving ? Mathf.Min((int)(StrokeRecorder.ArrivingSeconds * EvenRate), o.Count - 2) : 0;
+            for (int from = 0; from <= last; from++)
+            {
+                Vector2 sum = o[from];
+                int stayed = from + 1;   // up to where it stood
+                for (int k = stayed; k < o.Count && k - stayed <= Excursion; k++)
+                {
+                    float d = Vector2.Distance(o[k], sum / (stayed - from));
+                    if (d > 2f * StillRadius * unit) break;
+                    if (d > StillRadius * unit) continue;   // (off for a moment: it still stands if it comes back)
+                    for (int m = stayed; m <= k; m++) sum += o[m];
+                    stayed = k + 1;
+                }
+                int n = stayed - from;
+                if (n < (from > 0 ? ArrivedSeconds : StillSeconds) * EvenRate || stayed >= o.Count) continue;
+                if (from > 0 && Drift(o, from, stayed) > StillDrift * unit) continue;
+                o.RemoveRange(0, stayed - 1);
+                o[0] = sum / n;
+                return;
+            }
+        }
+
+        /// <summary>How far apart the middles of the first and the second half of these points lie.</summary>
+        static float Drift(List<Vector2> o, int from, int to)
+        {
+            int half = (to - from) / 2;
+            Vector2 a = Vector2.zero, b = Vector2.zero;
+            for (int i = 0; i < half; i++)
+            {
+                a += o[from + i];
+                b += o[to - 1 - i];
+            }
+            return Vector2.Distance(a, b) / half;
+        }
+
+        /// <summary>A line through the samples round a moment (weighted least squares), at that moment; without sample <paramref name="skip"/>.</summary>
+        static Vector2 Local(IReadOnlyList<Vector2> p, IReadOnlyList<float> t, float[] w, float at, float sigma, int skip)
+        {
+            int n = p.Count, lo = 0, hi = n - 1;
+            while (hi - lo > 1)
+            {
+                int m = (lo + hi) / 2;
+                if (t[m] <= at) lo = m;
+                else hi = m;
+            }
+            float s0 = 0f, s1 = 0f, s2 = 0f;
+            Vector2 a = Vector2.zero, b = Vector2.zero;
+            int seen = 0;
+            for (int way = 0; way < 2; way++)
+                for (int i = way == 0 ? lo : lo + 1; i >= 0 && i < n; i += way == 0 ? -1 : 1)
+                {
+                    float d = t[i] - at;
+                    if (Mathf.Abs(d) > 3f * sigma) break;
+                    if (i == skip || w[i] <= 0f) continue;
+                    float k = w[i] * Mathf.Exp(-0.5f * d * d / (sigma * sigma));
+                    s0 += k;
+                    s1 += k * d;
+                    s2 += k * d * d;
+                    a += p[i] * k;
+                    b += p[i] * (k * d);
+                    seen++;
+                }
+            float det = s0 * s2 - s1 * s1;
+            if (seen >= 3 && s0 > 0.15f && det > 1e-3f * s0 * s0 * sigma * sigma) return (a * s2 - b * s1) / det;
+            // too few round it (the camera didn't see the hand for a moment): straight across
+            while (lo > 0 && (lo == skip || w[lo] <= 0f)) lo--;
+            while (hi < n - 1 && (hi == skip || w[hi] <= 0f)) hi++;
+            float span = t[hi] - t[lo];
+            return span <= 1e-5f ? p[lo] : Vector2.Lerp(p[lo], p[hi], (at - t[lo]) / span);
         }
 
         /// <summary>

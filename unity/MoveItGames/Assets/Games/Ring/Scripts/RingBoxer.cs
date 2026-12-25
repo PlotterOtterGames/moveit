@@ -1,24 +1,23 @@
 using UnityEngine;
-using UnityEngine.Rendering;
 
 namespace MoveIt.Games.Ring
 {
     /// <summary>How a boxer stands when nobody boxes: before the bout, and after it.</summary>
-    public enum RingPose { Ready, Won, Lost }
+    public enum RingPose { Ready, Won, Lost, Touch }
 
     /// <summary>
-    /// One boxer as it's drawn, built as Wii Sports' are (2026-12-17; the pieces: art/ring/boxers.py): a big head with a painted
-    /// face and hair, a cone of a body, flared shorts, thin legs that step after it, and two floating gloves: where the rules say
-    /// they are (<see cref="RingStage"/>), and what the rules don't know: the gloves pointing along the forearm they'd be on,
-    /// drawn out as they fly and flattened on what they hit, the head turning away from a punch, the face that shows it, the fall.
-    /// The person's own is see-through (Wii's) and turns solid for a moment when it's hit; its gloves are always solid.
+    /// How one boxer stands, moves and is hurt (2026-12-17; its looks since 2026-12-25: <see cref="RingFigure"/>, art/boks/boxers.blend): a big
+    /// head with a painted face, a small body, short legs that step after it, no arms, and two floating gloves: where the rules say they are
+    /// (<see cref="RingStage"/>), and what the rules don't know: the gloves pointing along the forearm they'd be on, drawn out as they fly and
+    /// flattened on what they hit, the head turning away from a punch, the face that shows it, the fall. A person's own is see-through for
+    /// them and turns solid for a moment when it's hit; its gloves are always solid.
     /// </summary>
     public sealed class RingBoxer
     {
         sealed class GloveView
         {
-            public Transform T;
             public int Side;
+            public Vector3 At, Scale = Vector3.one;
             public Quaternion Rot = Quaternion.identity;
             public bool Posed;
             public float Squash, SquashAge = 9f;
@@ -28,26 +27,18 @@ namespace MoveIt.Games.Ring
 
         sealed class Leg
         {
-            public Transform Thigh, Shin, Shoe;
-            public int Side;
+            public int Side, First;
             public Vector3 Foot, From, To;
             public float Step = 1f;
         }
 
         readonly int _index;
-        readonly RingArt _art;
-        readonly Transform _root, _head, _hair, _torso, _hips;
-        readonly MeshFilter _hairMesh;
-        readonly GloveView[] _gloves = new GloveView[2];
-        readonly Leg[] _legs = new Leg[2];
-        readonly Material _skin, _face, _hairStuff, _shorts, _white, _glove;
-        readonly Renderer[] _body;
-        readonly Material[][] _asGhost, _asSolid;
-        readonly Material[] _ghosts;
+        readonly RingFigure _figure;
+        readonly GloveView[] _gloves = { new GloveView { Side = -1 }, new GloveView { Side = 1 } };
+        readonly Leg[] _legs = { new Leg { Side = -1, First = RingFigure.LeftLeg }, new Leg { Side = 1, First = RingFigure.RightLeg } };
         bool _ghost;
-        float _alpha = -1f;
-        RingLook _look;
-        RingFace _faceNow = (RingFace)(-1);
+        float _most = RingFeel.SolidAlpha;
+        RingFace _faceNow;
 
         // the fall
         bool _down;
@@ -58,17 +49,19 @@ namespace MoveIt.Games.Ring
 
         // a hit on it
         Vector3 _turn, _turnTo;
-        float _turnHold, _hurt, _solid, _headSquash, _blinkAt = 2f, _clock, _stride;
+        float _turnHold, _hurt, _solid, _headSquash, _blinkAt = 2f, _clock;
 
-        /// <summary>The see-through boxer's share of itself (Wii's: the other shows clearly through its head).</summary>
-        public const float GhostAlpha = 0.26f;
+        /// <summary>How solid one's own boxer is, and how much more at its edge.</summary>
+        public const float GhostAlpha = 0.15f, GhostEdge = 0.55f;
         /// <summary>Its head, drawn: half its width.</summary>
         public const float HeadRadius = 0.235f;
 
         /// <summary>Where its head is drawn (world), and how fast it moves (m/s, its own time).</summary>
-        public Vector3 HeadAt => _head.position;
+        public Vector3 HeadAt { get; private set; }
         public float HeadSpeed { get; private set; }
         Vector3 _headLast;
+        /// <summary>The middle of its body over the floor.</summary>
+        public Vector3 HipsAt { get; private set; }
         /// <summary>It hit the mat this frame.</summary>
         public bool LandsNow { get; private set; }
         /// <summary>Its face shows a hit.</summary>
@@ -76,131 +69,41 @@ namespace MoveIt.Games.Ring
         /// <summary>How far its head is turned from looking ahead (degrees; tests).</summary>
         public float HeadTurned => Quaternion.Angle(Quaternion.identity, Quaternion.Euler(_turn));
         public RingFace Face => _faceNow;
+        public string Name => _figure.Name;
+        public Color GloveColour { get; private set; }
 
-        public Vector3 GloveAt(int side) => _gloves[side < 0 ? 0 : 1].T.position;
-        /// <summary>The middle of its body over the floor.</summary>
-        public Vector3 HipsAt => _hips.position;
+        public Vector3 GloveAt(int side) => _figure.World(_gloves[side < 0 ? 0 : 1].At);
 
-        public RingBoxer(int index, string name, RingArt art, RingLook look)
+        public RingBoxer(int index, RingArt art)
         {
             _index = index;
-            _art = art;
-            _root = new GameObject(name).transform;
-            _skin = Stuff(art.shine, RingStuff.Skin);
-            _face = Stuff(art.face, RingStuff.Skin);
-            _hairStuff = Stuff(art.shine, RingStuff.Hair);
-            _shorts = Stuff(art.shine, RingStuff.Cloth);
-            _white = Stuff(art.shine, RingStuff.Cloth);
-            _glove = Stuff(art.shine, RingStuff.Leather);
-            _glove.SetColor(BaseColor, index == 0 ? RingLook.YourGlove : RingLook.TheirGlove);
-
-            _torso = Part("Torso", _skin);
-            _head = Part("Head", _face);
-            _hair = Part("Hair_Short", _hairStuff);
-            _hairMesh = _hair.GetComponent<MeshFilter>();
-            _hair.SetParent(_head, false);
-            _hips = Part("Hips", _shorts);
-            for (int i = 0; i < 2; i++)
-            {
-                int side = i == 0 ? -1 : 1;
-                string of = side < 0 ? "_L" : "_R";
-                _legs[i] = new Leg { Side = side, Thigh = Part("Thigh" + of, _shorts), Shin = Part("Shin", _white), Shoe = Part("Shoe", _white) };
-                _gloves[i] = new GloveView { Side = side, T = Part("Glove" + of, _glove) };
-                _legs[i].Foot = StanceOf(side);
-            }
-            _body = new[]
-            {
-                R(_torso), R(_head), R(_hair), R(_hips), R(_legs[0].Thigh), R(_legs[0].Shin), R(_legs[0].Shoe), R(_legs[1].Thigh), R(_legs[1].Shin), R(_legs[1].Shoe),
-            };
-            _asSolid = new Material[_body.Length][];
-            for (int i = 0; i < _body.Length; i++) _asSolid[i] = new[] { _body[i].sharedMaterial };
-            if (index == 0)
-            {
-                // the same stuffs, see-through: first only its depth, then its nearest side once
-                _ghosts = new Material[5];
-                var of = new[] { _skin, _face, _hairStuff, _shorts, _white };
-                for (int i = 0; i < of.Length; i++)
-                {
-                    var from = of[i] == _face ? art.ghostFace : art.ghost;
-                    _ghosts[i] = new Material(from) { hideFlags = HideFlags.DontSave };
-                    _ghosts[i].SetVector(DarkId, of[i].GetVector(DarkId));
-                    var shine = of[i].GetVector(ShineId);
-                    shine.x *= 0.8f;
-                    shine.z = 0.10f;  // its edge shows a little: the only thing the solid ones don't have
-                    _ghosts[i].SetVector(ShineId, shine);
-                }
-                _asGhost = new Material[_body.Length][];
-                for (int i = 0; i < _body.Length; i++)
-                    _asGhost[i] = new[] { art.depth, _ghosts[System.Array.IndexOf(of, _body[i].sharedMaterial)] };
-            }
-            Look(look);
-            SeeThrough(index == 0);
+            _figure = new RingFigure(index, art);
+            Reset();
         }
 
-        static Renderer R(Transform t) => t.GetComponent<Renderer>();
-
-        static readonly int BaseColor = Shader.PropertyToID("_BaseColor"), DarkId = Shader.PropertyToID("_Dark"), ShineId = Shader.PropertyToID("_Shine"), TileId = Shader.PropertyToID("_Tile");
-
-        public static Material Stuff(Material template, in RingStuff stuff)
+        /// <summary>Somebody else from now on (a name of boxers.blend).</summary>
+        public void Be(string name)
         {
-            var m = new Material(template) { hideFlags = HideFlags.DontSave };
-            m.SetVector(DarkId, stuff.Dark);
-            m.SetVector(ShineId, stuff.Shine);
-            return m;
-        }
-
-        Transform Part(string piece, Material material)
-        {
-            var go = new GameObject(piece);
-            go.AddComponent<MeshFilter>().sharedMesh = RingArt.Piece(_art.boxers, piece);
-            var r = go.AddComponent<MeshRenderer>();
-            r.sharedMaterial = material;
-            r.shadowCastingMode = ShadowCastingMode.Off;
-            r.receiveShadows = false;
-            r.lightProbeUsage = LightProbeUsage.Off;
-            r.reflectionProbeUsage = ReflectionProbeUsage.Off;
-            go.transform.SetParent(_root, false);
-            return go.transform;
-        }
-
-        /// <summary>Somebody else from now on.</summary>
-        public void Look(RingLook look)
-        {
-            _look = look;
-            _hairMesh.sharedMesh = RingArt.Piece(_art.boxers, look.Hair);
-            _skin.SetColor(BaseColor, look.Skin);
-            _face.SetColor(BaseColor, look.Skin);
-            _hairStuff.SetColor(BaseColor, look.HairColour);
-            _shorts.SetColor(BaseColor, look.Shorts);
-            _faceNow = (RingFace)(-1);
-            Show(RingFace.Looking);
-            _alpha = -1f;
+            _figure.Be(name);
+            GloveColour = RingLooks.Gloves(name);
         }
 
         void Show(RingFace face)
         {
-            if (face == _faceNow) return;
             _faceNow = face;
-            const float w = 1f / RingLook.FaceColumns, h = 1f / RingLook.FaceRows;
-            var tile = new Vector4(w, h, (int)face * w, 1f - (_look.Row + 1) * h);
-            _face.SetVector(TileId, tile);
-            if (_ghosts != null) _ghosts[1].SetVector(TileId, tile);
+            _figure.Face(face);
         }
 
-        /// <summary>The person's: see-through while they box, solid for the pictures before and after.</summary>
-        public void SeeThrough(bool ghost)
+        /// <summary>A person's: see-through for their own camera while they box, solid for the pictures before and after.
+        /// <paramref name="half"/>: in half a screen it stays more see-through when it's hit (it would hide the other).</summary>
+        public void SeeThrough(bool ghost, bool half = false)
         {
-            if (_asGhost == null) ghost = false;
             _ghost = ghost;
-            for (int i = 0; i < _body.Length; i++) _body[i].sharedMaterials = ghost ? _asGhost[i] : _asSolid[i];
-            _alpha = -1f;
+            _most = half ? 0.5f : RingFeel.SolidAlpha;
+            _figure.SeeThrough(ghost);
         }
 
-        public void Destroy()
-        {
-            foreach (var m in new[] { _skin, _face, _hairStuff, _shorts, _white, _glove }) Object.Destroy(m);
-            if (_ghosts != null) foreach (var m in _ghosts) Object.Destroy(m);
-        }
+        public void Shown(bool on) => _figure.Shown(on);
 
         /// <summary>A new bout: standing, unhurt.</summary>
         public void Reset()
@@ -250,7 +153,7 @@ namespace MoveIt.Games.Ring
             HeadSpeed = own > 1e-5f ? (f.Head - _headLast).magnitude / own : 0f;
             _headLast = f.Head;
             // light on its feet (the person's own only breathes)
-            float bob = out_ ? 0f : _index == 0 ? 0.005f * Mathf.Sin(_clock * 3f) : 0.016f * Mathf.Abs(Mathf.Sin(_clock * 5.2f));
+            float bob = out_ ? 0f : f.Free ? 0.005f * Mathf.Sin(_clock * 3f) : 0.016f * Mathf.Abs(Mathf.Sin(_clock * 5.2f));
             var up = new Vector3(0f, bob, 0f);
             var head = RingStage.Own(f.Head) + up;
             var low = RingStage.Own(f.TorsoLow) + up;
@@ -259,16 +162,20 @@ namespace MoveIt.Games.Ring
             Body(head, low, -f.Turn, bout);
             foreach (var g in _gloves) Glove(f, f.Glove(g.Side), g, own, up);
             Apart(f);
-            Show(_hurt > 0f || out_ ? RingFace.Hurt : Blinks(bout) ? RingFace.Blinking : RingFace.Looking);
+            foreach (var g in _gloves) Put(g);
+            Show(out_ ? RingFace.Dizzy : _hurt > 0f ? RingFace.Hurt : f.Left.Coming || f.Right.Coming ? RingFace.Punching :
+                f.Stagger > RingFeel.DizzyFrom ? RingFace.Dizzy : Blinks(bout) ? RingFace.Blinking : RingFace.Looking);
             if (_ghost) Solid(bout);
+            _figure.Draw();
         }
+
+        void Put(GloveView g) => _figure.Set(g.Side < 0 ? RingFigure.LeftGlove : RingFigure.RightGlove, g.At, g.Rot, g.Scale);
 
         /// <summary>Standing somewhere, not boxing: <paramref name="t"/> seconds into it.</summary>
         public void Stand(RingPose pose, Vector3 at, float yaw, float t, float dt)
         {
             _clock += dt;
-            _root.position = at;
-            _root.rotation = Quaternion.Euler(0f, yaw, 0f);
+            _figure.Stands(at, Quaternion.Euler(0f, yaw, 0f));
             float breath = Mathf.Sin(_clock * 2.6f);
             var hips = new Vector3(0f, RingStage.Hips - 0.012f + 0.006f * breath, 0f);
             var head = new Vector3(0f, RingStage.Head + 0.010f * breath, 0.03f);
@@ -294,6 +201,15 @@ namespace MoveIt.Games.Ring
                     right = new Vector3(0.25f, 0.58f + 0.01f * breath, 0.10f);
                     _turn = new Vector3(24f, 6f * Mathf.Sin(t * 1.3f), 0f);
                     break;
+                case RingPose.Touch:
+                {
+                    // to the middle and the right gloves together, once, then ready
+                    float reach = Mathf.Sin(Mathf.Clamp01((t - 0.75f) / 0.7f) * Mathf.PI);
+                    right = Vector3.Lerp(right, new Vector3(0.10f, 0.98f, 0.62f), reach);
+                    head += new Vector3(0f, -0.015f, 0.05f) * reach;
+                    hips += new Vector3(0f, 0f, 0.03f) * reach;
+                    break;
+                }
             }
             _headSquash = 0f;
             Head(head);
@@ -304,11 +220,12 @@ namespace MoveIt.Games.Ring
                 var want = Fist(p, new Vector3(g.Side * 0.12f, 0.86f, 0f), g.Side, 0f, pose == RingPose.Lost ? -1f : 1f);
                 g.Rot = g.Posed ? Quaternion.Slerp(g.Rot, want, 1f - Mathf.Exp(-12f * dt)) : want;
                 g.Posed = true;
-                g.T.localPosition = p;
-                g.T.localRotation = g.Rot;
-                g.T.localScale = Vector3.one;
+                g.At = p;
+                g.Scale = Vector3.one;
+                Put(g);
             }
-            Show(pose == RingPose.Won ? RingFace.Glad : pose == RingPose.Lost || Blinks(dt) ? RingFace.Blinking : RingFace.Looking);
+            Show(pose == RingPose.Won ? RingFace.Glad : pose == RingPose.Lost ? RingFace.Sorry : Blinks(dt) ? RingFace.Blinking : RingFace.Looking);
+            _figure.Draw();
         }
 
         bool Blinks(float dt)
@@ -338,8 +255,8 @@ namespace MoveIt.Games.Ring
             var target = down ? Quaternion.Euler(_index == 0 ? -15f : 15f, 0f, -_fallSide * 80f) : Quaternion.identity;
             _tilt = Quaternion.Slerp(_tilt, target, ease);
             // (its feet slide out from under it: it comes to lie about where it stood)
-            _root.position = RingStage.Place(_index, Vector3.zero) + _fallWay * _fallen + new Vector3(-_fallSide * 0.5f, 0.12f, 0f) * _fallen;
-            _root.rotation = _tilt * Quaternion.Euler(0f, _index == 0 ? 0f : 180f, 0f);
+            _figure.Stands(RingStage.Place(_index, Vector3.zero) + _fallWay * _fallen + new Vector3(-_fallSide * 0.5f, 0.12f, 0f) * _fallen,
+                _tilt * Quaternion.Euler(0f, _index == 0 ? 0f : 180f, 0f));
         }
 
         void Turned(float dt)
@@ -356,9 +273,9 @@ namespace MoveIt.Games.Ring
             // it turns about its neck, not its middle
             var turn = Quaternion.Euler(_turn);
             var neck = new Vector3(0f, -RingStage.HeadLow * 0.8f, 0f);
-            _head.localPosition = at + neck - turn * neck;
-            _head.localRotation = turn;
-            _head.localScale = new Vector3(1f + _headSquash * 0.4f, 1f + _headSquash * 0.3f, 1f - _headSquash) * RingStage.HeadSize;
+            var p = at + neck - turn * neck;
+            _figure.Set(RingFigure.Head, p, turn, new Vector3(1f + _headSquash * 0.4f, 1f + _headSquash * 0.3f, 1f - _headSquash));
+            HeadAt = _figure.World(p);
         }
 
         /// <summary>The body between its hips and its head, and the legs under it.</summary>
@@ -369,12 +286,10 @@ namespace MoveIt.Games.Ring
             var up = neck - hips;
             float length = Mathf.Max(0.05f, up.magnitude);
             var lean = Quaternion.FromToRotation(Vector3.up, up / length);
-            _torso.localPosition = hips;
-            _torso.localRotation = lean * Quaternion.Euler(0f, turn, 0f);
-            _torso.localScale = new Vector3(1f, Mathf.Clamp(length / RingStage.TorsoLong, 0.7f, 1.6f), 1f);
+            _figure.Set(RingFigure.Body, hips, lean * Quaternion.Euler(0f, turn, 0f), new Vector3(1f, Mathf.Clamp(length / RingStage.TorsoLong, 0.7f, 1.6f), 1f));
             var half = Quaternion.Slerp(Quaternion.identity, lean, 0.45f) * Quaternion.Euler(0f, turn * 0.5f, 0f);
-            _hips.localPosition = hips;
-            _hips.localRotation = half;
+            _figure.Set(RingFigure.Hips, hips, half, Vector3.one);
+            HipsAt = _figure.World(hips);
             foreach (var l in _legs) LegOf(l, hips, half, dt, air);
         }
 
@@ -408,20 +323,18 @@ namespace MoveIt.Games.Ring
             float along = (a * a - b * b + far * far) / (2f * far), side = Mathf.Sqrt(Mathf.Max(0f, a * a - along * along));
             var ahead = Vector3.ProjectOnPlane(new Vector3(l.Side * 0.45f, 0f, 1f), line).normalized;
             var knee = hip + line * (along * d / far) + ahead * side;
-            Limb(l.Thigh, hip, knee, a);
-            Limb(l.Shin, knee, ankle, b);
-            l.Shoe.localPosition = ankle - new Vector3(0f, 0.025f, 0f);
-            l.Shoe.localRotation = Quaternion.Euler(-60f * lift, l.Side * (l.Side < 0 ? 8f : 24f), 0f);
+            Limb(l.First, hip, knee, a);
+            Limb(l.First + 1, knee, ankle, b);
+            _figure.Set(l.First + 2, ankle - new Vector3(0f, 0.025f, 0f), Quaternion.Euler(-60f * lift, l.Side * (l.Side < 0 ? 8f : 24f), 0f), Vector3.one);
         }
 
         /// <summary>A leg's piece hangs down from its joint: from there to the next, its front ahead.</summary>
-        static void Limb(Transform t, Vector3 from, Vector3 to, float length)
+        void Limb(int joint, Vector3 from, Vector3 to, float length)
         {
             var d = to - from;
             float m = Mathf.Max(1e-3f, d.magnitude);
-            t.localPosition = from;
-            t.localRotation = Quaternion.LookRotation(Vector3.ProjectOnPlane(Mathf.Abs(d.z) > 0.95f * m ? Vector3.up : Vector3.forward, d), -d / m);
-            t.localScale = new Vector3(1f, m / length, 1f);
+            _figure.Set(joint, from, Quaternion.LookRotation(Vector3.ProjectOnPlane(Mathf.Abs(d.z) > 0.95f * m ? Vector3.up : Vector3.forward, d), -d / m),
+                new Vector3(1f, m / length, 1f));
         }
 
         /// <summary>The way a fist at <paramref name="at"/> points: along the forearm, the elbow below and outside the line from
@@ -467,46 +380,36 @@ namespace MoveIt.Games.Ring
             float squash = v.Squash * Mathf.Exp(-v.SquashAge / RingFeel.SquashFades) * Mathf.Cos(v.SquashAge * RingFeel.SquashSwing);
             float longer = Mathf.Min(RingFeel.MostStretch, Mathf.Max(0f, v.Fast - RingFeel.TrailFrom) * RingFeel.Stretch) - squash;
             float wide = 1f - longer * 0.45f;
-            v.T.localScale = new Vector3(wide, wide, 1f + longer);
-            v.T.localRotation = v.Rot;
-            v.T.localPosition = RingStage.Own(at) + up;
+            v.Scale = new Vector3(wide, wide, 1f + longer);
+            v.At = RingStage.Own(at) + up;
         }
 
         /// <summary>Two gloves held close are as thick as they're drawn, not as the rules have them: side by side they touch, not one
         /// inside the other; and the computer's are held a little lower than the rules say, so that its eyes look over them.</summary>
         void Apart(Fighter f)
         {
-            Transform l = _gloves[0].T, r = _gloves[1].T;
-            if (_index == 1)
+            GloveView l = _gloves[0], r = _gloves[1];
+            if (!f.Free)
                 foreach (var g in _gloves)
                 {
-                    var of = f.Glove(g.Side);
-                    g.Low = Mathf.MoveTowards(g.Low, of.Punching ? 0f : Mathf.InverseLerp(0.95f, 1.12f, g.T.localPosition.y), 0.12f);
-                    g.T.localPosition += Vector3.down * (0.10f * g.Low);
+                    g.Low = Mathf.MoveTowards(g.Low, f.Glove(g.Side).Punching ? 0f : Mathf.InverseLerp(0.95f, 1.12f, g.At.y), 0.12f);
+                    g.At += Vector3.down * (0.10f * g.Low);
                 }
             if (f.Left.Punching || f.Right.Punching) return;
-            var d = r.localPosition - l.localPosition;
+            var d = r.At - l.At;
             float close = Mathf.Clamp01(1.6f - Mathf.Abs(d.y) / 0.16f) * Mathf.Clamp01(1.6f - Mathf.Abs(d.z) / 0.16f);
             float push = Mathf.Max(0f, 0.30f - d.x) * 0.5f * close;
-            l.localPosition += Vector3.left * push;
-            r.localPosition += Vector3.right * push;
+            l.At += Vector3.left * push;
+            r.At += Vector3.right * push;
         }
 
         /// <summary>See-through, solid for a moment when it's hit.</summary>
         void Solid(float dt)
         {
             _solid = Mathf.Max(0f, _solid - dt);
-            float a = Mathf.Lerp(GhostAlpha, RingFeel.SolidAlpha, Mathf.Clamp01(_solid / RingFeel.SolidFades));
-            if (_down) a = 1f;  // lying there, it's nobody's window
-            if (Mathf.Abs(a - _alpha) < 0.004f) return;
-            _alpha = a;
-            var colours = new[] { _look.Skin, _look.Skin, _look.HairColour, _look.Shorts, Color.white };
-            for (int i = 0; i < _ghosts.Length; i++)
-            {
-                var c = colours[i];
-                c.a = a;
-                _ghosts[i].SetColor(BaseColor, c);
-            }
+            float much = Mathf.Clamp01(_solid / RingFeel.SolidFades);
+            if (_down) much = 1f;  // lying there, it's nobody's window
+            _figure.Solid(Mathf.Lerp(GhostAlpha, _down ? 1f : _most, much), GhostEdge);
         }
     }
 }

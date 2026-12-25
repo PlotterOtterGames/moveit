@@ -3,450 +3,677 @@ using UnityEngine;
 namespace MoveIt.Games.Volley
 {
     /// <summary>
-    /// A volleyball toy: one of Tundu's chibis (<see cref="Chibi"/>, dressed by <see cref="VolleyLooks"/>) animated from
-    /// its <see cref="VolleyPlayer"/> every frame, posed in code like Tenis!'s: running with banked turns, the ready stance
-    /// on bent knees, getting ready for the coming ball (<see cref="VolleyPlayer.Expect"/>: the arms together low and a
-    /// crouch for a bump, the arms up beside the head for a set, the run-up and a big cartoon jump timed so its top is
-    /// when the set comes down for a spike), then the touch itself as the rules make it (<see cref="VolleyPlayer.Touches"/>:
-    /// the bump's lift, the set's push up, the spike's arm swinging through the ball, the jump serve), a dive for a ball
-    /// out of reach or a dig, a cheer or a sulk between points. Its local +z faces the net, +x is its right; the root is at
-    /// its feet. The player's toys hit with the hand the player hit with (the screen is a mirror).
+    /// One of the four as they play: their <see cref="VolleyFigure"/> posed every frame from the rules' <see cref="VolleyPlayer"/>. Everything is made round the ball: whoever
+    /// plays it is there with their feet and has their arms at it at the very moment (<see cref="Contact"/>), whatever they did before. The forearms make a plank for a dig, the
+    /// fingers push a set, an attack is a run-up, a jump with the body drawn like a bow and a swing through the ball; blocks, dives with sand in the face, and between points joy
+    /// (never the same twice in a row) or none. The player's own arms move the arms of whoever they play (<see cref="VolleyArms"/>).
     /// </summary>
-    public sealed class VolleyPlayerView : MonoBehaviour
+    public sealed class VolleyPlayerView
     {
-        /// <summary>The chibi's size (its art is 1.52 m tall). The rules' heights (<see cref="VolleyMatch.SetHeight"/>, the
-        /// net) are for this.</summary>
-        public const float Scale = 1f;
-        /// <summary>Half the jump's time in the air (s), and a jump's top above the ground for a ball met at a height: the
-        /// mitten, up and forward at the top of the jump, reaches the ball.</summary>
-        const float JumpHalf = 0.38f, Reach = 1.2f;
-        /// <summary>A block: a quicker, lower jump at the net with both arms straight up (s, m).</summary>
-        const float BlockHalf = 0.3f, BlockJump = 0.45f;
-        /// <summary>A tip's jump is this much of a smash's (the tell: a little hop, the hand forward).</summary>
-        const float TipJump = 0.5f;
-        /// <summary>How fast the arms turn outside a touch (degrees a second).</summary>
-        const float MaxTurn = 720f;
+        /// <summary>Half an attack's time in the air (s); half a block's.</summary>
+        const float JumpHalf = 0.38f, BlockHalf = 0.30f;
+        /// <summary>A ball at this height is struck standing with an arm straight up.</summary>
+        const float Reach = 1.46f;
 
-        Transform _model;
-        Chibi _chibi;
+        public readonly VolleyFigure Figure;
         VolleyPlayer _player;
         int _lastTouches = -1;
         Touch _touch = Touch.None;
-        double _touchTime = -10, _jumpApex = -10;
-        float _jump;
-        Vector3 _touchPoint;
-        bool _touchRight = true;
-        float _touchPower;
-        readonly Vector3[] _arm = { V(-0.3f, -0.75f, 0.55f), V(0.3f, -0.75f, 0.55f) };
-        float _height, _lean, _bank, _tilt, _thigh, _knee, _t, _stride, _headYaw, _headPitch, _grinUntil;
-        Vector3 _lastPosition;
+        float _since = 10f;             // real seconds since its last touch: a held moment doesn't hold the arm
+        Vector3 _ballAt;                // where that was, as drawn
+        bool _rightHand = true;
+        float _jump, _moodFor, _glad, _strain, _mine;
+        double _apex = -10, _touchTime = -10;
+        int _moods;
+        PlayerPose _pose;
+        bool _posed;
+        Vector3 _nudge, _last, _run;
+        float _back;                    // how fast it runs back to its place for the next point
+        float _yaw;
 
-        /// <summary>Where its feet are (world; above the sand while it jumps) and the top of its head (for its shadow).</summary>
-        public Vector3 FeetWorld => _model.position;
-        public Vector3 HeadWorld => _model.TransformPoint(new Vector3(0f, 1.5f * Scale, 0f));
-        public Chibi Character => _chibi;
-        /// <summary>What the head turns toward (the ball), or null.</summary>
-        public Vector3? LookAt { get; set; }
-        /// <summary>A jump is under way (tests, the shadow).</summary>
+        /// <summary>Under its feet, as drawn (y: how far off the sand).</summary>
+        public Vector3 Feet { get; private set; }
         public float JumpHeight { get; private set; }
+        /// <summary>Just now it left the sand, came down on it, dived along it (for the sand and the sounds).</summary>
+        public bool TookOff { get; private set; }
+        public bool Landed { get; private set; }
+        public bool Slid { get; private set; }
+        /// <summary>Two hands met in the air this frame, and where.</summary>
+        public Vector3? Clapped { get; private set; }
+        public bool Low { get => Figure.Low; set => Figure.Low = value; }
 
-        /// <summary>The chibi drawn in low detail (a third of the triangles), for a toy small on the screen.</summary>
-        public bool Low
+        public VolleyPlayerView(VolleyKit kit, PlayerLook who, Transform parent) { Figure = new VolleyFigure(kit, who, parent); }
+        public void Destroy() => Figure.Destroy();
+
+        /// <summary>What the player has to do with it this frame.</summary>
+        public struct Around
         {
-            get => _chibi != null && _chibi.Low;
-            set { if (_chibi != null) _chibi.Low = value; }
+            /// <summary>The ball as drawn; the server holds it.</summary>
+            public Vector3 Ball;
+            public bool Rally;
+            /// <summary>The one who plays it moves its arms (null: nobody, or not now).</summary>
+            public VolleyArms Arms;
+            public VolleyPlayerView Mate;
+            /// <summary>It is over for good: the winners go on being glad.</summary>
+            public bool Won;
+            /// <summary>The camera is behind it: glad, it turns round.</summary>
+            public bool Behind;
+            /// <summary>For a picture it stands here (as drawn), not at its place in the match.</summary>
+            public Vector3? Stands;
         }
 
-        public static VolleyPlayerView Create(string name, ChibiLook look)
+        static Vector3 V(float x, float y, float z) => new Vector3(x, y, z);
+        static float Smooth(float a, float b, float x) { float t = Mathf.Clamp01((x - a) / (b - a)); return t * t * (3f - 2f * t); }
+
+        /// <summary>It's elsewhere at once (the picture cuts).</summary>
+        public void Cut() { _player = null; }
+        /// <summary>Where it holds the ball before a serve.</summary>
+        public Vector3 Holds => _last + Quaternion.Euler(0f, _yaw, 0f) * Held;
+        static readonly Vector3 Held = new Vector3(0.02f, 0.84f, 0.27f);
+
+        public void Flash(float much) => Figure.Flash(much);
+
+        public void Animate(VolleyPlayer p, double now, float dt, in Around a)
         {
-            var go = new GameObject(name);
-            var v = go.AddComponent<VolleyPlayerView>();
-            v._model = new GameObject("Model").transform;
-            v._model.SetParent(go.transform, false);
-            v._chibi = Chibi.Create("Chibi", look, v._model);
-            v._chibi.transform.localScale = Vector3.one * Scale;
-            v._lastPosition = go.transform.position;
-            return v;
-        }
-
-        /// <summary>A flash over the toy and a grin for a moment (a touch).</summary>
-        public void Flash(Color color, float amount = 1f)
-        {
-            if (_chibi != null) _chibi.Flash(color, amount * 0.6f);
-            _grinUntil = Time.time + 0.8f;
-        }
-
-        static Vector3 V(float x, float y, float z) => new Vector3(x, y, z).normalized;
-
-        // the computer's hitter's look as it comes in (its right arm hits): a smash's arm drawn back high, a tip's hand
-        // forward and up
-        static readonly Vector3 SmashArm = V(0.3f, 0.6f, -0.75f), SmashOther = V(-0.3f, 0.55f, 0.78f);
-        static readonly Vector3 TipArm = V(0.15f, 0.72f, 0.68f), TipOther = V(-0.3f, 0.2f, 0.93f);
-
-        /// <summary>Called by the game every frame with the rules' toy and the match clock; <paramref name="rally"/>: the
-        /// ball is in play (the ready stance), else the toy stands at ease.</summary>
-        public void Animate(VolleyPlayer p, double now, float dt, bool rally)
-        {
-            _t += dt;
-            var world = p.World;
-            var velocity = dt > 0f ? (world - _lastPosition) / dt : Vector3.zero;
-            if (velocity.sqrMagnitude > 900f) velocity = Vector3.zero;   // a jump to a new place between points
-            _lastPosition = world;
-            transform.SetPositionAndRotation(world, Quaternion.Euler(0f, p.Team == 0 ? 0f : 180f, 0f));
-            var local = transform.InverseTransformDirection(velocity);
-            float speed = new Vector2(local.x, local.z).magnitude;
-            float ease = 1f - Mathf.Exp(-10f * dt);
-
+            _since += dt;
+            _glad -= dt;
+            _strain -= dt;
+            Clapped = null;
+            float face = p.Team == 0 ? 0f : 180f;
+            var stand = a.Stands ?? VolleyStage.At(p.Position);
             if (p != _player)
             {
-                // a new match (the toys stay): its clock starts again
+                // a new match: its clock starts again
                 _player = p;
                 _lastTouches = p.Touches;
-                _touchTime = _jumpApex = -10;
+                _apex = _touchTime = -10;
                 _touch = Touch.None;
+                _since = 10f;
+                _nudge = Vector3.zero;
+                _back = 0f;
+                _yaw = face;
+                _posed = false;
+                _last = stand;
             }
-            if (p.Touches != _lastTouches)
+            var jump = _last - stand;
+            if ((jump - _nudge).sqrMagnitude > 0.8f * 0.8f && dt > 0f)
             {
-                _lastTouches = p.Touches;
-                _touch = p.TouchKind;
-                _touchTime = p.TouchTime;
-                _touchPoint = p.TouchPoint;
-                _touchRight = p.TouchRight;
-                _touchPower = p.TouchPower;
-                _grinUntil = Time.time + 0.8f;
-                if (_touch == Touch.Serve)
-                {
-                    // a little jump serve, its top at the hit
-                    _jumpApex = now + 0.06;
-                    _jump = Mathf.Clamp(_touchPoint.y - Reach, 0.15f, 0.6f) * Scale;
-                }
-                else if (_touch is Touch.Spike or Touch.Push && Mathf.Abs((float)(now - _jumpApex)) > JumpHalf)
-                {
-                    // a hit with no run-up jump under way (a push at the second touch, a late one): a hop with it
-                    _jumpApex = now + 0.08;
-                    _jump = Mathf.Clamp(_touchPoint.y - Reach, 0.1f, 0.5f) * Scale;
-                }
+                // everybody to their places for the next point: they run there
+                _nudge = V(jump.x, 0f, jump.z);
+                _back = Mathf.Clamp(_nudge.magnitude / 0.80f, 3.2f, 8.5f);
+                _since = 10f;
             }
-            // the run-up: a jump timed so its top is when the ball arrives, as high as it comes down (its height set at
-            // take-off: a tip that shows itself in the air keeps the big jump it started as a smash)
-            bool tipLook = p.Attack == Attack.Tip && now >= p.TellAt;
+            if (p.Touches != _lastTouches) Touched(p, now);
+
+            var toOwn = Quaternion.Inverse(Quaternion.Euler(0f, face, 0f));
+            float until = (float)(p.ExpectTime - now);
+            bool tip = p.Attack == Attack.Tip && now >= p.TellAt;
             if (p.Expect == Move.Hit && !p.Serving)
             {
-                _jumpApex = p.ExpectTime;
-                if (now < _jumpApex - JumpHalf) _jump = Mathf.Clamp(p.ExpectPoint.y - Reach, 0.3f, 1.3f) * Scale * (tipLook ? TipJump : 1f);
+                _apex = p.ExpectTime;
+                if (now < _apex - JumpHalf) _jump = Mathf.Clamp(p.ExpectPoint.y - Reach + 0.03f, 0.20f, 1.10f) * (tip ? 0.55f : 1f);
             }
 
-            // ---------------------------------------------------------------- the pose this frame
-            float side = _touchRight ? 1f : -1f;
-            int hitting = _touchRight ? 1 : 0;
-            Vector3 left, right;
-            float thigh, knee, lean = Mathf.Clamp(local.z * 2f, -10f, 14f), tilt = 0f, extra = 0f;
-            bool exact = false;
-            if (rally)
+            // ---- where the feet go: under the ball when it comes, on their own way otherwise
+            Vector3 want = Vector3.zero;
+            float hurry = 5f;
+            bool dives = p.DiveAt > 0 && now > p.DiveAt - 0.42 && now < p.DiveAt + 1.05;
+            if (p.Expect != Move.None && !p.Serving && until < 0.55f && !dives)
             {
-                left = V(-0.3f, -0.72f, 0.6f);
-                right = V(0.3f, -0.72f, 0.6f);
-                thigh = 22f;
-                knee = 40f;
-                extra = 0.012f * Mathf.Sin(_t * 6f);
+                var c = Contact(p.Expect == Move.Hit ? Touch.Spike : p.Expect == Move.Set ? Touch.Set : Touch.Bump, p.Controller >= 0 ? _rightHand : true);
+                want = (VolleyStage.At(p.ExpectPoint) - Quaternion.Euler(0f, face, 0f) * c - stand) * Smooth(0.55f, 0.08f, until);
+                want.y = 0f;
+                hurry = 14f;
             }
-            else
+            else if (_since < 0.32f && _touch is not (Touch.None or Touch.Shank) && !dives)
             {
-                left = V(-0.35f, -0.94f, 0.08f);
-                right = V(0.35f, -0.94f, 0.08f);
-                thigh = knee = 0f;
+                want = _ballAt - Quaternion.Euler(0f, face, 0f) * Contact(_touch, _rightHand) - stand;
+                want.y = 0f;
+                hurry = 30f;
             }
 
-            // getting ready for the coming ball
-            float until = (float)(p.ExpectTime - now);
-            if (p.Expect == Move.Bump)
+            // ---- glad or not
+            float yaw = face;
+            bool fives = false;
+            if (p.Mood != 0)
             {
-                float k = Mathf.SmoothStep(0f, 1f, 1f - until / 0.7f);
-                left = Vector3.Slerp(left, V(0.12f, -0.6f, 0.79f), k);
-                right = Vector3.Slerp(right, V(-0.12f, -0.6f, 0.79f), k);
-                thigh = Mathf.Lerp(thigh, 42f, k);
-                knee = Mathf.Lerp(knee, 80f, k);
+                if (_moodFor <= 0f) _moods++;
+                _moodFor += dt;
+                if (p.Mood > 0 && !a.Won && (_moods + p.Team) % 2 == 0 && a.Mate != null && _moodFor > 0.30f)
+                {
+                    // to each other, and a high five
+                    var other = a.Mate._last - a.Mate._nudge;
+                    var mid = (stand + other) * 0.5f;
+                    var dir = other - stand;
+                    dir.y = 0f;
+                    if (dir.magnitude is > 0.5f and < 4.6f)
+                    {
+                        fives = true;
+                        if (_moodFor < 2.1f) want = mid - dir.normalized * (_metFor > 0.7f ? 0.70f : 0.40f) - stand;     // (and a step back again)
+                        hurry = 4.2f;
+                        yaw = Quaternion.LookRotation(dir).eulerAngles.y;
+                    }
+                }
+                if (p.Mood > 0 && a.Behind && !fives && _moodFor > 0.15f + 0.12f * (p.Index % 2)) yaw = face + 180f + (p.Index % 2 == 0 ? 24f : -24f);
             }
-            else if (p.Expect == Move.Set)
+            else _moodFor = 0f;
+
+            want = Vector3.ClampMagnitude(want, fives ? 2.4f : 0.95f);
+            if (_back > 0f)
             {
-                float k = Mathf.SmoothStep(0f, 1f, 1f - until / 0.8f);
-                left = Vector3.Slerp(left, V(-0.36f, 0.86f, 0.36f), k);
-                right = Vector3.Slerp(right, V(0.36f, 0.86f, 0.36f), k);
-                thigh = Mathf.Lerp(thigh, 18f, k);
-                knee = Mathf.Lerp(knee, 34f, k);
+                _nudge = Vector3.MoveTowards(_nudge, Vector3.zero, _back * dt);
+                float left = _nudge.magnitude;
+                if (left > 0.9f) yaw = Quaternion.LookRotation(-_nudge).eulerAngles.y;
+                if (left < 0.02f || p.Expect != Move.None && !p.Serving && until < 0.4f) _back = 0f;
             }
+            else _nudge = fives || p.Mood != 0 ? Vector3.MoveTowards(_nudge, want, dt * 3.1f) : Vector3.Lerp(_nudge, want, 1f - Mathf.Exp(-hurry * dt));
+            var feet = stand + _nudge;
+            var go = dt > 0f ? (feet - _last) / dt : Vector3.zero;
+            _last = feet;
+            if (go.sqrMagnitude > 144f) go = Vector3.zero;
+            _run = Vector3.Lerp(_run, go, 1f - Mathf.Exp(-18f * dt));
+            _yaw = Mathf.MoveTowardsAngle(_yaw, yaw, dt * 540f);
+            var own = Quaternion.Inverse(Quaternion.Euler(0f, _yaw, 0f)) * _run;
+            Vector3 Own(Vector3 world) => toOwn * (world - feet);
+
+            // ---- the pose
+            float sharp = 15f;
+            float t = Time.time + p.Index * 1.7f;
+            var q = a.Rally ? Ready(t) : Easy(t);
+            // leaning into the run
+            q.Torso.x += Mathf.Clamp(own.z * 3.2f, -10f, 17f);
+            q.Torso.z += Mathf.Clamp(own.x * 2.6f, -13f, 13f);
+            if (new Vector2(own.x, own.z).magnitude > 1.4f)
+            {
+                q.Crouch = Mathf.Min(q.Crouch, 0.05f);
+                q.HandL = V(-0.17f, 0.72f, 0.16f); q.HandR = V(0.17f, 0.72f, 0.16f);
+                q.FingerL = V(0.3f, 0.35f, 1f); q.FingerR = V(-0.3f, 0.35f, 1f);
+            }
+
+            if (p.Serving && p.Expect != Move.Hit)
+            {
+                // the ball on the left hand, the other one on it
+                var b = Held;
+                q = Easy(t);
+                q.Crouch = 0.02f;
+                q.HandL = b + V(-0.05f, -0.15f, -0.03f); q.PalmL = V(0.2f, 1f, 0.2f); q.FingerL = V(0.3f, 0.05f, 1f); q.ElbowL = V(-0.5f, -1f, -0.3f);
+                q.HandR = b + V(0.17f, 0.05f, -0.09f); q.PalmR = V(-1f, -0.2f, 0.1f); q.FingerR = V(-0.35f, 0f, 1f);
+                q.Stride = 0.10f;
+            }
+            else if (p.Expect == Move.Bump) { float k = Smooth(0.75f, 0.15f, until); q = PlayerPose.Lerp(q, Dig(0f), k); }
+            else if (p.Expect == Move.Set) { float k = Smooth(0.80f, 0.25f, until); q = PlayerPose.Lerp(q, Setting(0f, Own(VolleyStage.At(p.ExpectPoint))), k); }
             else if (p.Expect == Move.Hit && p.Serving)
             {
-                // the toss is up: the tossing hand up after it, the hitting arm back
-                left = V(-0.12f, 0.9f, 0.42f);
-                right = V(0.3f, 0.72f, -0.62f);
-                thigh = 10f;
-                knee = 20f;
-            }
-            else if (p.Expect == Move.Hit && p.Attack is Attack.Smash or Attack.Tip)
-            {
-                // the computer's hitter shows its attack as it comes in: a smash with the hitting arm drawn back high, a
-                // tip with the hand forward and up (a disguised tip looks exactly like a smash until its moment; the arms
-                // turn there at their capped speed)
-                left = tipLook ? TipOther : SmashOther;
-                right = tipLook ? TipArm : SmashArm;
-            }
-            else if (p.Serving)
-            {
-                // holding the ball in front at the belly
-                left = V(0.15f, -0.5f, 0.85f);
-                right = V(-0.15f, -0.5f, 0.85f);
-                thigh = knee = 6f;
+                // it's up: the left hand after it, the right one back
+                var b = Own(a.Ball);
+                q = Cocked(b, _rightHand, 0.7f);
+                q.Crouch = 0.05f;
+                q.Stride = 0.16f;
+                sharp = 11f;
             }
 
-            // the jump: the run-up's crouch, in the air, landing on bent knees (a block: a quick hop at the net as the hitter
-            // hits, both arms straight up; its arms come up already in the crouch)
-            bool block = p.BlockAt >= 0 && now < p.BlockAt + BlockHalf + 0.3;
-            double apex = block ? p.BlockAt : _jumpApex;
-            float half = block ? BlockHalf : JumpHalf, height = block ? BlockJump * Scale : _jump;
-            var blockLeft = V(-0.16f, 0.96f, 0.24f);
-            var blockRight = V(0.16f, 0.96f, 0.24f);
-            float air = 0f;
-            float since = (float)(now - (apex - half));
-            if (block && since < -0.18f)
+            // the player's own arms, until the ball is there
+            float mine = a.Arms != null && _since > 0.34f && !dives && p.Mood == 0 && !(p.Serving && p.Expect != Move.Hit) ? a.Arms.Sure : 0f;
+            mine = _mine = Mathf.MoveTowards(_mine, mine, dt * 7f);
+            if (mine > 0f && a.Arms != null)
             {
-                // waiting at the net: the hands up, ready
-                left = blockLeft;
-                right = blockRight;
-                thigh = Mathf.Lerp(thigh, 25f, 0.5f);
-                knee = Mathf.Lerp(knee, 45f, 0.5f);
+                var m = q;
+                m.HandL = a.Arms.L; m.HandR = a.Arms.R;
+                Hands(ref m);
+                float low = Smooth(0.72f, 0.55f, Mathf.Max(m.HandL.y, m.HandR.y)) * Smooth(0.34f, 0.18f, m.HandR.x - m.HandL.x);
+                if (low > 0f) m = PlayerPose.Lerp(m, Dig(0f), low * 0.75f);
+                q = PlayerPose.Lerp(q, m, mine);
+                sharp = 26f;
             }
-            if (since > -0.18f && since < 2f * half + 0.25f)
+
+            // ---- up in the air
+            float air = 0f;
+            bool block = p.BlockAt >= 0 && now < p.BlockAt + BlockHalf + 0.3;
+            double apex = block ? p.BlockAt : _apex;
+            float half = block ? BlockHalf : JumpHalf, high = block ? 0.56f : _jump, off = (float)(now - (apex - half));
+            bool flies = !dives && off > -0.20f && off < 2f * half + 0.22f;
+            if (block && off <= -0.20f) { q = PlayerPose.Lerp(q, Wall(0f, 0.10f), 0.9f); }
+            if (flies)
             {
-                if (since < 0f)
+                if (off < 0f)
                 {
-                    // the crouch before take-off
-                    float c = Mathf.SmoothStep(0f, 1f, (since + 0.18f) / 0.18f);
-                    thigh = Mathf.Lerp(thigh, 45f, c);
-                    knee = Mathf.Lerp(knee, 85f, c);
-                    left = block ? blockLeft : Vector3.Slerp(left, V(-0.25f, -0.55f, -0.8f), c);
-                    right = block ? blockRight : Vector3.Slerp(right, V(0.25f, -0.55f, -0.8f), c);
+                    // down before it goes up, the arms thrown back
+                    float c = Smooth(-0.20f, -0.03f, off);
+                    var down = block ? Wall(0f, 0.20f) : Gather();
+                    q = PlayerPose.Lerp(q, down, c);
+                    sharp = 24f;
                 }
-                else if (since <= 2f * half)
+                else if (off <= 2f * half)
                 {
-                    float u = since / half - 1f;   // -1 take-off, 0 the top, 1 landing
-                    air = height * (1f - u * u);
-                    thigh = 12f;
-                    knee = 30f + 25f * Mathf.Abs(u);
-                    if (block)
+                    float u = off / half - 1f;      // -1 off the sand, 0 the top, 1 down again
+                    air = high * (1f - u * u);
+                    if (block) q = Wall(_touch == Touch.Block ? Smooth(0f, 0.10f, _since) : 0f, 0f);
+                    else if (_touchTime < _apex - JumpHalf - 0.05)
                     {
-                        left = blockLeft;
-                        right = blockRight;
+                        bool right = p.Controller >= 0 ? _rightHand : true;
+                        var b = Own(p.Expect == Move.Hit ? VolleyStage.At(p.ExpectPoint) : a.Ball);
+                        b.y -= air;
+                        q = tip ? Tipping(b) : Cocked(b, right, 1f);
+                        sharp = 20f;
                     }
-                    // before the hit (the last touch was before this jump began): the hitting arm drawn back up, the
-                    // other one up at the ball (a tip: the hand forward)
-                    else if (_touchTime < _jumpApex - JumpHalf - 0.05)
-                    {
-                        float r = p.Controller < 0 ? 1f : side;
-                        var cocked = tipLook ? TipArm : V(0.25f * r, 0.75f, -0.6f);
-                        var aim = tipLook ? TipOther : V(-0.2f * r, 0.85f, 0.5f);
-                        left = r > 0f ? aim : cocked;
-                        right = r > 0f ? cocked : aim;
-                    }
+                    else { var free = Ready(t); free.Crouch = 0f; q = free; }
+                    q.Air = true;
+                    // the legs bend back as the body draws, and come down ahead
+                    float bow = block ? 0.25f : 1f - Smooth(-0.1f, 0.7f, u);
+                    q.FootL = Vector3.Lerp(V(-0.035f, -0.47f, 0.05f), V(-0.03f, -0.36f, -0.24f), bow);
+                    q.FootR = Vector3.Lerp(V(0.035f, -0.47f, 0.02f), V(0.03f, -0.42f, -0.14f), bow);
+                    q.Crouch = 0f;
                 }
                 else
                 {
-                    // landing: knees bend and come back
-                    float l = 1f - (since - 2f * half) / 0.25f;
-                    thigh = Mathf.Lerp(thigh, 40f, l);
-                    knee = Mathf.Lerp(knee, 75f, l);
+                    float l = 1f - (off - 2f * half) / 0.22f;
+                    q.Crouch = Mathf.Max(q.Crouch, 0.20f * Mathf.Sin(l * Mathf.PI * 0.85f));
+                    q.Torso.x += 14f * l;
+                    sharp = 26f;
                 }
             }
 
-            // the touch, as the rules made it (its moment: now or a moment ago)
-            float after = (float)(now - _touchTime);
-            if (after >= -0.02f && after < 0.6f)
+            // ---- the touch itself
+            if (_since < 0.55f && _touch != Touch.None && !dives)
             {
+                var b = Own(_ballAt);
+                b.y -= air;
+                float s = _since;
                 switch (_touch)
                 {
-                    case Touch.Bump:
-                    {
-                        float lift = Mathf.SmoothStep(0f, 1f, after / 0.25f);
-                        left = V(0.1f, Mathf.Lerp(-0.55f, -0.18f, lift), 0.9f);
-                        right = V(-0.1f, Mathf.Lerp(-0.55f, -0.18f, lift), 0.9f);
-                        thigh = Mathf.Lerp(42f, 18f, lift);
-                        knee = Mathf.Lerp(80f, 32f, lift);
-                        exact = after < 0.3f;
-                        break;
-                    }
-                    case Touch.Set:
-                    {
-                        float push = Mathf.SmoothStep(0f, 1f, after / 0.18f), down = Mathf.SmoothStep(0f, 1f, (after - 0.3f) / 0.3f);
-                        left = Vector3.Slerp(V(-0.36f, 0.86f, 0.36f), V(-0.22f, 0.97f, 0.12f), push);
-                        right = Vector3.Slerp(V(0.36f, 0.86f, 0.36f), V(0.22f, 0.97f, 0.12f), push);
-                        left = Vector3.Slerp(left, V(-0.3f, -0.72f, 0.6f), down);
-                        right = Vector3.Slerp(right, V(0.3f, -0.72f, 0.6f), down);
-                        thigh = Mathf.Lerp(30f, 8f, push);
-                        knee = Mathf.Lerp(55f, 15f, push);
-                        exact = after < 0.3f;
-                        break;
-                    }
+                    case Touch.Bump: q = PlayerPose.Lerp(Dig(Smooth(0f, 0.16f, s)), q, Smooth(0.26f, 0.55f, s)); sharp = 45f; break;
+                    case Touch.Set: q = PlayerPose.Lerp(Setting(Smooth(0f, 0.12f, s), b), q, Smooth(0.28f, 0.55f, s)); sharp = 45f; break;
+                    case Touch.Serve:
                     case Touch.Spike:
                     case Touch.Push:
                     {
-                        // the hitting arm through the ball and down (a push: up and forward, softly)
-                        var shoulder = _model.InverseTransformPoint(_chibi.Shoulder(hitting));
-                        var toBall = _model.InverseTransformPoint(_touchPoint) - shoulder;
-                        if (toBall.sqrMagnitude < 1e-4f) toBall = new Vector3(0.2f * side, 0.8f, 0.5f);
-                        var follow = _touch == Touch.Spike ? V(0.12f * side, -0.55f, 0.83f) : V(0.15f * side, 0.55f, 0.82f);
-                        float swing = Mathf.Clamp01(after / Mathf.Lerp(0.2f, 0.12f, _touchPower));
-                        var arm = after < 0.05f ? toBall.normalized : Vector3.Slerp(toBall.normalized, follow, swing);
-                        var other = V(-0.25f * side, Mathf.Lerp(0.6f, -0.6f, swing), 0.6f);
-                        if (hitting == 1)
-                        {
-                            right = arm;
-                            left = other;
-                        }
-                        else
-                        {
-                            left = arm;
-                            right = other;
-                        }
-                        lean += 12f * swing * (_touch == Touch.Spike ? 1f : 0.4f);
-                        exact = after < 0.35f;
-                        break;
-                    }
-                    case Touch.Serve:
-                    {
-                        float swing = Mathf.Clamp01(after / 0.15f);
-                        var arm = Vector3.Slerp(V(0.25f * side, 0.85f, 0.4f), V(0.1f * side, -0.35f, 0.93f), swing);
-                        var other = V(-0.2f * side, Mathf.Lerp(0.8f, -0.5f, swing), 0.5f);
-                        if (hitting == 1)
-                        {
-                            right = arm;
-                            left = other;
-                        }
-                        else
-                        {
-                            left = arm;
-                            right = other;
-                        }
-                        lean += 10f * swing;
-                        exact = after < 0.3f;
-                        break;
-                    }
-                    case Touch.Block:
-                    {
-                        // the ball off the hands: they push forward and down over the net
-                        float k = Mathf.SmoothStep(0f, 1f, after / 0.15f);
-                        left = Vector3.Slerp(V(-0.16f, 0.96f, 0.24f), V(-0.14f, 0.5f, 0.85f), k);
-                        right = Vector3.Slerp(V(0.16f, 0.96f, 0.24f), V(0.14f, 0.5f, 0.85f), k);
-                        lean += 10f * k;
-                        exact = after < 0.3f;
+                        bool air_ = q.Air;
+                        Vector3 fl = q.FootL, fr = q.FootR;
+                        var swing = Swing(b, _rightHand, s, _touch == Touch.Push ? 0.35f : _touch == Touch.Serve ? 0.75f : 1f);
+                        q = PlayerPose.Lerp(swing, q, Smooth(0.30f, 0.55f, s));
+                        q.Air = air_; q.FootL = fl; q.FootR = fr;
+                        sharp = s < 0.06f ? 90f : 34f;
                         break;
                     }
                     case Touch.Shank:
-                    {
-                        // off the arms the wrong way: arms flung out, a stumble back
-                        float k = Mathf.SmoothStep(0f, 1f, after / 0.2f);
-                        left = Vector3.Slerp(V(0.1f, 0.6f, 0.8f), V(-0.75f, -0.25f, 0.6f), k);
-                        right = Vector3.Slerp(V(-0.1f, 0.6f, 0.8f), V(0.75f, -0.25f, 0.6f), k);
-                        lean -= 14f * k;
-                        exact = after < 0.25f;
+                        q = PlayerPose.Lerp(Thrown(Smooth(0f, 0.18f, s)), q, Smooth(0.32f, 0.55f, s));
+                        sharp = 40f;
                         break;
-                    }
                 }
             }
 
-            // a dive for the ball: tipped over toward it, arms stretched, then back up
-            if (p.DiveAt > 0 && now > p.DiveAt - 0.3 && now < p.DiveAt + 1.1)
+            // ---- along the sand
+            bool slid = false;
+            if (dives)
             {
-                float k = (float)(now - (p.DiveAt - 0.3));
-                float d = k < 0.3f ? Mathf.SmoothStep(0f, 1f, k / 0.3f) : 1f - Mathf.SmoothStep(0f, 1f, (k - 0.75f) / 0.6f);
-                var to = LookAt.HasValue ? transform.InverseTransformDirection(LookAt.Value - transform.position) : Vector3.forward;
-                var flat = new Vector2(to.x, to.z);
-                flat = flat.sqrMagnitude > 1e-4f ? flat.normalized : Vector2.up;
-                lean += 62f * d * Mathf.Max(0.25f, flat.y);
-                tilt -= 55f * d * flat.x;
-                extra -= 0.35f * d;
-                var stretch = V(flat.x, -0.15f, Mathf.Max(0.3f, flat.y));
-                left = Vector3.Slerp(left, stretch + Vector3.left * 0.15f, d);
-                right = Vector3.Slerp(right, stretch + Vector3.right * 0.15f, d);
-                thigh = Mathf.Lerp(thigh, 30f, d);
-                knee = Mathf.Lerp(knee, 50f, d);
-                air = 0f;
+                float k = (float)(now - (p.DiveAt - 0.42));
+                float down = Smooth(0.05f, 0.40f, k) * (1f - Smooth(0.85f, 1.42f, k));
+                var to = Own(p.Touches > 0 && _since < 1f ? _ballAt : a.Ball);
+                to.y = 0f;
+                if (to.sqrMagnitude < 0.02f) to = Vector3.forward;
+                to = Vector3.RotateTowards(Vector3.forward, to.normalized, 1.35f, 0f);
+                var flat = Stretched(to);
+                q = PlayerPose.Lerp(q, flat, down);
+                q.Tip = Quaternion.Slerp(Quaternion.identity, flat.Tip, down);
+                air = 0.10f * Mathf.Sin(Mathf.Clamp01(k / 0.42f) * Mathf.PI);
+                slid = k > 0.40f && k - dt <= 0.40f;
+                sharp = 30f;
+                if (k < 0.9f) _strain = 0.1f;
             }
 
-            // between points: a cheer (hops, arms up) or a sulk
+            // ---- between points
             if (p.Mood > 0)
             {
-                extra += Mathf.Abs(Mathf.Sin(_t * 7f)) * 0.25f;
-                left = V(-0.42f, 0.9f, 0.1f);
-                right = V(0.42f, 0.9f, 0.1f);
-                thigh = knee = 0f;
-            }
-            else if (p.Mood < 0)
-            {
-                left = V(-0.12f, -0.99f, 0.1f);
-                right = V(0.12f, -0.99f, 0.1f);
-                lean = 12f;
-                thigh = 6f;
-                knee = 10f;
-            }
-            JumpHeight = air;
-
-            // ---------------------------------------------------------------- applied, smoothly
-            float follow2 = 1f - Mathf.Exp(-14f * dt);
-            for (int s = 0; s < 2; s++)
-            {
-                var target = s == 0 ? left : right;
-                if (exact) _arm[s] = target;
-                else
+                float m = _moodFor;
+                if (fives)
                 {
-                    float step = Mathf.Min(Vector3.Angle(_arm[s], target) * follow2, MaxTurn * dt);
-                    _arm[s] = Vector3.RotateTowards(_arm[s], target, step * Mathf.Deg2Rad, 0f).normalized;
+                    bool there = (feet - (a.Mate != null ? a.Mate._last : feet)).magnitude < 1.05f;
+                    if (there && _moodFor > 0.5f)
+                    {
+                        if (_metFor <= 0f) _metFor = 0.0001f;
+                        _metFor += dt;
+                        float s = _metFor;
+                        q = Easy(t);
+                        float up = Smooth(0f, 0.16f, s), hit = Smooth(0.16f, 0.24f, s);
+                        q.HandR = Vector3.Slerp(q.HandR, Vector3.Lerp(V(0.24f, 1.28f, -0.02f), V(0.02f, 1.24f, 0.33f), hit), up * (1f - Smooth(0.55f, 0.8f, s)));
+                        q.FingerR = V(0f, 1f, 0.1f); q.PalmR = V(0f, 0f, 1f);
+                        q.Crouch = 0.03f;
+                        air = 0.10f * Mathf.Max(0f, Mathf.Sin((s - 0.08f) / 0.32f * Mathf.PI)) * (s is > 0.08f and < 0.40f ? 1f : 0f);
+                        if (s >= 0.24f && s - dt < 0.24f && p.Index % 2 == 0) Clapped = Figure.PalmAt(1);
+                        if (s > 0.8f) q = Joy(m, 1, t, out air);
+                        sharp = 26f;
+                    }
+                    else if (_moodFor > 1.6f) q = Joy(m, 0, t, out air);
                 }
-                _chibi.AimArm(s, _arm[s]);
+                else q = Joy(m, a.Won ? p.Index % 3 : (_moods + p.Index) % 3, t, out air);
+                if (!fives) sharp = 18f;
             }
-            _bank = Mathf.Lerp(_bank, Mathf.Clamp(-local.x * 2.2f, -16f, 16f), ease);
-            _lean = Mathf.MoveTowards(_lean, lean, 220f * dt);
-            _tilt = Mathf.MoveTowards(_tilt, tilt, 260f * dt);
-            bool running = speed > 0.8f && air <= 0.01f && p.Mood == 0;
-            if (running)
+            else
             {
-                _stride += dt * Mathf.Lerp(6f, 17f, Mathf.Clamp01(speed / 7f));
-                float swingLeg = Mathf.Sin(_stride) * Mathf.Clamp01(speed / 2.5f) * 40f;
-                _chibi.SwingLeg(0, -swingLeg);
-                _chibi.SwingLeg(1, swingLeg);
-                extra += Mathf.Abs(Mathf.Sin(_stride)) * Mathf.Clamp01(speed / 3f) * 0.06f;
-                thigh = knee = 0f;
+                _metFor = 0f;
+                if (p.Mood < 0) { q = Sorry((_moods + p.Index) % 3, _moodFor, t); sharp = 7f; }
             }
-            _thigh = Mathf.MoveTowards(_thigh, thigh, 400f * dt);
-            _knee = Mathf.MoveTowards(_knee, knee, 700f * dt);
-            if (!running)
+
+            // ---- where they look: the ball; each other when it's over
+            var lookAt = fives && a.Mate != null ? a.Mate.Figure.HeadAt : p.Serving && p.Expect != Move.Hit ? feet + V(0f, 1.1f, p.Team == 0 ? 6f : -6f) : a.Ball;
+            var look = Quaternion.Inverse(Quaternion.Euler(0f, _yaw, 0f)) * (lookAt - (feet + Vector3.up * (1.2f + air - q.Crouch)));
+            if (p.Mood >= 0 && look.sqrMagnitude > 0.04f && !dives)
             {
-                _chibi.BendLeg(0, _thigh, _knee);
-                _chibi.BendLeg(1, _thigh, _knee);
+                float side = Mathf.Clamp(Mathf.Atan2(look.x, Mathf.Max(0.05f, look.z)) * Mathf.Rad2Deg, -65f, 65f), up = Mathf.Clamp(Mathf.Atan2(look.y, new Vector2(look.x, look.z).magnitude) * Mathf.Rad2Deg, -42f, 58f);
+                q.Head = V(-up - q.Torso.x * 0.3f, side, 0f);
             }
-            float drop = running ? 0f : _chibi.LegDrop(_thigh, _knee);
-            _height = Mathf.MoveTowards(_height, extra, 3f * dt);
-            _model.localPosition = new Vector3(0f, air + _height - drop, 0f);
-            _model.localRotation = Quaternion.Euler(_lean, 0f, _bank + _tilt);
-            Face(p, dt);
+
+            // ---- shown
+            if (_posed)
+            {
+                float k = 1f - Mathf.Exp(-sharp * dt);
+                var head = Vector3.Lerp(_pose.Head, q.Head, 1f - Mathf.Exp(-13f * dt));
+                bool hangs = q.Air;
+                q = PlayerPose.Lerp(_pose, q, k);
+                q.Air = hangs;
+                q.Head = head;
+            }
+            _posed = true;
+            _pose = q;
+            q.At = feet + Vector3.up * air;
+            q.Yaw = _yaw;
+            q.Run = own;
+            Figure.Set(q, dt);
+            Figure.Feel(p.Mood > 0 || _glad > 0f ? Look.Glad : p.Mood < 0 ? Look.Sorry : _strain > 0f || flies && _touch != Touch.Spike && off > 0f && off < half ? Look.Strain : Look.Look);
+
+            bool up_ = air > 0.04f && !dives;
+            TookOff = up_ && JumpHeight <= 0.04f;
+            Landed = !up_ && JumpHeight > 0.04f && !dives;
+            Slid = slid;
+            JumpHeight = dives ? 0f : air;
+            Feet = q.At;
+        }
+        float _metFor;
+
+        void Touched(VolleyPlayer p, double now)
+        {
+            _lastTouches = p.Touches;
+            _touch = p.TouchKind;
+            _touchTime = p.TouchTime;
+            _ballAt = VolleyStage.At(p.TouchPoint);
+            _rightHand = p.Controller < 0 || p.TouchRight;
+            _since = 0f;
+            if (_touch is Touch.Spike or Touch.Serve) _strain = 0.16f;
+            if (_touch is Touch.Spike or Touch.Block) _glad = 0.7f;
+            if (_touch == Touch.Serve || _touch is Touch.Spike or Touch.Push && Mathf.Abs((float)(now - _apex)) > JumpHalf)
+            {
+                // a hit with no jump under way: a hop with it, as high as it needs
+                _apex = now + 0.05;
+                _jump = Mathf.Clamp(p.TouchPoint.y - Reach + 0.03f, 0.10f, 0.55f);
+            }
         }
 
-        /// <summary>The face (happy after a point won, sad after one lost, a grin at a touch, else a smile) and the head
-        /// following the ball, up to a high one.</summary>
-        void Face(VolleyPlayer p, float dt)
+        // ---- the poses, their own frame: x their right, y up from under the feet, z at the net
+
+        /// <summary>Where the ball is as they play it so.</summary>
+        static Vector3 Contact(Touch touch, bool right) => touch switch
         {
-            _chibi.SetFace(p.Mood > 0 ? Chibi.Face.Happy : p.Mood < 0 ? Chibi.Face.Sad : Time.time < _grinUntil ? Chibi.Face.Grin : Chibi.Face.Smile);
-            float yaw = 0f, pitch = p.Mood < 0 ? 20f : 0f;
-            if (LookAt.HasValue && p.Mood == 0)
+            Touch.Bump => V(0f, 0f, 0.42f),
+            Touch.Set => V(0f, 0f, 0.07f),
+            Touch.Serve => V(right ? 0.15f : -0.15f, 0f, 0.24f),
+            Touch.Spike or Touch.Push => V(right ? 0.14f : -0.14f, 0f, 0.25f),
+            Touch.Block => V(0f, 0f, 0.22f),
+            _ => V(0f, 0f, 0.3f),
+        };
+
+        /// <summary>Hands on their way: palms and fingers as a hand at that height has them.</summary>
+        static void Hands(ref PlayerPose p)
+        {
+            for (int s = -1; s <= 1; s += 2)
             {
-                var head = _model.TransformPoint(new Vector3(0f, 1.17f * Scale, 0f));
-                var d = _model.InverseTransformDirection(LookAt.Value - head);
-                yaw = Mathf.Clamp(Mathf.Atan2(d.x, Mathf.Max(0.25f, d.z)) * Mathf.Rad2Deg, -55f, 55f);
-                pitch = Mathf.Clamp(-Mathf.Atan2(d.y, new Vector2(d.x, d.z).magnitude) * Mathf.Rad2Deg, -38f, 20f);
+                float y = s < 0 ? p.HandL.y : p.HandR.y, up = Smooth(0.72f, 1.15f, y);
+                var finger = Vector3.Slerp(V(-s * 0.15f, -0.55f, 1f), V(-s * 0.12f, 1f, 0.15f), up);
+                var palm = Vector3.Slerp(V(-s, 0.1f, 0f), V(-s * 0.35f, 0.35f, 1f), up);
+                var elbow = Vector3.Slerp(V(s * 0.6f, -0.5f, -0.8f), V(s, -0.35f, 0.05f), up);
+                if (s < 0) { p.FingerL = finger; p.PalmL = palm; p.ElbowL = elbow; } else { p.FingerR = finger; p.PalmR = palm; p.ElbowR = elbow; }
             }
-            float k = 1f - Mathf.Exp(-8f * dt);
-            _headYaw = Mathf.Lerp(_headYaw, yaw, k);
-            _headPitch = Mathf.Lerp(_headPitch, pitch, k);
-            _chibi.TurnHead(_headYaw, _headPitch);
+        }
+
+        /// <summary>The ball is in play: low, on the front of the feet, the hands open before the body.</summary>
+        static PlayerPose Ready(float t)
+        {
+            var p = PlayerPose.Standing(default, 0f);
+            float b = Mathf.Sin(t * 5.2f), c = Mathf.Sin(t * 2.6f);
+            p.Crouch = 0.115f + 0.012f * b;
+            p.Torso = V(20f + 1.2f * b, 2f * c, 1.5f * c);
+            p.HandL = V(-0.21f, 0.565f, 0.29f + 0.008f * c); p.HandR = V(0.21f, 0.565f, 0.29f - 0.008f * c);
+            p.PalmL = V(1f, 0.5f, 0f); p.PalmR = V(-1f, 0.5f, 0f);
+            p.FingerL = V(0.25f, 0.1f, 1f); p.FingerR = V(-0.25f, 0.1f, 1f);
+            p.ElbowL = V(-0.8f, -0.5f, -0.6f); p.ElbowR = V(0.8f, -0.5f, -0.6f);
+            p.Apart = 0.075f;
+            p.Stride = 0.05f;
+            return p;
+        }
+
+        static PlayerPose Easy(float t)
+        {
+            var p = PlayerPose.Standing(default, 0f);
+            float b = Mathf.Sin(t * 1.7f);
+            p.Crouch = 0.010f + 0.004f * b;
+            p.Torso = V(1.5f + b, 0f, 1.5f * Mathf.Sin(t * 0.8f));
+            p.Apart = 0.02f;
+            return p;
+        }
+
+        /// <summary>A dig: both forearms one plank, the knees do the work. <paramref name="up"/>: it lifts through the ball.</summary>
+        static PlayerPose Dig(float up)
+        {
+            var p = PlayerPose.Standing(default, 0f);
+            p.Crouch = Mathf.Lerp(0.225f, 0.085f, up);
+            p.Torso = V(Mathf.Lerp(27f, 13f, up), 0f, 0f);
+            var hand = Vector3.Lerp(V(0.030f, 0.350f, 0.45f), V(0.030f, 0.62f, 0.48f), up);
+            p.HandR = hand; p.HandL = V(-hand.x, hand.y, hand.z);
+            p.PalmL = V(1f, 0.25f, 0f); p.PalmR = V(-1f, 0.25f, 0f);
+            p.FingerL = V(0.10f, -0.50f, 1f); p.FingerR = V(-0.10f, -0.50f, 1f);
+            p.ElbowL = V(-0.25f, -1f, 0f); p.ElbowR = V(0.25f, -1f, 0f);
+            p.Apart = 0.095f;
+            p.Stride = 0.12f;
+            return p;
+        }
+
+        /// <summary>A set: ten fingers under the ball over the forehead, then the whole body goes up after it.</summary>
+        static PlayerPose Setting(float push, Vector3 ball)
+        {
+            var p = PlayerPose.Standing(default, 0f);
+            p.Crouch = Mathf.Lerp(0.045f, -0.065f, push);
+            p.Torso = V(Mathf.Lerp(-4f, -7f, push), 0f, 0f);
+            float x = Mathf.Clamp(ball.x, -0.12f, 0.12f), z = Mathf.Clamp(ball.z, -0.05f, 0.16f);
+            var at = Vector3.Lerp(V(x, 1.40f, z), V(x, 1.50f, z + 0.05f), push);
+            p.HandL = at + V(-0.135f, 0f, -0.05f); p.HandR = at + V(0.135f, 0f, -0.05f);
+            p.PalmL = V(0.75f, 0.45f, 0.5f); p.PalmR = V(-0.75f, 0.45f, 0.5f);
+            p.FingerL = Vector3.Slerp(V(0.15f, 1f, -0.25f), V(0.10f, 1f, 0.55f), push); p.FingerR = Vector3.Slerp(V(-0.15f, 1f, -0.25f), V(-0.10f, 1f, 0.55f), push);
+            p.ElbowL = V(-1f, -0.35f, 0.35f); p.ElbowR = V(1f, -0.35f, 0.35f);
+            p.Apart = 0.045f;
+            p.Stride = 0.08f;
+            return p;
+        }
+
+        /// <summary>The last step before a jump.</summary>
+        static PlayerPose Gather()
+        {
+            var p = PlayerPose.Standing(default, 0f);
+            p.Crouch = 0.20f;
+            p.Torso = V(34f, 0f, 0f);
+            p.HandL = V(-0.23f, 0.66f, -0.27f); p.HandR = V(0.23f, 0.66f, -0.27f);
+            p.PalmL = p.PalmR = V(0f, 0.4f, -1f);
+            p.FingerL = p.FingerR = V(0f, -0.5f, -1f);
+            p.ElbowL = V(-0.4f, 0.6f, -1f); p.ElbowR = V(0.4f, 0.6f, -1f);
+            p.Stride = 0.14f;
+            return p;
+        }
+
+        /// <summary>Drawn like a bow: the hitting arm back over the shoulder, the other one at the ball.</summary>
+        static PlayerPose Cocked(Vector3 ball, bool right, float much)
+        {
+            float s = right ? 1f : -1f;
+            var p = PlayerPose.Standing(default, 0f);
+            p.Torso = V(-15f * much, s * 36f * much, -s * 7f * much);
+            var hit = V(s * 0.27f, 1.17f, -0.17f);
+            var aim = V(-s * 0.16f + 0.3f * Mathf.Clamp(ball.x, -0.4f, 0.4f), 1.30f, 0.22f);
+            Side(ref p, right, hit, V(0f, 0.2f, 1f), V(0f, 1f, -0.55f), V(s * 0.75f, 0.55f, -0.6f));
+            Side(ref p, !right, aim, V(s * 0.4f, 0.2f, 1f), V(0f, 1f, 0.35f), V(-s, -0.4f, 0f));
+            return p;
+        }
+
+        /// <summary>A tip on its way: no bow, the hand comes softly from above.</summary>
+        static PlayerPose Tipping(Vector3 ball)
+        {
+            var p = PlayerPose.Standing(default, 0f);
+            p.Torso = V(5f, 0f, 0f);
+            Side(ref p, true, V(0.15f, 1.31f, 0.17f), V(0f, -0.15f, 1f), V(0f, 0.75f, 0.7f), V(1f, -0.3f, 0f));
+            Side(ref p, false, V(-0.20f, 0.92f, 0.25f), V(0.6f, 0f, 1f), V(0f, 0.5f, 1f), V(-1f, -0.5f, 0f));
+            return p;
+        }
+
+        /// <summary>Through the ball and down, the body closing after the arm.</summary>
+        static PlayerPose Swing(Vector3 ball, bool right, float since, float much)
+        {
+            float s = right ? 1f : -1f, k = Smooth(0.045f, 0.20f, since);
+            var p = PlayerPose.Standing(default, 0f);
+            p.Torso = Vector3.Lerp(V(6f, -s * 6f, -s * 10f), V(12f + 16f * much, -s * 30f * much, 0f), k);
+            var shoulder = V(s * VolleyFigure.ShoulderOut, VolleyFigure.ShoulderUp, 0.02f);
+            var to = ball - V(0f, 0.02f, VolleyBall.Radius) - shoulder;
+            var at = shoulder + Vector3.ClampMagnitude(to, 0.52f) - to.normalized * 0.075f;
+            var through = shoulder + V(-s * 0.13f, Mathf.Lerp(0.18f, -0.30f, much), 0.36f);
+            var hand = shoulder + Vector3.Slerp(at - shoulder, through - shoulder, k);
+            var fingers = Vector3.Slerp(to.normalized, V(-s * 0.1f, -0.8f, 0.8f), k);
+            Side(ref p, right, hand, V(0f, -0.35f, 1f), fingers, V(s, 0.35f, -0.35f));
+            Side(ref p, !right, Vector3.Lerp(V(-s * 0.21f, 0.96f, 0.23f), V(-s * 0.19f, 0.72f, 0.15f), k), V(s, 0f, 0.2f), V(s * 0.25f, 0.55f, 1f), V(-s * 0.55f, -1f, -0.35f));
+            return p;
+        }
+
+        /// <summary>A wall of two hands at the net; <paramref name="push"/>: it turns the ball down.</summary>
+        static PlayerPose Wall(float push, float crouch)
+        {
+            var p = PlayerPose.Standing(default, 0f);
+            p.Crouch = crouch;
+            p.Torso = V(Mathf.Lerp(2f, 13f, push), 0f, 0f);
+            float y = Mathf.Lerp(1.385f, 1.31f, push) - crouch * 1.1f, z = Mathf.Lerp(0.11f, 0.27f, push);
+            p.HandL = V(-0.115f, y, z); p.HandR = V(0.115f, y, z);
+            p.PalmL = V(0.15f, -0.2f, 1f); p.PalmR = V(-0.15f, -0.2f, 1f);
+            var f = Vector3.Slerp(V(0f, 1f, 0.12f), V(0f, 0.7f, 0.9f), push);
+            p.FingerL = f + V(-0.06f, 0f, 0f); p.FingerR = f + V(0.06f, 0f, 0f);
+            p.ElbowL = V(-1f, -0.2f, 0.2f); p.ElbowR = V(1f, -0.2f, 0.2f);
+            p.Apart = 0.03f;
+            return p;
+        }
+
+        /// <summary>It came too hard: the arms fly apart, back on the heels.</summary>
+        static PlayerPose Thrown(float k)
+        {
+            var p = PlayerPose.Standing(default, 0f);
+            p.Crouch = 0.06f;
+            p.Torso = V(-17f * k, 0f, 0f);
+            p.HandL = Vector3.Lerp(V(-0.03f, 0.55f, 0.42f), V(-0.47f, 0.95f, 0.10f), k); p.HandR = Vector3.Lerp(V(0.03f, 0.55f, 0.42f), V(0.47f, 0.95f, 0.10f), k);
+            p.PalmL = p.PalmR = V(0f, 0.2f, 1f);
+            p.FingerL = V(-0.7f, 0.7f, 0.2f); p.FingerR = V(0.7f, 0.7f, 0.2f);
+            p.ElbowL = V(-0.3f, -1f, 0f); p.ElbowR = V(0.3f, -1f, 0f);
+            p.Stride = 0.16f * k;
+            return p;
+        }
+
+        /// <summary>Flat out along the sand toward <paramref name="to"/> (own frame).</summary>
+        static PlayerPose Stretched(Vector3 to)
+        {
+            var p = PlayerPose.Standing(default, 0f);
+            p.Tip = Quaternion.AngleAxis(80f, Vector3.Cross(Vector3.up, to));
+            p.Crouch = 0.50f;
+            p.Torso = V(-9f, 0f, 0f);
+            p.Head = V(-42f, 0f, 0f);
+            p.HandL = V(-0.07f, 1.35f, 0.03f); p.HandR = V(0.07f, 1.35f, 0.03f);
+            p.PalmL = p.PalmR = V(0f, 0.1f, -1f);
+            p.FingerL = p.FingerR = V(0f, 1f, 0.1f);
+            p.ElbowL = V(-1f, 0f, 0.2f); p.ElbowR = V(1f, 0f, 0.2f);
+            p.Air = true;
+            p.FootL = V(-0.06f, -0.46f, 0.04f); p.FootR = V(0.05f, -0.40f, -0.16f);
+            return p;
+        }
+
+        static PlayerPose Joy(float m, int kind, float t, out float air)
+        {
+            var p = PlayerPose.Standing(default, 0f);
+            float w = m * 8.4f, hop = Mathf.Max(0f, Mathf.Sin(w));
+            air = 0f;
+            switch (kind)
+            {
+                case 0:     // both arms up, jumping
+                    air = 0.20f * hop;
+                    p.Crouch = 0.09f * Mathf.Max(0f, -Mathf.Sin(w));
+                    p.HandL = V(-0.27f, 1.33f, 0.05f); p.HandR = V(0.27f, 1.33f, 0.05f);
+                    p.FingerL = V(-0.2f, 1f, 0f); p.FingerR = V(0.2f, 1f, 0f);
+                    p.PalmL = p.PalmR = Vector3.forward;
+                    p.Torso = V(-6f, 0f, 5f * Mathf.Sin(w * 0.5f));
+                    break;
+                case 1:     // a fist drawn in, on one knee nearly
+                {
+                    float pull = Smooth(0f, 0.16f, Mathf.Repeat(m, 0.75f)) * (1f - Smooth(0.4f, 0.75f, Mathf.Repeat(m, 0.75f)));
+                    p.Crouch = 0.05f + 0.10f * pull;
+                    p.Torso = V(8f + 12f * pull, -14f * pull, 0f);
+                    p.HandR = Vector3.Lerp(V(0.20f, 1.04f, 0.27f), V(0.20f, 0.74f, 0.12f), pull);
+                    p.HandL = V(-0.19f, 0.72f, 0.14f);
+                    p.PalmR = V(0f, 0.3f, -1f); p.FingerR = V(-0.2f, 1f, 0.3f);
+                    p.PalmL = V(1f, 0f, 0f); p.FingerL = V(0.3f, 0.6f, 1f);
+                    p.Stride = 0.16f;
+                    break;
+                }
+                default:    // hips from side to side, the hands clapping over the head
+                {
+                    float clap = Mathf.Abs(Mathf.Sin(m * 7f));
+                    p.Torso = V(-3f, 0f, 9f * Mathf.Sin(m * 7f));
+                    p.HandL = V(-0.045f - 0.16f * clap, 1.30f, 0.09f); p.HandR = V(0.045f + 0.16f * clap, 1.30f, 0.09f);
+                    p.PalmL = Vector3.right; p.PalmR = Vector3.left;
+                    p.FingerL = p.FingerR = V(0f, 1f, 0.15f);
+                    p.Crouch = 0.03f * clap;
+                    p.Apart = 0.04f;
+                    break;
+                }
+            }
+            p.ElbowL = V(-1f, -0.3f, 0.1f); p.ElbowR = V(1f, -0.3f, 0.1f);
+            return p;
+        }
+
+        static PlayerPose Sorry(int kind, float m, float t)
+        {
+            var p = PlayerPose.Standing(default, 0f);
+            float slow = Mathf.Sin(t * 1.6f);
+            switch (kind)
+            {
+                case 0:     // the hands on the head
+                    p.HandL = V(-0.155f, 1.30f, 0.02f); p.HandR = V(0.155f, 1.30f, 0.02f);
+                    p.PalmL = V(1f, -0.6f, 0f); p.PalmR = V(-1f, -0.6f, 0f);
+                    p.FingerL = V(0.7f, 0.6f, 0.1f); p.FingerR = V(-0.7f, 0.6f, 0.1f);
+                    p.ElbowL = V(-1f, 0f, 0.25f); p.ElbowR = V(1f, 0f, 0.25f);
+                    p.Torso = V(-5f, 0f, 3f * slow);
+                    p.Head = V(-8f, 8f * Mathf.Sin(m * 3.4f), 0f);
+                    break;
+                case 1:     // the hands on the knees
+                    p.Crouch = 0.12f;
+                    p.Torso = V(44f, 0f, 0f);
+                    p.HandL = V(-0.115f, 0.40f, 0.20f); p.HandR = V(0.115f, 0.40f, 0.20f);
+                    p.PalmL = p.PalmR = V(0f, -0.4f, -1f);
+                    p.FingerL = p.FingerR = V(0f, -1f, 0.3f);
+                    p.Apart = 0.06f;
+                    p.Head = V(16f + 3f * slow, 0f, 0f);
+                    break;
+                default:    // the shoulders hang, the head shakes
+                    p.Torso = V(11f, 0f, 0f);
+                    p.Crouch = 0.025f;
+                    p.HandL = V(-0.17f, 0.52f, 0.10f); p.HandR = V(0.17f, 0.52f, 0.10f);
+                    p.Head = V(24f, 13f * Mathf.Sin(m * 4.6f) * Mathf.Exp(-m * 0.7f), 0f);
+                    break;
+            }
+            return p;
+        }
+
+        static void Side(ref PlayerPose p, bool right, Vector3 hand, Vector3 palm, Vector3 finger, Vector3 elbow)
+        {
+            if (right) { p.HandR = hand; p.PalmR = palm; p.FingerR = finger; p.ElbowR = elbow; }
+            else { p.HandL = hand; p.PalmL = palm; p.FingerL = finger; p.ElbowL = elbow; }
         }
     }
 }

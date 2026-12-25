@@ -15,7 +15,7 @@
 
     <application>
         <activity android:name="com.unity3d.player.UnityPlayerActivity"
-                  android:theme="@style/UnityThemeSelector"
+                  android:theme="@style/TunduTheme"
                   android:exported="true"
                   android:launchMode="singleTask"
                   android:stateNotNeeded="true"

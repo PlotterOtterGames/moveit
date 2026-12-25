@@ -44,6 +44,25 @@ namespace MoveIt.EditorTools
             var icon = AssetDatabase.LoadAssetAtPath<Texture2D>(IconPath);
             if (icon != null) PlayerSettings.SetIcons(NamedBuildTarget.Unknown, new[] { icon }, IconKind.Any);
             SetTvBanner(AssetDatabase.LoadAssetAtPath<Texture2D>(BannerPath));
+            ImportUncompressed(StartPicturePath);
+            SetStartPicture(AssetDatabase.LoadAssetAtPath<Texture2D>(StartPicturePath));
+        }
+
+        const string StartPicturePath = "Assets/Branding/boot_rest.png";
+
+        /// <summary>
+        /// What Unity's own view shows while the engine loads (4 seconds and more): the boot animation's ball at rest, where HomeIntro takes it up; else it covers the app's window with plain blue.
+        /// No public API for the picture either.
+        /// </summary>
+        static void SetStartPicture(Texture2D picture)
+        {
+            if (picture == null) return;
+            PlayerSettings.Android.splashScreenScale = AndroidSplashScreenScale.ScaleToFill;
+            var so = new SerializedObject(Unsupported.GetSerializedAssetInterfaceSingleton("PlayerSettings"));
+            var splash = so.FindProperty("androidSplashScreen");
+            if (splash == null || splash.objectReferenceValue == picture) return;
+            splash.objectReferenceValue = picture;
+            so.ApplyModifiedPropertiesWithoutUndo();
         }
 
         const string ModelsSource = "../../motion-service-py/models";
@@ -211,11 +230,34 @@ namespace MoveIt.EditorTools
                 Debug.LogError("[BoxBuild] Release build needs TUNDU_KEYSTORE (+ TUNDU_KEYSTORE_PASS, TUNDU_KEY_ALIAS, TUNDU_KEY_PASS) set before Unity starts. See docs/cloud.md.");
                 return;
             }
-            BuildApk();
+            WriteBuildKind("family");
+            try
+            {
+                Build();
+            }
+            finally
+            {
+                WriteBuildKind("admin");
+            }
+        }
+
+        /// <summary>Whose build it is (MoveIt.Shell.HomeAdmin): "admin" shows the developer's shelf on the home screen, "family" doesn't have it.</summary>
+        static void WriteBuildKind(string kind)
+        {
+            const string path = "Assets/Shell/Resources/Home/build.txt";
+            if (File.Exists(path) && File.ReadAllText(path).Trim() == kind) return;
+            File.WriteAllText(path, kind + "\n");
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
         }
 
         [MenuItem("MoveIt/Box/Build Android APK")]
         public static void BuildApk()
+        {
+            WriteBuildKind("admin");
+            Build();
+        }
+
+        static void Build()
         {
             if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.Android)
             {

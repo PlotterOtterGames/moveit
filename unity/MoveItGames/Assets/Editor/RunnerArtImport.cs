@@ -5,12 +5,10 @@ using UnityEngine;
 namespace MoveIt.EditorTools
 {
     /// <summary>
-    /// Import settings for the art in <c>Assets/Games/Runner/Art</c>. The console polish of 2026-11-18 (art/runner,
-    /// tools/runner): the valley's kit (Valley.fbx: vertex colours with the AO in alpha, uv0 = sway and glow, custom normals:
-    /// imported exactly, no materials), Dino (Dino.fbx: his clips named and the loops looping), the HUD sheet
-    /// (runner_ui.png: Zana!'s settings), the ground's detail (ground_detail.png: data, tiling, compressed like Zana!'s
-    /// meadow), the particles' textures. The old props (Log, Boulders, Fern1... made by art/runner/world.py and sky.py) stay
-    /// for Gara!'s dino valley: the palette keeps hard pixels, models bring no materials.
+    /// Import settings for the art in <c>Assets/Games/Runner/Art</c>. Vrapo!'s own since 2026-12-23 (art/vrapo, tools/vrapo): the valley (Vrapo.fbx:
+    /// the light painted into the corners, no normals), Dino (Dino.fbx: his clips named and the loops looping; Vishu! and Gara! show him
+    /// too), the screen's sheet and the light ball. The old props (Log, Boulders, Fern1... made by art/runner/world.py and sky.py) stay for Gara!'s dino
+    /// valley: the palette keeps hard pixels, models bring no materials.
     /// </summary>
     sealed class RunnerArtImport : AssetPostprocessor
     {
@@ -31,27 +29,33 @@ namespace MoveIt.EditorTools
                 importer.textureCompression = TextureImporterCompression.Uncompressed;
                 return;
             }
-            if (file == "ground_detail")
+            if (file == "vrapo_light")
             {
-                // tools/runner/ground.py: data (grass dabs, the path's pebbles, cracks and footprints, the edge's wobble),
-                // tiling with the floor's metres; compressed and no anisotropic filtering (Zana!'s meadow: on the box the
-                // uncompressed, anisotropic one was its biggest single cost)
-                importer.textureType = TextureImporterType.Default;
+                // the ball of light: numbers, not colours
                 importer.sRGBTexture = false;
                 importer.alphaIsTransparency = false;
+                importer.wrapMode = TextureWrapMode.Clamp;
+                importer.mipmapEnabled = false;
+                importer.filterMode = FilterMode.Bilinear;
+                importer.textureCompression = TextureImporterCompression.Uncompressed;
+                return;
+            }
+            if (file == "vrapo_ground")
+            {
+                // the floor's detail: numbers too, seamless both ways
+                importer.sRGBTexture = false;
                 importer.wrapMode = TextureWrapMode.Repeat;
                 importer.mipmapEnabled = true;
                 importer.filterMode = FilterMode.Bilinear;
-                importer.anisoLevel = 0;
-                importer.maxTextureSize = 512;
-                importer.textureCompression = TextureImporterCompression.Compressed;
+                importer.anisoLevel = 1;    // (far off, where more would show, the haze is)
+                importer.textureCompression = TextureImporterCompression.CompressedHQ;
                 return;
             }
-            if (file == "runner_ui")
+            if (file == "vrapo_ui")
             {
                 importer.textureType = TextureImporterType.Default;
                 importer.sRGBTexture = true;
-                importer.alphaIsTransparency = true;
+                importer.alphaIsTransparency = false;   // (the colour under the clear is painted there: tools/ring/hud.py bleed)
                 importer.npotScale = TextureImporterNPOTScale.None;
                 importer.wrapMode = TextureWrapMode.Clamp;
                 importer.mipmapEnabled = true;
@@ -78,19 +82,19 @@ namespace MoveIt.EditorTools
             importer.importBlendShapes = false;
             importer.useFileScale = true;
             importer.globalScale = 1f;
-            if (assetPath.EndsWith("Valley.fbx") || assetPath.EndsWith("Dino.fbx"))
+            if (assetPath.EndsWith("Vrapo.fbx") || assetPath.EndsWith("Dino.fbx"))
             {
-                // the kit's and Dino's vertex data exactly as made (vertex colours, uv0 = sway/gloss and glow, the normals)
+                // art/vrapo's vertex data exactly as made. The valley's light is in its corners: it needs no normals; Dino's colour,
+                // how open he is, his gloss and glow
                 importer.meshCompression = ModelImporterMeshCompression.Off;
-                importer.importNormals = ModelImporterNormals.Import;
+                importer.importNormals = assetPath.EndsWith("Vrapo.fbx") ? ModelImporterNormals.None : ModelImporterNormals.Import;
                 importer.importTangents = ModelImporterTangents.None;
-                // corners that share everything (position, normal, colour, uv) become one vertex again (the FBX lists
-                // them per corner), and the vertices in the order the GPU's cache likes: the box runs the whole light for
-                // every vertex, so vertices are its cost
+                // corners that share everything become one vertex again (the FBX lists them per corner), in the order the GPU's
+                // cache likes
                 importer.optimizeMeshVertices = true;
                 importer.weldVertices = true;
             }
-            if (assetPath.EndsWith("Valley.fbx"))
+            if (assetPath.EndsWith("Vrapo.fbx"))
             {
                 importer.importVisibility = false;
                 importer.importAnimation = false;
@@ -98,9 +102,16 @@ namespace MoveIt.EditorTools
             }
         }
 
+        void OnPostprocessModel(GameObject root)
+        {
+            if (!assetPath.StartsWith(ArtDir) || !assetPath.EndsWith("Vrapo.fbx")) return;
+            foreach (var f in root.GetComponentsInChildren<MeshFilter>(true))
+                if (f.name.StartsWith("v_Stretch")) VrapoPack.Pack(f.sharedMesh);
+        }
+
         void OnPreprocessAnimation()
         {
-            if (!assetPath.StartsWith(ArtDir) || assetPath.EndsWith("Valley.fbx")) return;
+            if (!assetPath.StartsWith(ArtDir) || assetPath.EndsWith("Vrapo.fbx")) return;
             var importer = (ModelImporter)assetImporter;
             var clips = importer.defaultClipAnimations;
             if (clips == null || clips.Length == 0)

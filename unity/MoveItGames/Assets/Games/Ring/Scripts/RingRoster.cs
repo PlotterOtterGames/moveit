@@ -5,10 +5,13 @@ using UnityEngine;
 namespace MoveIt.Games.Ring
 {
     /// <summary>
-    /// The computer boxers, weakest first: six steps of Wii's ladder (<see cref="CpuStyle.At"/>; Wii has 39, picked by your
-    /// skill points), each with its own guards (<see cref="GuardShape"/>), so each is beaten its own way: Arta's gloves are low
-    /// and her face is open; Dritan's are before his face (hooks go round them, or hit his body); Mira's are at her cheeks
-    /// (straight down the middle); from Genti on they change, sooner and sooner, and they cover up and strike back more.
+    /// The ladder (2026-12-25): twelve computer boxers, weakest first, four in each of three places, the last of each four its boss
+    /// (<see cref="RingProgress"/>). They are one kind of boxer on the steps of Wii's ladder (<see cref="CpuStyle.At"/>; Wii has 39, picked
+    /// by your skill points) and differ in the guards they keep (<see cref="GuardShape"/>), so each is beaten a little their own way:
+    /// Arta's gloves are low and her face is open; Beni's are before his face (hooks go round them, or hit his body); Mira's are at her
+    /// cheeks (straight down the middle); then they change, sooner and sooner, and cover up and strike back more.
+    /// <para>To change one: their line here (name, skill 0..1, how often they throw wildly, after how many hits they close up, how often they
+    /// strike back, how often at the body, how long they keep a guard, their guards). Their looks: art/boks/boxers.blend.</para>
     /// </summary>
     public static class RingRoster
     {
@@ -16,17 +19,25 @@ namespace MoveIt.Games.Ring
 
         public static readonly CpuStyle[] Opponents =
         {
+            // the club
             Boxer("Arta", 0f, 0.5f, 4, 0.15f, 0f, 9f, GuardShape.Low),
-            Boxer("Dritan", 0.12f, 0.6f, 3, 0.3f, 0f, 9f, GuardShape.Front),
-            Boxer("Mira", 0.33f, 0.4f, 3, 0.4f, 0f, 9f, GuardShape.Cheeks),
-            Boxer("Genti", 0.55f, 0.4f, 2, 0.5f, 0.15f, 3.5f, GuardShape.Front, GuardShape.Low),
-            Boxer("Lori", 0.78f, 0.3f, 2, 0.6f, 0.25f, 2.6f, GuardShape.Cheeks, GuardShape.Front),
+            Boxer("Beni", 0.05f, 0.5f, 4, 0.2f, 0f, 9f, GuardShape.Front),
+            Boxer("Mira", 0.12f, 0.4f, 3, 0.3f, 0f, 9f, GuardShape.Cheeks),
+            Boxer("Dritan", 0.22f, 0.6f, 3, 0.4f, 0.05f, 6f, GuardShape.Front, GuardShape.Low),
+            // the square by the sea
+            Boxer("Sara", 0.30f, 0.5f, 3, 0.4f, 0f, 6f, GuardShape.Cheeks, GuardShape.Low),
+            Boxer("Genti", 0.40f, 0.4f, 3, 0.45f, 0.1f, 4.5f, GuardShape.Front, GuardShape.Ribs),
+            Boxer("Lori", 0.50f, 0.4f, 2, 0.5f, 0.15f, 3.5f, GuardShape.Cheeks, GuardShape.Front),
+            Boxer("Goni", 0.62f, 0.5f, 2, 0.6f, 0.2f, 3f, GuardShape.Front, GuardShape.Cheeks, GuardShape.Low),
+            // the big night
+            Boxer("Elira", 0.72f, 0.3f, 2, 0.6f, 0.2f, 2.8f, GuardShape.Low, GuardShape.Cheeks),
+            Boxer("Toni", 0.84f, 0.4f, 2, 0.65f, 0.3f, 2.5f, GuardShape.Front, GuardShape.Ribs),
             Boxer("Kampioni", 1f, 0.5f, 2, 0.75f, 0.35f, 2f, GuardShape.Front, GuardShape.Cheeks, GuardShape.Low),
             King(),
         };
 
-        /// <summary>The place of the one after the champion in <see cref="Opponents"/>.</summary>
-        public const int TheKing = 6;
+        /// <summary>The last boss's place in <see cref="Opponents"/>.</summary>
+        public const int TheKing = 11;
 
         /// <summary>"Mbreti", over the champion (2026-12-17, the user: "make a very difficult npc as well for me to test against"): he
         /// looks at you. A hand drawn out for a swing finds his gloves there or his head ducked; his guard follows what you throw

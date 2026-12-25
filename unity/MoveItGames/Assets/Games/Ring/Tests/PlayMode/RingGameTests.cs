@@ -35,6 +35,7 @@ namespace MoveIt.Games.Ring.Tests
             RingGame.Autoplay = false;
             RingGame.StartOpponent = 0;
             RingGame.Intro = false;
+            RingGame.Saving = false;
             SceneManager.LoadScene("Ring");
             yield return null;
             yield return null;
@@ -55,6 +56,7 @@ namespace MoveIt.Games.Ring.Tests
             RingGame.Autoplay = false;
             RingGame.StartOpponent = -1;
             RingGame.Intro = true;
+            RingGame.Saving = true;
             if (_game != null) _game.HeldForTests = null;
             if (_sender != null && !_sender.HasExited) _sender.Kill();
             _sender?.Dispose();
@@ -455,6 +457,7 @@ namespace MoveIt.Games.Ring.Tests
         {
             string serviceDir = Path.GetFullPath(Path.Combine(Application.dataPath, "../../../motion-service-py"));
             string python = Path.Combine(serviceDir, ".venv/Scripts/python.exe");
+            if (!File.Exists(python)) python = @"D:\Projects\moveit\motion-service-py\.venv\Scripts\python.exe";  // (a worktree has no environment of its own)
             Assume.That(File.Exists(python), $"Python venv not found at {python}");
             _sender = Process.Start(new ProcessStartInfo(python, $"fake_sender.py --script {script} --port {MotionPort}")
             {

@@ -72,6 +72,9 @@ namespace MoveIt.Games.Ring.Tests
     /// ladder's balance against simulated people.</summary>
     public class RingCpuTests
     {
+        /// <summary>Places on the ladder: the first, one that keeps its gloves before its face, two that change them, the champion.</summary>
+        const int First = 0, Front = 1, Changes = 5, Quick = 6, Champion = 10;
+
         static RingFight Fight(CpuStyle style, out RingCpu cpu, int seed = 1, Vector3? guard = null)
         {
             var fight = new RingFight();
@@ -96,8 +99,8 @@ namespace MoveIt.Games.Ring.Tests
         [Test]
         public void Skill_BlendsWiisRows()
         {
-            var a = RingRoster.Opponents[0];
-            var z = RingRoster.Opponents[5];
+            var a = RingRoster.Opponents[First];
+            var z = RingRoster.Opponents[Champion];
             Assert.AreEqual(0f, a.Power, 1e-4f, "Wii's first: the least strength");
             Assert.AreEqual(0.86f, z.Power, 1e-3f);
             for (int k = 1; k < RingRoster.Opponents.Length; k++)
@@ -110,7 +113,7 @@ namespace MoveIt.Games.Ring.Tests
         [Test]
         public void ItsFirstPunch_IsTold_TheWeakersLonger()
         {
-            foreach (var (k, frames) in new[] { (0, 45f + RingCpu.CameraFrames), (5, 45f * 0.45f + RingCpu.CameraFrames) })
+            foreach (var (k, frames) in new[] { (0, 45f + RingCpu.CameraFrames), (Champion, 45f * 0.45f + RingCpu.CameraFrames) })
             {
                 var fight = Fight(RingRoster.Opponents[k], out var cpu);
                 var tells = new List<int>();
@@ -131,7 +134,7 @@ namespace MoveIt.Games.Ring.Tests
         [Test]
         public void ItThrowsAboutAsOftenAsWiis_WithItsStrength()
         {
-            for (int k = 0; k < 6; k++)
+            for (int k = 0; k <= Champion; k++)
             {
                 int thrown = 0;
                 float strongest = 0f;
@@ -154,7 +157,7 @@ namespace MoveIt.Games.Ring.Tests
         [Test]
         public void ItAttacksInSpells_WithQuietOnesBetween()
         {
-            var style = RingRoster.Opponents[0];
+            var style = RingRoster.Opponents[First];
             var fight = Fight(style, out var cpu);
             int quiet = 0, longest = 0, started = 0;
             string was = "";
@@ -175,7 +178,7 @@ namespace MoveIt.Games.Ring.Tests
         {
             foreach (float lean in new[] { 0.15f, -0.15f })
             {
-                var fight = Fight(RingRoster.Opponents[5], out var cpu);
+                var fight = Fight(RingRoster.Opponents[Champion], out var cpu);
                 var i = FighterInput.Guard(RingRules.HandsDown);
                 i.Lean = lean;
                 fight.Fighters[0].Input = i;
@@ -195,8 +198,8 @@ namespace MoveIt.Games.Ring.Tests
         public void ItNeverReactsToAPunchOnItsWay()
         {
             // the same seed, with and without a punch of the person's coming: its input is the same until the punch ends
-            var a = Fight(RingRoster.Opponents[5], out var cpuA);
-            var b = Fight(RingRoster.Opponents[5], out var cpuB);
+            var a = Fight(RingRoster.Opponents[Champion], out var cpuA);
+            var b = Fight(RingRoster.Opponents[Champion], out var cpuB);
             Run(a, cpuA, 0.1f);
             Run(b, cpuB, 0.1f);
             Assert.IsTrue(b.Throw(0, 1, Jolt.Big, 0.6f));
@@ -217,7 +220,7 @@ namespace MoveIt.Games.Ring.Tests
                 int n = 0;
                 for (int seed = 1; seed <= 4; seed++)
                 {
-                    var fight = Fight(RingRoster.Opponents[1], out var cpu, seed, guard);
+                    var fight = Fight(RingRoster.Opponents[Front], out var cpu, seed, guard);
                     Run(fight, cpu, 25f, () => n += fight.Events.Count(e => e.Kind == FightEventKind.Landed && e.Fighter == 1));
                 }
                 return n;
@@ -234,7 +237,7 @@ namespace MoveIt.Games.Ring.Tests
                 int follows = 0, first = 0;
                 for (int seed = 1; seed <= 4; seed++)
                 {
-                    var fight = Fight(RingRoster.Opponents[4], out var cpu, seed, guard);
+                    var fight = Fight(RingRoster.Opponents[Quick], out var cpu, seed, guard);
                     Run(fight, cpu, 40f, () =>
                     {
                         foreach (var e in fight.Events)
@@ -263,7 +266,7 @@ namespace MoveIt.Games.Ring.Tests
         [Test]
         public void HitAFewTimesInARow_ItClosesUp_AndThenItsItsTurn()
         {
-            var fight = Person(3, false, out var cpu, 3);
+            var fight = Person(Changes, false, out var cpu, 3);
             cpu.Style.Wild = 1f;
             cpu.Style.Starts = cpu.Style.StartsAside = cpu.Style.Answers = cpu.Style.WhenHit = 0f;  // nothing of its own accord
             var modes = new List<string>();
@@ -309,7 +312,7 @@ namespace MoveIt.Games.Ring.Tests
         [Test]
         public void ItsPunchBlocked_ItStandsOpen_ForAMoment()
         {
-            var fight = Person(1, false, out var cpu, 2);  // Dritan, from before his face at yours
+            var fight = Person(Front, false, out var cpu, 2);  // from before his face at yours
             fight.Fighters[0].Input = FighterInput.Guard(new Vector3(0.08f, 0.15f, 0.3f));
             int blocks = 0, open = 0;
             fight.OnEvent += e => { if (e.Kind == FightEventKind.Blocked && e.Fighter == 1) blocks++; };
@@ -321,7 +324,7 @@ namespace MoveIt.Games.Ring.Tests
         [Test]
         public void EachBoxersHole_AndTheLastOnesChange()
         {
-            for (int k = 0; k < 6; k++)
+            for (int k = 0; k <= Champion; k++)
             {
                 var fight = Person(k, true, out var cpu);
                 var seen = new HashSet<GuardShape>();
@@ -427,11 +430,11 @@ namespace MoveIt.Games.Ring.Tests
             var all = RingRoster.Players.ToDictionary(p => p, Wins);
             System.Console.WriteLine(log.ToString());
             Assert.AreEqual(runs, all["perfect"][0], "the best beat the first");
-            Assert.GreaterOrEqual(all["perfect"][5], 12, "and mostly the champion");
+            Assert.GreaterOrEqual(all["perfect"][Champion], 12, "and mostly the champion");
             Assert.GreaterOrEqual(all["child"][0], runs - 1, "a child beats the first");
-            Assert.LessOrEqual(all["child"][5], 4, "but not the champion");
-            Assert.LessOrEqual(all["careful child"][5], 8, "nor does a careful one often");
-            Assert.LessOrEqual(all["masher"][5], 4, "flailing doesn't beat the champion");
+            Assert.LessOrEqual(all["child"][Champion], 4, "but not the champion");
+            Assert.LessOrEqual(all["careful child"][Champion], 8, "nor does a careful one often");
+            Assert.LessOrEqual(all["masher"][Champion], 4, "flailing doesn't beat the champion");
             Assert.Greater(all["good"].Sum(), all["masher"].Sum() + 24, "looking for the hole and defending beat flailing");
             Assert.GreaterOrEqual(all["perfect"][RingRoster.TheKing], 12, "the King can be beaten");
             Assert.LessOrEqual(all["good"][RingRoster.TheKing], 8, "but a good player mostly isn't enough");

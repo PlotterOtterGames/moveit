@@ -307,6 +307,10 @@ namespace MoveIt.Games.Ring
         /// <summary>And rock it this much less for what they take: two punches a second never let the stagger drain, and every
         /// knockdown would be a knockout.</summary>
         public const float FreeStagger = 0.45f;
+        /// <summary>Two people against each other (2026-12-25): both land as many as one does on the computer, and neither is worn down by
+        /// the ladder's <see cref="Fighter.Tough"/>: the share of Wii's health a punch takes, and how much it rocks. Being down counts this much toward the
+        /// ten they don't get up from: the fourth time is always the last.</summary>
+        public const float PeopleDamage = 0.22f, PeopleStagger = 0.5f, PeopleDowns = 1.3f;
         /// <summary>A boxer whose own punch is drawn back or on its way takes this share of a person's punch that isn't big.</summary>
         public const float Rolled = 0.5f;
         /// <summary>The computer's punches hurt a person as if thrown at least this hard (Wii's weakest boxers take 1 % a hit:

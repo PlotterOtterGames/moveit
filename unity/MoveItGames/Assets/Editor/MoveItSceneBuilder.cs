@@ -1,14 +1,11 @@
 using System.Linq;
 using MoveIt.Games;
-using MoveIt.Games.Arcade;
 using MoveIt.Games.Bowling;
 using MoveIt.Games.Dress;
-using MoveIt.Games.Fairy;
 using MoveIt.Games.Boxing;
 using MoveIt.Games.Kart;
 using MoveIt.Games.Paint;
 using MoveIt.Games.Runner;
-using MoveIt.Games.Space;
 using MoveIt.Games.Sports;
 using MoveIt.Games.Sword;
 using MoveIt.Games.Tennis;
@@ -30,7 +27,7 @@ namespace MoveIt.EditorTools
     /// </summary>
     public static class MoveItSceneBuilder
     {
-        const string MenuScenePath = "Assets/Scenes/Menu.unity";
+        internal const string MenuScenePath = "Assets/Scenes/Menu.unity";
         const string MotionDebugScenePath = "Assets/Scenes/MotionDebug.unity";
         const string RunnerScenePath = "Assets/Games/Runner/Runner.unity";
         const string DressScenePath = "Assets/Games/Dress/Dress.unity";
@@ -47,19 +44,11 @@ namespace MoveIt.EditorTools
         const string TennisMaterialsDir = "Assets/Games/Tennis/Materials";
         const string SportsScenePath = "Assets/Games/Sports/Sports.unity";
         const string VolleyScenePath = "Assets/Games/Volley/Volley.unity";
-        const string VolleyMaterialsDir = "Assets/Games/Volley/Materials";
         const string KartScenePath = "Assets/Games/Kart/Kart.unity";
         const string KartMaterialsDir = "Assets/Games/Kart/Materials";
         const string KartArtDir = "Assets/Games/Kart/Art";
-        const string ArcadeScenePath = "Assets/Games/Arcade/Arcade.unity";
-        const string ArcadeMaterialsDir = "Assets/Games/Arcade/Materials";
-        const string ArcadeArtDir = "Assets/Games/Arcade/Art";
+        const string ArcadeScenePath = RideSceneBuilder.ScenePath;
         const string SpaceScenePath = "Assets/Games/Space/Space.unity";
-        const string SpaceMaterialsDir = "Assets/Games/Space/Materials";
-        const string SpaceArtDir = "Assets/Games/Space/Art";
-        const string FairyScenePath = "Assets/Games/Fairy/Fairy.unity";
-        const string FairyMaterialsDir = "Assets/Games/Fairy/Materials";
-        const string FairyArtDir = "Assets/Games/Fairy/Art";
         const string SportsMaterialsDir = "Assets/Games/Sports/Materials";
         const string RunnerMaterialsDir = "Assets/Games/Runner/Materials";
         const string RunnerArtDir = "Assets/Games/Runner/Art";
@@ -82,14 +71,15 @@ namespace MoveIt.EditorTools
             BuildSwordScene();
             BuildBoxingScene();
             BuildTennisScene();
-            BuildVolleyScene();
+            VolleySceneBuilder.BuildVolleyScene();
             BuildKartScene();
-            BuildArcadeScene();
-            BuildSpaceScene();
-            BuildFairyScene();
+            RideSceneBuilder.BuildRideScene();
+            SpaceSceneBuilder.BuildSpaceScene();
+            ZanaSceneBuilder.Build();
             BuildSportsScene();
             RingSceneBuilder.BuildRingScene();
             BladeSceneBuilder.BuildBladeScene();
+            IksSceneBuilder.Build();
             EditorBuildSettings.scenes = new[]
             {
                 new EditorBuildSettingsScene(MenuScenePath, true),
@@ -104,35 +94,31 @@ namespace MoveIt.EditorTools
                 new EditorBuildSettingsScene(KartScenePath, true),
                 new EditorBuildSettingsScene(ArcadeScenePath, true),
                 new EditorBuildSettingsScene(SpaceScenePath, true),
-                new EditorBuildSettingsScene(FairyScenePath, true),
+                new EditorBuildSettingsScene(ZanaSceneBuilder.ScenePath, true),
                 new EditorBuildSettingsScene(SportsScenePath, true),
                 new EditorBuildSettingsScene(RingSceneBuilder.ScenePath, true),
                 new EditorBuildSettingsScene(BladeSceneBuilder.ScenePath, true),
+                new EditorBuildSettingsScene(IksSceneBuilder.ScenePath, true),
                 new EditorBuildSettingsScene(MotionDebugScenePath, true),
             };
             PlayerSettings.runInBackground = true;  // keep receiving motion data when another window has focus
             BoxBuild.ApplyBranding();
             AssetDatabase.SaveAssets();
             EditorSceneManager.OpenScene(MenuScenePath);
-            Debug.Log("[MoveIt] Built Menu, Runner, Dress, Bowling, Paint, Sword, Boxing, Tennis, Volley, Kart, Arcade, Space, Fairy, Sports, Ring, Blade and MotionDebug scenes.");
+            Debug.Log("[MoveIt] Built Menu, Runner, Dress, Bowling, Paint, Sword, Boxing, Tennis, Volley, Kart, Arcade, Space, Fairy, Sports, Ring, Blade, Iks and MotionDebug scenes.");
         }
 
         [MenuItem("MoveIt/Build Menu Scene")]
         public static void BuildMenuScene()
         {
-            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-            var cam = CreateCamera(new Color(0.08f, 0.09f, 0.14f));
-            cam.transform.position = new Vector3(0f, 1f, -10f);
-            CreateMotionRig(fullScreenOverlay: false);
-            new GameObject("Menu").AddComponent<MainMenu>();
             EnsureFolder("Assets/Scenes");
-            EditorSceneManager.SaveScene(scene, MenuScenePath);
+            HomeSceneBuilder.Build();
         }
 
         /// <summary>
-        /// Vishu!: an orthographic camera in HUD pixels (1080 high), the game draws the camera picture, the outfit (one
-        /// mesh, Tundu/Outfit), the body mask (Tundu/BodyMask) and the particles itself; the judges are 3D (DressJudges:
-        /// an overlay camera made at runtime, Vrapo!'s Dino). Art from tools/dress (outfits.py, hud_art.py).
+        /// Vishu!: an orthographic camera in HUD pixels (1080 high); the game draws the painted room, the player cut out of the camera's picture, the garments
+        /// (3D meshes from art/dress, carried by the body's bones: Tundu/Dress) and the particles itself; the judges are 3D (DressJudges, Vrapo!'s
+        /// Dino). The interface's art from tools/dress/hud_art.py.
         /// </summary>
         [MenuItem("MoveIt/Build Dress Scene")]
         public static void BuildDressScene()
@@ -149,22 +135,26 @@ namespace MoveIt.EditorTools
 
             var game = new GameObject("Dress").AddComponent<DressGame>();
             Set(game, "cam", cam);
-            Set(game, "outfitMaterial", ShaderMat(DressMaterialsDir, "Outfit", "Tundu/Outfit"));
-            Set(game, "maskMaterial", ShaderMat(DressMaterialsDir, "BodyMask", "Tundu/BodyMask"));
+            Set(game, "garmentMaterial", ShaderMat(DressMaterialsDir, "Garment", "Tundu/Dress"));
+            Set(game, "bodyMaterial", ShaderMat(DressMaterialsDir, "Body", "Tundu/DressBody"));
+            Set(game, "personMaterial", ShaderMat(DressMaterialsDir, "Person", "Tundu/DressPerson"));
+            Set(game, "roomMaterial", ShaderMat(DressMaterialsDir, "Room", "Tundu/DressBackdrop"));
             var fx = ShaderMat(DressMaterialsDir, "DressFx", "Tundu/Fx");
             fx.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
             fx.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
             Set(game, "fxMaterial", fx);
-            Set(game, "mirrorMaterial", ShaderMat(DressMaterialsDir, "Mirror", "Tundu/Mirror"));
-            Set(game, "mirrorPrepMaterial", ShaderMat(DressMaterialsDir, "MirrorPrep", "Hidden/Tundu/MirrorPrep"));
-            Set(game, "atlasJson", AssetDatabase.LoadAssetAtPath<TextAsset>(DressArtDir + "/outfit_atlas.json"));
+            Set(game, "cleanMaterial", ShaderMat(DressMaterialsDir, "MirrorPrep", "Hidden/Tundu/MirrorPrep"));
+            Set(game, "wardrobeJson", AssetDatabase.LoadAssetAtPath<TextAsset>(DressArtDir + "/Wardrobe/wardrobe.json"));
+            Set(game, "wardrobeMeshes", AssetDatabase.LoadAssetAtPath<TextAsset>(DressArtDir + "/Wardrobe/wardrobe.bytes"));
+            var pictures = AssetDatabase.FindAssets("t:Texture2D", new[] { DressArtDir + "/Wardrobe" }).Select(AssetDatabase.GUIDToAssetPath)
+                                        .OrderBy(path => path, System.StringComparer.Ordinal).Select(AssetDatabase.LoadAssetAtPath<Texture2D>).ToArray();
+            if (pictures.Length == 0) Debug.LogWarning($"[MoveIt] {DressArtDir}/Wardrobe is empty: run art/dress/run.sh --export");
+            SetArray(game, "garmentPictures", pictures);
             Set(game, "uiJson", AssetDatabase.LoadAssetAtPath<TextAsset>(DressArtDir + "/dress_ui.json"));
-            foreach (var (field, file) in new[] { ("atlas", "outfit_atlas"), ("atlasMask", "outfit_mask"), ("thumbs", "outfit_thumbs"),
-                                                  ("thumbsMask", "outfit_thumbs_mask"), ("uiSheet", "dress_ui"), ("fxSheet", "dress_fx"),
-                                                  ("showSheet", "dress_show"), ("boutique", "boutique"), ("stage", "stage") })
+            foreach (var (field, file) in new[] { ("uiSheet", "dress_ui"), ("fxSheet", "dress_fx"), ("showSheet", "dress_show"), ("boutique", "boutique"), ("stage", "stage"), ("stageOpen", "stage_open") })
             {
                 var tex = AssetDatabase.LoadAssetAtPath<Texture2D>($"{DressArtDir}/{file}.png");
-                if (tex == null) Debug.LogWarning($"[MoveIt] {DressArtDir}/{file}.png is missing: run tools/dress/outfits.py and hud_art.py");
+                if (tex == null) Debug.LogWarning($"[MoveIt] {DressArtDir}/{file}.png is missing: run tools/dress/hud_art.py");
                 Set(game, field, tex);
             }
             // the judges: Vrapo!'s Dino beside the chibis Mimi and Lumi, lit by their own key light and this soft ambient
@@ -176,300 +166,6 @@ namespace MoveIt.EditorTools
             RenderSettings.ambientMode = AmbientMode.Flat;
             RenderSettings.ambientLight = new Color(0.62f, 0.56f, 0.72f);
             EditorSceneManager.SaveScene(scene, DressScenePath);
-        }
-
-        /// <summary>
-        /// Lunapark! (3D since 2026-11-22): the fair at the blue hour built by the game from art/arcade's kit
-        /// (Lunapark.fbx, LunaparkItems.fbx; ArcadeWorld), lit at the vertices by Tundu/Fair; a warm key light from the front
-        /// (the fair's lights), no real-time shadows, no post-processing (the editor shows what the box shows). The HUD's
-        /// sheet from tools/arcade/hud_art.py, Muri!'s board from tools/arcade/art.py.
-        /// </summary>
-        [MenuItem("MoveIt/Build Arcade Scene")]
-        public static void BuildArcadeScene()
-        {
-            EnsureFolder(ArcadeMaterialsDir);
-            var background = Hex("#141938");
-            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-            RenderSettings.skybox = null;
-            RenderSettings.fog = false;
-            RenderSettings.ambientMode = AmbientMode.Flat;
-            RenderSettings.ambientLight = new Color(0.42f, 0.4f, 0.62f);
-            CreateLight(Quaternion.Euler(38f, 28f, 0f), 1.05f, shadows: false);
-            var sun = Object.FindAnyObjectByType<Light>();
-            sun.color = Hex("#FFE4C8");
-            var cam = CreateCamera(background);
-            cam.nearClipPlane = 0.1f;
-            cam.farClipPlane = 700f;
-            cam.fieldOfView = 50f;
-            cam.transform.position = new Vector3(-15f, 2.7f, -9.4f);
-            cam.transform.LookAt(new Vector3(-15f, 2.35f, 1.5f));
-            cam.GetUniversalAdditionalCameraData().renderPostProcessing = false;
-            CreateMotionRig(fullScreenOverlay: false);
-
-            var world = new GameObject("World").AddComponent<ArcadeWorld>();
-            var game = new GameObject("Arcade").AddComponent<ArcadeGame>();
-            Set(game, "cam", cam);
-            Set(game, "sun", sun);
-            Set(game, "world", world);
-            foreach (var (field, file, hint) in new[] { ("art.fair", "Lunapark.fbx", "--fair"), ("art.items", "LunaparkItems.fbx", "--items") })
-            {
-                var meshes = AssetDatabase.LoadAllAssetsAtPath($"{ArcadeArtDir}/{file}").OfType<Mesh>().OrderBy(m => m.name).ToArray();
-                if (meshes.Length == 0) Debug.LogError($"[MoveIt] No meshes in {ArcadeArtDir}/{file}: run art/arcade/build.py -- {hint} --ao --export");
-                SetArray(game, field, meshes);
-            }
-            var fair = ShaderMat(ArcadeMaterialsDir, "Fair", "Tundu/Fair");
-            fair.DisableKeyword("_SKY");
-            fair.DisableKeyword("_LITE");
-            fair.SetFloat("_Cull", 0f);
-            EditorUtility.SetDirty(fair);
-            var lite = ShaderMat(ArcadeMaterialsDir, "FairLite", "Tundu/Fair");
-            lite.DisableKeyword("_SKY");
-            lite.EnableKeyword("_LITE");
-            EditorUtility.SetDirty(lite);
-            // the sky after everything opaque: only where nothing else is
-            var sky = ShaderMat(ArcadeMaterialsDir, "FairSky", "Tundu/Fair");
-            sky.EnableKeyword("_SKY");
-            sky.DisableKeyword("_LITE");
-            sky.SetFloat("_Cull", 0f);
-            sky.renderQueue = 2499;
-            EditorUtility.SetDirty(sky);
-            Set(game, "art.fairMat", fair);
-            Set(game, "art.fairLite", lite);
-            Set(game, "art.fairSky", sky);
-            var wall = ShaderMat(ArcadeMaterialsDir, "WallPanel", "Tundu/WallPanel");
-            wall.SetColor("_EdgeColor", Hex("#5A44D6"));
-            EditorUtility.SetDirty(wall);
-            Set(game, "art.wallPanel", wall);
-            Set(game, "art.wallBoard", AssetDatabase.LoadAssetAtPath<Texture2D>($"{ArcadeArtDir}/arcade_wall.png"));
-            Set(game, "art.spark", FxMat("Spark", "fx_star.png", Color.white, additive: true, folder: ArcadeMaterialsDir));
-            Set(game, "art.dot", FxMat("Dot", "fx_dot.png", Color.white, additive: true, folder: ArcadeMaterialsDir));
-            Set(game, "art.trail", FxMat("Trail", "fx_dot.png", Color.white, additive: true, folder: ArcadeMaterialsDir));
-            Set(game, "art.confetti", FxMat("Confetti", "fx_dot.png", Color.white, folder: ArcadeMaterialsDir));
-            Set(game, "art.puff", FxMat("Puff", "fx_dot.png", Color.white, folder: ArcadeMaterialsDir));
-            var ui = AssetDatabase.LoadAssetAtPath<Texture2D>($"{ArcadeArtDir}/arcade_ui.png");
-            if (ui == null) Debug.LogError($"[MoveIt] No {ArcadeArtDir}/arcade_ui.png: run tools/arcade/hud_art.py");
-            Set(game, "art.uiSheet", ui);
-            Set(game, "art.uiJson", AssetDatabase.LoadAssetAtPath<TextAsset>($"{ArcadeArtDir}/arcade_ui.json"));
-            EditorSceneManager.SaveScene(scene, ArcadeScenePath);
-        }
-
-        /// <summary>
-        /// Yjet!: the world is built by the game from code (SpaceWorld: the planets from tools/space's maps, art/space's
-        /// props, the star field, the far pictures); a night sky (Tundu/Sky in the deep blues, no fog: space is clear), the
-        /// sun from behind the camera on the left (the planets lit with a crescent of night on their right), no real-time
-        /// shadows, gentle post-processing (the box has none), the chase camera placed every frame.
-        /// </summary>
-        [MenuItem("MoveIt/Build Space Scene")]
-        public static void BuildSpaceScene()
-        {
-            EnsureFolder(SpaceMaterialsDir);
-            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-            // tools/space/sky.py's painted galaxy round the whole trip (the game turns and tints a copy for each system)
-            var sky = ShaderMat(SpaceMaterialsDir, "SpaceSky", "Tundu/SkyPanorama");
-            sky.SetTexture("_BaseMap", AssetDatabase.LoadAssetAtPath<Texture2D>($"{SpaceArtDir}/space_sky.png"));
-            sky.SetFloat("_Exposure", 1f);
-            EditorUtility.SetDirty(sky);
-            RenderSettings.skybox = sky;
-            RenderSettings.fog = false;
-            RenderSettings.ambientMode = AmbientMode.Trilight;
-            // the nebulae's light all round: violet and lilac (the toys' shade sides are never grey)
-            RenderSettings.ambientSkyColor = Hex("#6A6AC8");
-            RenderSettings.ambientEquatorColor = Hex("#4A3F96");
-            RenderSettings.ambientGroundColor = Hex("#2C2266");
-            // the system's sun lights the astronauts (the game turns it from the star every frame)
-            CreateLight(Quaternion.LookRotation(new Vector3(0.45f, -0.45f, 0.77f)), 1.25f, shadows: false);
-            var sun = Object.FindAnyObjectByType<Light>();
-            sun.color = Hex("#FFF2DC");
-
-            var cam = CreateCamera(Hex("#090C29"));
-            cam.clearFlags = CameraClearFlags.Skybox;
-            cam.nearClipPlane = 0.3f;
-            cam.farClipPlane = 9000f;
-            cam.fieldOfView = 60f;
-            cam.transform.SetPositionAndRotation(new Vector3(0f, 2.4f, -7f), Quaternion.Euler(8f, 0f, 0f));
-            cam.GetUniversalAdditionalCameraData().renderPostProcessing = true;
-            var post = new GameObject("Post Processing").AddComponent<Volume>();
-            post.isGlobal = true;
-            post.sharedProfile = PostProfile("Assets/Games/Space/SpacePost.asset", contrast: 6f, saturation: 8f, exposure: 0f, vignette: 0.18f);
-
-            CreateMotionRig(fullScreenOverlay: false);
-
-            var game = new GameObject("Space").AddComponent<SpaceGame>();
-            Set(game, "cam", cam);
-            Set(game, "sun", sun);
-            Set(game, "sparkMaterial", FxMat("Spark", "fx_star.png", Color.white, additive: true, folder: SpaceMaterialsDir));
-            Set(game, "dotMaterial", FxMat("Dot", "fx_dot.png", Color.white, additive: true, folder: SpaceMaterialsDir));
-            T Load<T>(string path) where T : Object => AssetDatabase.LoadAssetAtPath<T>(path);
-            var palette = Load<Texture2D>($"{SpaceArtDir}/tundu_palette.png");
-            var heights = Load<Texture2DArray>($"{SpaceArtDir}/planet_heights.png");
-            if (heights == null) Debug.LogWarning($"[MoveIt] {SpaceArtDir}/planet_heights.png is missing or not an array: run tools/space/heights.py");
-            Set(game, "art.props", Load<GameObject>($"{SpaceArtDir}/SpaceProps.fbx"));
-            // every planet and moon: one material, each one's look in a property block
-            var planet = ShaderMat(SpaceMaterialsDir, "ProcPlanet", "Tundu/ProcPlanet");
-            planet.SetTexture("_Heights", heights);
-            planet.SetColor("_ShadeColor", Hex("#6E6CB4"));
-            planet.SetFloat("_Ambient", 0.3f);
-            planet.SetFloat("_Softness", 0.26f);
-            planet.SetColor("_EdgeColor", new Color(1f, 0.6f, 0.45f, 0.3f));
-            EditorUtility.SetDirty(planet);
-            Set(game, "art.planet", planet);
-            Set(game, "art.halo", ShaderMat(SpaceMaterialsDir, "Halo", "Tundu/Halo"));
-            var star = ShaderMat(SpaceMaterialsDir, "Star", "Tundu/Star");
-            star.SetTexture("_Heights", heights);
-            EditorUtility.SetDirty(star);
-            Set(game, "art.star", star);
-            Set(game, "art.layer", ShaderMat(SpaceMaterialsDir, "PlanetLayer", "Tundu/PlanetLayer"));
-            var dust = ShaderMat(SpaceMaterialsDir, "Dust", "Tundu/Dust");
-            dust.SetColor("_Color", new Color(0.5f, 0.58f, 0.78f, 1f));
-            dust.SetFloat("_Size", 0.07f);
-            dust.SetFloat("_Box", 70f);
-            EditorUtility.SetDirty(dust);
-            Set(game, "art.dust", dust);
-            Set(game, "art.sky", sky);
-            Set(game, "art.glass", ShaderMat(SpaceMaterialsDir, "Glass", "Tundu/Glass"));
-            Set(game, "art.flame", FxMat("Flame", null, Color.white, additive: true, folder: SpaceMaterialsDir));
-            Set(game, "art.glow", FxMat("Glow", "fx_dot.png", Color.white, additive: true, folder: SpaceMaterialsDir));
-            // the belts' rocks: glossy toys, shade tinted violet, a cool rim of light from the nebulae
-            var toon = ToonIn(SpaceMaterialsDir, "Props", gloss: 0.45f, rim: 0.5f, vertex: false);
-            toon.SetTexture("_BaseMap", palette);
-            toon.SetFloat("_Ambient", 0.5f);
-            toon.SetFloat("_GlossPower", 26f);
-            toon.SetColor("_ShadeColor", Hex("#7568D6"));
-            toon.SetColor("_RimColor", new Color(0.62f, 0.72f, 1f, 0.55f));
-            toon.SetFloat("_RimPower", 2.6f);
-            toon.enableInstancing = true;
-            EditorUtility.SetDirty(toon);
-            Set(game, "art.toon", toon);
-            Set(game, "art.heights", heights);
-            var ui = Load<Texture2D>($"{SpaceArtDir}/space_ui.png");
-            Set(game, "art.clouds", Load<Texture2D>($"{SpaceArtDir}/clouds.png"));
-            Set(game, "art.rings", Load<Texture2D>($"{SpaceArtDir}/rings.png"));
-            Set(game, "art.ui", ui);
-            Set(game, "art.uiJson", Load<TextAsset>($"{SpaceArtDir}/space_ui.json"));
-            if (ui == null) Debug.LogWarning($"[MoveIt] {SpaceArtDir}/space_ui.png is missing: run tools/space/art.py");
-            EditorSceneManager.SaveScene(scene, SpaceScenePath);
-        }
-
-        /// <summary>
-        /// Zana!'s garden defence: the garden is built by the game from code (GardenWorld: the sky dome, the meadow and its
-        /// cobbled paths, art/fairy's garden kit instanced, the gloom as the tree is hurt; GloomViews: the creatures put
-        /// together from art/fairy's kit), the fairies are art/fairy's tall heroine with wings made in code. Here: the
-        /// materials (the look's overhaul of 2026-11-17: everything Tundu/Realm, lit per vertex, its colours and light set by
-        /// GardenWorld at runtime), the late-afternoon sun, no real-time shadows and no post-processing (the box has none:
-        /// the editor shows what the box shows), the camera placed every frame.
-        /// </summary>
-        [MenuItem("MoveIt/Build Fairy Scene")]
-        public static void BuildFairyScene()
-        {
-            EnsureFolder(FairyMaterialsDir);
-            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-            RenderSettings.skybox = null;
-            RenderSettings.fog = true;
-            RenderSettings.fogMode = FogMode.Linear;
-            RenderSettings.fogColor = Hex("#FFE6DA");
-            RenderSettings.fogStartDistance = 40f;
-            RenderSettings.fogEndDistance = 260f;
-            RenderSettings.ambientMode = AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = Hex("#B4CCFF");
-            RenderSettings.ambientEquatorColor = Hex("#FFD8D4");
-            RenderSettings.ambientGroundColor = Hex("#84C278");
-            CreateLight(Quaternion.LookRotation(GardenWorld.SunTravel), 1.12f, shadows: false);
-            var sun = Object.FindAnyObjectByType<Light>();
-            sun.color = Hex("#FFE6C2");
-
-            var cam = CreateCamera(Hex("#FFE6D2"));
-            cam.clearFlags = CameraClearFlags.SolidColor;
-            cam.nearClipPlane = 0.2f;
-            cam.farClipPlane = 300f;
-            cam.fieldOfView = 50f;
-            cam.transform.SetPositionAndRotation(new Vector3(0f, 2.6f, -6.5f), Quaternion.Euler(0f, 0f, 0f));
-            cam.GetUniversalAdditionalCameraData().renderPostProcessing = false;
-
-            CreateMotionRig(fullScreenOverlay: false);
-
-            var game = new GameObject("Fairy").AddComponent<FairyGame>();
-            T Load<T>(string path) where T : Object => AssetDatabase.LoadAssetAtPath<T>(path);
-            Set(game, "cam", cam);
-            Set(game, "sun", sun);
-            Set(game, "sparkMaterial", FxMat("Spark", "fx_star.png", Color.white, additive: true, folder: FairyMaterialsDir));
-            var dot = FxMat("Dot", "fx_dot.png", Color.white, additive: true, folder: FairyMaterialsDir);
-            Set(game, "dotMaterial", dot);
-            Set(game, "wingMaterial", ShaderMat(FairyMaterialsDir, "Wing", "Tundu/Wing"));
-            // the garden (art/fairy/props.py: vertex colours, no textures) in Tundu/Realm's variants
-            var props = Load<GameObject>($"{FairyArtDir}/FairyProps.fbx");
-            if (props == null) Debug.LogWarning($"[MoveIt] {FairyArtDir}/FairyProps.fbx is missing: run art/fairy/build.py -- --props --ao --export");
-            Set(game, "art.props", props);
-            Material Realm(string name, System.Action<Material> setup)
-            {
-                var m = ShaderMat(FairyMaterialsDir, name, "Tundu/Realm");
-                foreach (var k in new[] { "_GROUND", "_SKY" }) m.DisableKeyword(k);
-                m.SetFloat("_Cull", (float)CullMode.Back);
-                m.SetFloat("_FogScale", 1f);
-                m.SetFloat("_Sway", 1f);
-                m.renderQueue = -1;
-                m.enableInstancing = true;
-                setup(m);
-                EditorUtility.SetDirty(m);
-                return m;
-            }
-            var detail = Load<Texture2D>($"{FairyArtDir}/garden_detail.png");
-            if (detail == null) Debug.LogWarning($"[MoveIt] {FairyArtDir}/garden_detail.png is missing: run tools/fairy/ground.py");
-            Set(game, "art.ground", Realm("Ground", m =>
-            {
-                m.EnableKeyword("_GROUND");
-                m.enableInstancing = false;
-                m.SetTexture("_DetailMap", detail);
-                m.SetFloat("_DetailScale", 0.16f);
-                m.SetFloat("_DetailStrength", 0.5f);
-                m.SetColor("_PathColor", Hex("#F4D9B0"));
-                m.SetColor("_PathShade", Hex("#B0857E"));
-                m.SetFloat("_AOStrength", 1f);
-                m.SetColor("_RimColor", new Color(1f, 0.93f, 0.78f, 0.12f));
-            }));
-            Set(game, "art.prop", Realm("Props", m =>
-            {
-                m.SetFloat("_AOStrength", 0.62f);
-                m.SetFloat("_Ambient", 0.48f);
-            }));
-            Set(game, "art.grass", Realm("Grass", m =>
-            {
-                m.SetFloat("_Cull", (float)CullMode.Off);
-                m.SetFloat("_AOStrength", 0.9f);
-                m.SetColor("_RimColor", new Color(1f, 0.95f, 0.75f, 0.2f));
-            }));
-            Set(game, "art.cloud", Realm("Clouds", m =>
-            {
-                m.SetFloat("_FogScale", 0.32f);
-                m.SetFloat("_Sway", 0f);
-                m.SetFloat("_Ambient", 0.62f);
-                m.SetFloat("_Softness", 0.3f);
-                m.SetColor("_ShadeColor", Hex("#C9C2F2"));
-                m.SetColor("_RimColor", new Color(1f, 0.97f, 0.9f, 0.5f));
-            }));
-            Set(game, "art.sky", Realm("SkyDome", m =>
-            {
-                m.EnableKeyword("_SKY");
-                m.enableInstancing = false;
-                m.SetFloat("_Cull", (float)CullMode.Off);
-                m.renderQueue = 2499;   // after the garden: only where nothing else is drawn
-            }));
-            Set(game, "art.glow", dot);
-            Set(game, "art.shadow", FxMat("Shadow", "fx_dot.png", Color.white, additive: false, folder: FairyMaterialsDir));
-            // the creatures: the kit, where its parts go, the gloom shader, the pixie's bubble, the shapes' bubbles
-            var ui = Load<Texture2D>($"{FairyArtDir}/fairy_ui.png");
-            if (ui == null) Debug.LogWarning($"[MoveIt] {FairyArtDir}/fairy_ui.png is missing: run tools/fairy/art.py");
-            Set(game, "gloom.kit", Load<GameObject>($"{FairyArtDir}/GloomKit.fbx"));
-            Set(game, "gloom.anchors", Load<TextAsset>($"{FairyArtDir}/gloom_kit.json"));
-            Set(game, "gloom.gloom", ShaderMat(FairyMaterialsDir, "Gloom", "Tundu/Gloom"));
-            Set(game, "gloom.bubble", ShaderMat(FairyMaterialsDir, "Bubble", "Tundu/Bubble"));
-            var runes = FxMat("Runes", null, Color.white, additive: false, folder: FairyMaterialsDir);
-            runes.SetTexture("_BaseMap", ui);
-            EditorUtility.SetDirty(runes);
-            Set(game, "gloom.runes", runes);
-            Set(game, "gloom.glow", dot);
-            Set(game, "ui", ui);
-            Set(game, "uiJson", Load<TextAsset>($"{FairyArtDir}/fairy_ui.json"));
-            EditorSceneManager.SaveScene(scene, FairyScenePath);
         }
 
         static Material ShaderMat(string folder, string name, string shaderName)
@@ -542,13 +238,19 @@ namespace MoveIt.EditorTools
             Set(game, "lineArtMaterial", PaintFxMat("PaintLineArt", BlendMode.SrcAlpha, BlendMode.OneMinusSrcAlpha, Hex("#1E1E24")));
             Set(game, "brushMaterial", PaintBrushMat());
             Set(game, "strokeMaterial", PaintStrokeMat());
-            // the studio (tools/paint/art.py)
+            // the room and the character (art/paint), the screen (tools/paint/hud_art.py)
             const string art = "Assets/Games/Paint/Art/";
             Set(game, "uiSheet", AssetDatabase.LoadAssetAtPath<Texture2D>(art + "paint_ui.png"));
             Set(game, "uiJson", AssetDatabase.LoadAssetAtPath<TextAsset>(art + "paint_ui.json"));
-            Set(game, "studioTexture", AssetDatabase.LoadAssetAtPath<Texture2D>(art + "studio.png"));
-            Set(game, "boardTexture", AssetDatabase.LoadAssetAtPath<Texture2D>(art + "board.png"));
-            Set(game, "paperTexture", AssetDatabase.LoadAssetAtPath<Texture2D>(art + "paper.png"));
+            Set(game, "roomTexture", AssetDatabase.LoadAssetAtPath<Texture2D>(art + "paint_room.png"));
+            Set(game, "palModel", AssetDatabase.LoadAssetAtPath<GameObject>(art + "PaintPal.fbx"));
+            var pal = ShaderMat(PaintMaterialsDir, "PaintPal", "Tundu/PaintPal");
+            pal.SetTexture("_Ball", AssetDatabase.LoadAssetAtPath<Texture2D>(art + "paint_light.png"));
+            EditorUtility.SetDirty(pal);
+            Set(game, "palMaterial", pal);
+            // camera mode's picture: Vishu!'s cleaning and light meter, its own colours
+            Set(game, "cameraCleanMaterial", ShaderMat(DressMaterialsDir, "MirrorPrep", "Hidden/Tundu/MirrorPrep"));
+            Set(game, "cameraGradeMaterial", ShaderMat(PaintMaterialsDir, "PaintCamera", "Hidden/Tundu/PaintCamera"));
             EditorSceneManager.SaveScene(scene, PaintScenePath);
         }
 
@@ -936,60 +638,6 @@ namespace MoveIt.EditorTools
         }
 
         /// <summary>
-        /// Volejboll!: Sporte!'s beach (the venue, its crowd and the sea, a children's net) with Tenis!'s look and settings:
-        /// no real-time shadows (VolleyFx draws the sun's as soft shapes on the sand), gentle post-processing (the box has
-        /// none), the camera high behind the near team (the game places it every frame). The game sets the beach's daylight
-        /// at runtime (Daylight.Beach).
-        /// </summary>
-        [MenuItem("MoveIt/Build Volley Scene")]
-        public static void BuildVolleyScene()
-        {
-            EnsureFolder(VolleyMaterialsDir);
-            var horizon = Hex("#CBEFFA");
-            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-            var sky = SkyMat(horizon, VolleyMaterialsDir, top: Hex("#1F7FE6"), bottom: Hex("#7FC9E0"));
-            RenderSettings.skybox = sky;
-            RenderSettings.fog = true;
-            RenderSettings.fogMode = FogMode.Linear;
-            RenderSettings.fogColor = Hex("#D7F1FA");
-            RenderSettings.fogStartDistance = 150f;
-            RenderSettings.fogEndDistance = 1300f;
-            RenderSettings.ambientMode = AmbientMode.Flat;
-            RenderSettings.ambientLight = new Color(0.62f, 0.66f, 0.74f);
-            CreateLight(Quaternion.Euler(40f, 205f, 0f), 1.4f, shadows: false);
-            var sun = Object.FindAnyObjectByType<Light>();
-            sun.color = Hex("#FFEBC2");
-
-            var cam = CreateCamera(horizon);
-            cam.clearFlags = CameraClearFlags.Skybox;
-            cam.nearClipPlane = 0.3f;
-            cam.farClipPlane = 1500f;
-            var view = VolleyGame.CameraViews[0];
-            cam.fieldOfView = view.Fov;
-            cam.transform.SetPositionAndRotation(new Vector3(0f, view.Height, -(VolleyMatch.HalfLength + view.Behind)), Quaternion.Euler(view.Pitch, 0f, 0f));
-            cam.GetUniversalAdditionalCameraData().renderPostProcessing = true;
-            var post = new GameObject("Post Processing").AddComponent<Volume>();
-            post.isGlobal = true;
-            post.sharedProfile = PostProfile("Assets/Games/Volley/VolleyPost.asset", contrast: 6f, saturation: 4f, exposure: 0f, vignette: 0.16f);
-
-            CreateMotionRig(fullScreenOverlay: false);
-
-            var game = new GameObject("Volley").AddComponent<VolleyGame>();
-            Set(game, "cam", cam);
-            Set(game, "sun", sun);
-            Set(game, "actorMaterial", ToonIn(VolleyMaterialsDir, "Actor", gloss: 0.6f, rim: 0.18f, vertex: true));
-            Set(game, "sparkMaterial", FxMat("Spark", "fx_star.png", Color.white, folder: VolleyMaterialsDir));
-            Set(game, "dotMaterial", FxMat("Dot", "fx_dot.png", Color.white, folder: VolleyMaterialsDir));
-            Set(game, "trailMaterial", FxMat("Trail", null, Color.white, additive: true, folder: VolleyMaterialsDir));
-            Set(game, "shadowMaterial", FxMat("Shadow", null, Color.white, folder: VolleyMaterialsDir));
-            Set(game, "glowMaterial", FxMat("Glow", "fx_dot.png", Color.white, additive: true, folder: VolleyMaterialsDir));
-            Set(game, "skyMaterial", sky);
-            Set(game, "waterMaterial", ShaderMat(VolleyMaterialsDir, "Water", "Tundu/Water"));
-            SetSportsArt(game, VolleyMaterialsDir);
-            EditorSceneManager.SaveScene(scene, VolleyScenePath);
-        }
-
-        /// <summary>
         /// Gara!: the track is built by the game from code (KartWorld: the road, the ground, the scenery from art/kart's
         /// props and Vrapo!'s dino valley), its daylight set per track. Tenis!'s look and settings: no real-time shadows
         /// (KartFx draws soft ones), gentle post-processing (the box has none), the chase camera placed every frame.
@@ -1339,50 +987,44 @@ namespace MoveIt.EditorTools
         [MenuItem("MoveIt/Build Runner Scene")]
         public static void BuildRunnerScene()
         {
-            // Vrapo!, the console polish of 2026-11-18: art/runner's valley kit and Dino, lit per vertex (Tundu/Valley) and
-            // Dino per pixel (Tundu/Hero); the world, the camera's shots, the time of day and the HUD are built at runtime
+            // Vrapo! (rebuilt 2026-12-23): art/vrapo's valley with the light painted in, Dino lit by one picture of a ball; no lamp, no shadow map,
+            // no post: the world, the camera, the hours and the screen are the game's (RunnerWorld, RunnerCamera, RunnerHud)
             EnsureFolder(RunnerMaterialsDir);
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             RenderSettings.skybox = null;
             RenderSettings.fog = false;
-            RenderSettings.ambientMode = AmbientMode.Trilight;
+            RenderSettings.ambientMode = AmbientMode.Flat;
 
-            CreateLight(Quaternion.Euler(40f, 30f, 0f), 1.1f, shadows: false);
-            var sun = Object.FindAnyObjectByType<Light>();
-            sun.color = Hex("#FFE8C6");
-
-            var cam = CreateCamera(Hex("#CFE8FA"));
-            cam.transform.position = new Vector3(0f, 3.4f, -6.5f);
-            cam.transform.rotation = Quaternion.Euler(14f, 0f, 0f);
-            cam.farClipPlane = 620f;
-            cam.fieldOfView = 60f;
+            var cam = CreateCamera(Hex("#CCEBFA"));
+            cam.transform.position = new Vector3(0f, 4f, -6.6f);
+            cam.farClipPlane = 640f;
             cam.GetUniversalAdditionalCameraData().renderPostProcessing = false;
             cam.GetUniversalAdditionalCameraData().renderShadows = false;
 
             CreateMotionRig(fullScreenOverlay: false);
 
             var game = new GameObject("Runner").AddComponent<RunnerGame>();
-            var fx = game.gameObject.AddComponent<RunnerFx>();
+            var fx = new GameObject("Fx").AddComponent<RunnerFx>();
             var playerGo = new GameObject("Player");
             var player = playerGo.AddComponent<RunnerPlayer>();
             var dinoModel = AssetDatabase.LoadAssetAtPath<GameObject>(DinoModelPath);
             if (dinoModel != null)
             {
-                // Dino from art/runner (Blender): his own vertex colours, lit per pixel
                 var dino = (GameObject)PrefabUtility.InstantiatePrefab(dinoModel);
                 dino.name = "Dino";
                 dino.transform.SetParent(playerGo.transform, false);
-                var hero = HeroMat();
-                foreach (var r in dino.GetComponentsInChildren<Renderer>())
-                {
-                    r.sharedMaterial = hero;
-                    r.shadowCastingMode = ShadowCastingMode.Off;
-                    r.receiveShadows = false;
-                }
+                var toy = VrapoMat("VrapoToy", "Tundu/VrapoToy", "vrapo_light.png");
+                var shadow = VrapoMat("VrapoShadow", "Tundu/VrapoShadow");
                 foreach (var smr in dino.GetComponentsInChildren<SkinnedMeshRenderer>())
                 {
-                    smr.updateWhenOffscreen = true;    // the curved world moves him off his bounds
+                    // the same mesh twice: him, and laid flat on the path his shadow
+                    smr.sharedMaterials = new[] { toy, shadow };
+                    smr.shadowCastingMode = ShadowCastingMode.Off;
+                    smr.receiveShadows = false;
+                    smr.updateWhenOffscreen = false;
+                    smr.localBounds = new Bounds(smr.localBounds.center, Vector3.one * 8f);
                     smr.quality = SkinQuality.Bone4;
+                    Set(player, "skin", smr);
                 }
                 var animator = dino.GetComponent<Animator>();
                 if (animator == null) animator = dino.AddComponent<Animator>();   // (not ??: Unity's fake null)
@@ -1396,32 +1038,29 @@ namespace MoveIt.EditorTools
 
             Set(game, "player", player);
             Set(game, "cam", cam);
-            Set(game, "sun", sun);
             Set(game, "fx", fx);
-            Set(game, "art.kit", Art("Valley"));
-            Set(game, "art.prop", ValleyMat("Valley"));
-            Set(game, "art.ground", ValleyMat("ValleyGround", ground: true));
-            Set(game, "art.sky", ValleyMat("ValleySky", sky: true));
-            Set(game, "art.shadow", ValleyFxMat("ValleyShadow", "fx_dot.png", new Color(0.12f, 0.1f, 0.28f, 1f), additive: false));
-            Set(game, "art.glow", ValleyFxMat("ValleyGlow", "fx_dot.png", Color.white, additive: true));
-            Set(game, "hudSheet", AssetDatabase.LoadAssetAtPath<Texture2D>($"{RunnerArtDir}/runner_ui.png"));
-            Set(game, "hudJson", AssetDatabase.LoadAssetAtPath<TextAsset>($"{RunnerArtDir}/runner_ui.json"));
-
-            Set(fx, "dustMaterial", ValleyFxMat("ValleyDust", "fx_dot.png", Color.white, additive: false));
-            Set(fx, "starMaterial", ValleyFxMat("ValleyStar", "fx_sparkle.png", Color.white, additive: true));
-            Set(fx, "streakMaterial", ValleyFxMat("ValleyStreak", "fx_streak.png", Color.white, additive: true));
-            Set(fx, "leafMaterial", ValleyFxMat("ValleyLeaf", "fx_leaf.png", Color.white, additive: false));
-            Set(fx, "glowMaterial", ValleyFxMat("ValleyFirefly", "fx_dot.png", Color.white, additive: true));
+            Set(game, "art.kit", Art("Vrapo"));
+            var place = VrapoMat("VrapoPlace", "Tundu/VrapoPlace");
+            place.EnableKeyword("_PACKED");     // (the stretches' corners: VrapoPack)
+            Set(game, "art.place", place);
+            Set(game, "art.thing", VrapoMat("VrapoThing", "Tundu/VrapoPlace"));
+            Set(game, "art.ground", VrapoMat("VrapoGround", "Tundu/VrapoGround", "vrapo_ground.png", "_Detail"));
+            Set(game, "art.shade", VrapoMat("VrapoShade", "Tundu/VrapoShade"));
+            var eggs = VrapoMat("VrapoEggs", "Tundu/VrapoPlace");
+            eggs.enableInstancing = true;
+            Set(game, "art.eggs", eggs);
+            Set(game, "art.sky", VrapoMat("VrapoSky", "Tundu/VrapoSky"));
+            Set(game, "art.sheet", AssetDatabase.LoadAssetAtPath<Texture2D>($"{RunnerArtDir}/vrapo_ui.png"));
+            Set(fx, "material", VrapoMat("VrapoBits", "Tundu/VrapoBits"));
 
             EditorSceneManager.SaveScene(scene, RunnerScenePath);
         }
 
-        /// <summary>Tundu/Valley for Vrapo!'s valley (instanced; the world makes its variants at runtime): the props, or the
-        /// floor (_GROUND, with tools/runner/ground.py's detail), or the sky dome (_SKY).</summary>
-        static Material ValleyMat(string name, bool ground = false, bool sky = false)
+        /// <summary>One of Vrapo!'s materials (its own shaders; the light ball for Dino, the detail for the floor).</summary>
+        static Material VrapoMat(string name, string shaderName, string picture = null, string slot = "_Ball")
         {
             string path = $"{RunnerMaterialsDir}/{name}.mat";
-            var shader = Shader.Find("Tundu/Valley");
+            var shader = Shader.Find(shaderName);
             var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
             if (mat == null)
             {
@@ -1429,41 +1068,12 @@ namespace MoveIt.EditorTools
                 AssetDatabase.CreateAsset(mat, path);
             }
             mat.shader = shader;
-            mat.enableInstancing = true;
-            mat.shaderKeywords = new string[0];
-            if (ground)
-            {
-                mat.EnableKeyword("_GROUND");
-                mat.SetTexture("_DetailMap", AssetDatabase.LoadAssetAtPath<Texture2D>($"{RunnerArtDir}/ground_detail.png"));
-                mat.SetVector("_DetailScale", new Vector4(1f / 4.4f, 1f / 5f, 0f, 0f));
-            }
-            if (sky) mat.EnableKeyword("_SKY");
+            if (picture != null) mat.SetTexture(slot, AssetDatabase.LoadAssetAtPath<Texture2D>($"{RunnerArtDir}/{picture}"));
             EditorUtility.SetDirty(mat);
             return mat;
         }
 
-        /// <summary>Tundu/ValleyFx: Vrapo!'s particles and soft shadows, on the curved world.</summary>
-        static Material ValleyFxMat(string name, string texture, Color tint, bool additive)
-        {
-            string path = $"{RunnerMaterialsDir}/{name}.mat";
-            var shader = Shader.Find("Tundu/ValleyFx");
-            var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
-            if (mat == null)
-            {
-                mat = new Material(shader);
-                AssetDatabase.CreateAsset(mat, path);
-            }
-            mat.shader = shader;
-            mat.SetTexture("_BaseMap", texture != null ? AssetDatabase.LoadAssetAtPath<Texture2D>($"{RunnerArtDir}/{texture}") : null);
-            mat.SetColor("_BaseColor", tint);
-            mat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
-            mat.SetFloat("_DstBlend", additive ? (float)BlendMode.One : (float)BlendMode.OneMinusSrcAlpha);
-            mat.enableInstancing = true;
-            EditorUtility.SetDirty(mat);
-            return mat;
-        }
-
-        /// <summary>Tundu/Hero: Dino's material (his vertex colours, AO, gloss and glow), Vrapo!'s and Gara!'s dino.</summary>
+        /// <summary>Tundu/Hero: Dino's material in Vishu! and Gara! (his vertex colours, how open, gloss and glow).</summary>
         static Material HeroMat()
         {
             string path = $"{RunnerMaterialsDir}/Hero.mat";
@@ -1670,16 +1280,19 @@ namespace MoveIt.EditorTools
         {
             var clips = AssetDatabase.LoadAllAssetsAtPath(DinoModelPath).OfType<AnimationClip>()
                 .Where(c => !c.name.StartsWith("__preview__")).ToDictionary(c => c.name);
-            AssetDatabase.DeleteAsset(DinoControllerPath);
-            var controller = AnimatorController.CreateAnimatorControllerAtPath(DinoControllerPath);
+            // (the asset stays the same one: Vishu!'s and Gara!'s scenes point at it)
+            var controller = AssetDatabase.LoadAssetAtPath<AnimatorController>(DinoControllerPath);
+            if (controller == null) controller = AnimatorController.CreateAnimatorControllerAtPath(DinoControllerPath);
             var machine = controller.layers[0].stateMachine;
-            foreach (var name in new[] { "Idle", "LookAround", "Wave", "Ready", "Run", "Jump", "Flip", "Slide", "Hit", "Dizzy", "Cheer", "Dance" })
+            foreach (var old in machine.states) machine.RemoveState(old.state);
+            foreach (var name in new[] { "Idle", "LookAround", "Wave", "Ready", "Run", "Jump", "Flip", "Slide", "Trip", "Hit", "Dizzy", "Cheer", "Dance" })
             {
                 var state = machine.AddState(name);
                 if (clips.TryGetValue(name, out var clip)) state.motion = clip;
                 else Debug.LogWarning($"[MoveIt] Dino.fbx has no '{name}' clip");
                 if (name == "Idle") machine.defaultState = state;
             }
+            EditorUtility.SetDirty(controller);
             return controller;
         }
 

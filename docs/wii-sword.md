@@ -410,3 +410,113 @@ On the box (2026-12-17 ~12:15, `builds/android/Tundu.apk`; the one before is
 player over Wi-Fi through the hand path 45.8-56.8 fps with the details overlay on (main thread 11-19 ms), its guards and
 cuts read in their ways, no errors, 60 °C. Some of its wind-ups read as light cuts (speeds 6-9 in Wii's measure: the lower
 thresholds' price), to be tuned on a recording of the user.
+
+## The whole of Swordplay, watched in Dolphin (2026-12-22)
+
+For Dueli!'s full game: every screen of Resort's Swordplay photographed and its sounds recorded (Dolphin; the pictures and
+recordings stay in `D:\WiiStudy`, nothing of Nintendo's is in the repo). Metres and degrees are Wii's own, read from its camera.
+
+**How it looks.** Midday sun on water: a white platform with a blue middle and a coral rim on white truss legs, an arc of stands,
+an island behind. Few, clear colours; long slanted shadows; people of plain parts lit by a picture of a ball (as in Boxing). Your
+own body is see-through, its sword and forearm solid. One sword is blue, the other red. On the screen: two strips with a face and a
+name, a pill a round between them, nothing else.
+
+| Shot | Eye | What it does |
+|---|---|---|
+| The duel | 1.58 m behind you, 1.38 m up, 10 degrees down, field of view 50 | stays behind you, looks at the other |
+| A round's start | from the side, (-8.1 -> -6.7, 2.8 -> 2.35, 0), 50 | both walk in from 4.1 to 2.3 m; "Round N" on a dark striped band; dissolves behind you ("Ready", "Fight!") |
+| You fall | 0.8 s after the hit, fixed at (3.7, -8.0, -17.6), 27 -> 50 | follows the faller 16 m down to a tall white splash with rings |
+| They fall | the duel's | walks up to the edge and looks over it |
+| The replay | far to the side, (-2.1, 2.0, -13.7), a long lens 16 -> 40 | the last hit again, slower, a strip across the picture |
+| The end | low in front of the winner, the sky behind | the result on a pale band, then "Play Again / Quit" |
+
+**Effects.** A swing leaves a clear fan. Your hit: a cyan star and a ring. A hit on you: a pink burst, thin orange lines from the
+edges, your body solid for a moment. A block: pale yellow sparks in arcs. Near the water: "Watch out!" and a yellow mark.
+
+**Speed Slice.** A square in town, both side by side seen from behind, each with their own copy of the thing. The judge throws it,
+it lands, an arrow appears over each; the first right cut has the point (a green check, that side's flag up). Ten beads a side.
+About four seconds a point.
+
+**Showdown.** A card with the stage's name, then a path with groups of about five in an arc. Three hearts at the bottom left, a
+percentage at the bottom right, somebody bigger at the end.
+
+**How it sounds** (peaks against the loudest). A medium hit -7..-9 dB, a heavy one -3..-4, 20 dB down after 450 ms: a third of it
+under 300 Hz, a third at 800-2500 Hz, 5-15 % at 2.5-6 kHz. A hit on you -6 dB, brighter (~30 % at 2.5-6 kHz). A block -10..-12
+dB, ringing for a quarter of a second. A swish -18..-21 dB. The crowd a bed at -25..-35 dB that swells. No tune in a duel: two
+streams of drums, one calm and one hot, of the same length, faded into one another.
+
+**The computer's hardest record**: the database goes on past rank 22 (Teuta's) to rank 0; Dueli!'s seventh opponent is rank 8's
+with rank 0's share of feints.
+
+## Dueli!, the full game (2026-12-22)
+
+What Dueli! took from all of the above, and what is its own. Games over the same rules and the same camera reading
+(`Assets/Games/Blade/Scripts`; the look as code in `art/blade` and `tools/blade`, the sounds in `tools/music/blade_sfx.py`):
+
+- **Dueli** (`BladeDuelMode`): Wii's shots above, the last round on a smaller floor (5 -> 3.4 m: the outer ring breaks off
+  in pieces), seven opponents, or two people with the screen split.
+- **Prerja** (`BladeSlice`, `BladeCutMode`): first to ten, Wii's three-second wait after a wrong cut and its band that hurries whoever
+  is behind. Ours: 42 degrees either side of the arrow counts; a hand going back the other way first is a draw-back, not a wrong
+  cut, if the right one follows within half a second; things are really cut, along the line of the swing (`BladeSlicer`).
+- **Kalaja** (taken out again on 2026-12-23: the user keeps the first two games; its code is in `D:\Backups\dueli-carved-look-2026-12-23`): six stages from the meadow to the castle. Wii's crowd round you became at most three in
+  front at a time: a camera can say which way a cut went, not at whom of a crowd. A cut across goes through all three, a
+  downward one meets the middle; a guard across stops it there.
+
+## The sword follows the hand, and a plain look (2026-12-23)
+
+The user after playing it: "the sword isn't responsive enough, the model or the game needs improvement to track the hand swings ... keep the
+first 2 games only ... i didnt mean for the style to be albanian, just need cute normal production ready models ... keep it simple and less ai
+looking. less is more ... do mii style characters for now".
+
+**Why swings were missed.** Replayed on the user's own fast arms recorded on the box (seven Boks! bouts, the prompted punches and the routine of
+punches and waves: 31 minutes of poses, the strikes labelled from the path smoothed both ways in time; nobody has recorded them duelling yet), the old reader (`BladeReader`) caught **70 of
+207 strikes**. It wasn't the pose model: the rules asked for too much (0.32 torso lengths of way at 2.6 a second measured from a rest, a full
+second before the arm might come back, nothing upward unless very hard, and a doubtful sample threw the swing away). Now:
+
+- **185 of 207** are read, and 81 of the 92 upward ones, at the swing's fastest moment (the middle one 0 ms from it, eight in ten between 67 ms
+  before it and 43 ms after). The price: 23 of 112 draw-backs and 73 of 272 arms coming home count as cuts too, mostly light
+  ones. Both hands going up into a guard or down out of it are none (`NeedAlike`).
+- **To and fro is a cut each way.** What tells a draw-back is that it's slower than what follows, not that it goes the other way.
+- **A second quick cut waits its turn** (`Duellist.Waiting`, at most `CutWaits` 0.45 s) instead of being lost while the first is under way.
+- **A person's lunge takes 0.08 s** (`PersonLungeSeconds`; Wii's 0.13 stays the computer's): the camera has already taken its share.
+- **The drawn sword whips along the cut the moment it's read** (`BladeActor.Whip`: 0.10 s there, 0.06 held, 0.17 back to the hand), so a swing the
+  camera saw in three pictures looks like a swing.
+- **Prerja**: a cut the arrow's way counts at once; one any other way is judged once the swing is through (its first part often points
+  elsewhere), and the wait after a wrong one is 1.5 s for a person (3 for the computer).
+- A guard may stand nearly upright (the lower hand down by the belly).
+
+Simulated people win as before (duels of 6 against the seven: good 6 6 6 6 5 2 2, child 6 4 3 6 0 0 0; cuttings of 24: good 24 24 24 24 22 18 15,
+child 24 24 14 5 0 0 0); standing still never. The strikes are counted by `tools/motion/blade_bench/score.sh <recordings>`.
+
+**The look.** The carved animals in costume are gone (`D:\Backups\dueli-carved-look-2026-12-23`); so are helmets, pads, stands, crowds, a village and
+the drum. What's left:
+
+- **People** (`art/blade/people.blend`, made once by `people.py`, then the user's to change by hand: `art/blade/README.md`): one simple body for
+  all ten, different hair, skin and shirt; plain clothes; one skeleton with ordinary names. Unity reads the file's own material colours
+  (`BladeArtImport`). Names: Ari, Bora, Niko, Lea, Tomi, Dea, Maks.
+- **Two places**: a white round platform with a blue middle and a red ring on one foot in a calm sea, five low islands, a sail
+  (`arena.py`); a round of pale stone on a lawn with a hedge, round trees and hills (`park.py`).
+- **The screen**: flat colours, one round edge a word, no shine; two names, three dots, a word now and then; the menu's two pictures are taken in
+  the game (`BladePicturesTests.Cards`, then `tools/blade/hud.py`).
+- **You, see-through**: pale glass, clear in the middle and seen at its edge; hands and sword solid.
+- **Sounds**: steps on a firm floor, a real splash, the sea underneath; soft drums, sticks and a shaker, bongos and claps when it gets close.
+
+## A field of cherry trees, and nobody falls (2026-12-25)
+
+The user: "fully polish the new sword game. i dont like that at the moment it is in a platform like in the wii game. find another environment (not round like and where you
+fall off) i dont want the game to look like ai at all". Shown three finished pictures (a ship's deck, a wooden hall, a cherry garden) they chose the garden, then: "make it an
+open field cherry field, something (only in concept) you would find in tsushima". So the mood only: wind, long grass, petals, two people under two trees; no place, figure or design of that game.
+
+**What replaces the edge.** Two old cherry trees stand 10.7 m apart, each duellist starts before their own (`BladeRules.TreeAt` 5.35, `StartOffset` 2.28). A hit pushes the other back as before
+(Wii's measured push); at `BackAt` 4.6 m their back is against the tree and they're **cornered** (the last `Corner` 0.95 m). **The next clean hit there knocks the sword out of their hand**: it turns over in the
+air and sticks in the ground, they sit down against the trunk, the tree sheds its petals, and the round is lost (`Stance.Disarmed`; `DuelEventKind.Cornered`, `Against`, `Disarmed`). A guard still
+holds at the tree, and whoever blocks there can fight their way out again. The sides are soft: nobody leaves the way (`Side` 0.85). 45 seconds a round, two rounds win; when the time is up whoever
+has gained more ground has it, and if that is nearly even (`Ground` 0.35 m) the next hit decides (`LastHit`). Gone: the platform, the fall, the splash, the smaller floor of the last round, draws.
+
+Simulated people, duels of 6 against Ari .. Maks: perfect 6 everywhere; good 6 6 6 6 6 4 3; careful child 6 6 5 6 0 0 0; child 6 6 4 5 4 0 0; nonstop swinging 6 6 6 6 6 0 1; only guarding, standing still 0.
+
+**The look** (`art/blade/field.py`): the way is trodden grass, the field long grass in two greens with silver plumes and a few red flowers, more cherry trees, soft hills, a pale mountain. Every
+corner carries its light (three painted tones and rays to the sun), the wind moves the corners (`Tundu/BladePlace`); a duellist stepping hard stirs the grass and the crown over them. A morning, an afternoon and an evening, a round each.
+You are solid now, not glass: the camera stands over your left shoulder (`BladeShots.Behind`), further out when the two are close, round your side when you're driven back to your tree.
+Hits are one white stroke and petals thrown the way of the cut. On the screen: the two faces on the line between two little trees, a flower for a round won, cream letters cut by one stroke.
+Prerja is in the same field, on two stumps. The menu's tune is "Fusha me Lule"; the wind instead of the sea.

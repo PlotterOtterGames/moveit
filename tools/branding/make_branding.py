@@ -6,9 +6,9 @@ Outputs
     unity/MoveItGames/Assets/Branding/tv_banner.png   Android TV banner (320x180)
     unity/MoveItGames/Assets/Branding/logo.png        logo for in-game screens (transparent, for dark backgrounds)
     unity/MoveItGames/Assets/Branding/mark.png        the jumping figure alone (transparent)
-    tools/branding/out/bootanimation.zip              Android boot animation: the figure jumps in, the letters pop
-                                                      in, then it keeps hopping until the box has booted
-    tools/branding/out/logo.bmp                       first boot screen (bootloader logo) for the ODM / Rockchip image
+    tools/branding/out/bootanimation.zip              Android boot animation: the logo's ball bounces in the dark until the
+                                                      box has booted, then jumps out at the top (the app goes on from there)
+    tools/branding/out/logo.bmp                       first boot screen (bootloader logo) for the ODM / Rockchip image: that ball
     tools/branding/out/boot-preview.gif               the boot animation as a GIF, for reviews
 
 Run with the motion service's Python (Pillow is already installed there):
@@ -22,7 +22,7 @@ import math
 import zipfile
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
 
 import logo
 
@@ -31,21 +31,6 @@ BRAND_JSON = ROOT / "unity/MoveItGames/Assets/Resources/brand.json"
 OUT = Path(__file__).resolve().parent / "out"
 BRAND_DIR = ROOT / "brand/logo"
 UNITY_BRANDING = ROOT / "unity/MoveItGames/Assets/Branding"
-
-# Tagline font until the brand fonts (Fredoka / Nunito, OFL) are added to the repo.
-FONT_CANDIDATES = [
-    "C:/Windows/Fonts/segoeuib.ttf",
-    "C:/Windows/Fonts/arialbd.ttf",
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-]
-
-
-def font(size):
-    for path in FONT_CANDIDATES:
-        if Path(path).exists():
-            return ImageFont.truetype(path, size)
-    return ImageFont.load_default(size=size)
-
 
 def rgb(hex_color):
     h = hex_color.lstrip("#")
@@ -57,11 +42,6 @@ def mix(a, b, t):
     return tuple(round(x + (y - x) * t) for x, y in zip(a, b))
 
 
-def ease_out(t):
-    t = max(0.0, min(1.0, t))
-    return 1 - (1 - t) ** 3
-
-
 def colors_on_dark(brand):
     return {"letters": brand["text"], "figure": brand["primary"], "head": brand["secondary"]}
 
@@ -70,152 +50,78 @@ def colors_on_light(brand):
     return {"letters": brand["background"], "figure": brand["secondary"], "head": brand["grape"]}
 
 
-# ---------------------------------------------------------------------------------------------------- the logo scene
-
-class Scene:
-    """The wordmark split into sprites (one per letter + the figure) at one scale, so frames can animate them."""
-
-    def __init__(self, brand, logo_width_px, colors):
-        self.els, self.box = logo.wordmark()
-        x0, y0, x1, y1 = self.box
-        self.k = logo_width_px / (x1 - x0)          # pixels per logo unit
-        self.size = (round((x1 - x0) * self.k), round((y1 - y0) * self.k))
-        self.sprites = {}
-        for group in (*logo.LETTERS, "figure"):
-            els, box = logo.part(self.els, group)
-            # the two u's share the group name: render each connected letter separately by x
-            for i, (sub, sub_box) in enumerate(split_same_letter(els)):
-                img = logo.render(sub, sub_box, colors, (sub_box[3] - sub_box[1]) * self.k)
-                self.sprites[(group, i)] = (img, self.place(sub_box))
-
-    def place(self, box):
-        """Top-left pixel of a sub-box inside the logo image."""
-        return (box[0] - self.box[0]) * self.k, (self.box[3] - box[3]) * self.k
-
-    def draw(self, canvas, origin, letters=1.0, figure_dy=0.0, squash=0.0, letter_delay=0.18, figure_alpha=1.0):
-        """letters: 0..1 progress of the letters popping in (one after another). figure_dy: figure offset in logo
-        units (+ = up). squash: 0 = normal, + = squashed (landing), - = stretched (flying)."""
-        keys = [k for k in self.sprites if k[0] != "figure"]
-        keys.sort(key=lambda k: self.sprites[k][1][0])
-        n = len(keys)
-        for i, key in enumerate(keys):
-            t = (letters - i * letter_delay) / max(1e-6, 1 - (n - 1) * letter_delay)
-            t = max(0.0, min(1.0, t))
-            if t <= 0:
-                continue
-            img, (px, py) = self.sprites[key]
-            s = 0.4 + 0.6 * ease_out(t) + 0.12 * math.sin(math.pi * t)   # pops slightly past full size
-            paste_scaled(canvas, img, origin[0] + px, origin[1] + py, s, s, min(1.0, t * 2.5), anchor="bottom")
-        img, (px, py) = self.sprites[("figure", 0)]
-        sx, sy = 1 + 0.18 * squash, 1 - 0.22 * squash
-        paste_scaled(canvas, img, origin[0] + px, origin[1] + py - figure_dy * self.k, sx, sy, figure_alpha,
-                     anchor="bottom")
-
-    def shadow(self, canvas, origin, height_units, color, alpha):
-        """Oval shadow under the figure: smaller and fainter the higher it is."""
-        img, (px, py) = self.sprites[("figure", 0)]
-        cx = origin[0] + px + img.width / 2
-        gy = origin[1] + self.size[1] - logo.HALF * self.k * 0.2
-        f = 1 / (1 + 0.45 * max(0.0, height_units))
-        w, h = img.width * 0.62 * f, self.k * 0.32 * f
-        layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-        ImageDraw.Draw(layer).ellipse((cx - w / 2, gy - h / 2, cx + w / 2, gy + h / 2),
-                                      fill=(*color, round(255 * alpha * f)))
-        canvas.alpha_composite(layer)
-
-
-def split_same_letter(els):
-    """Groups elements into connected letters (the two u's share a group name) by overlapping x ranges."""
-    items = sorted(els, key=lambda e: logo.bbox([e])[0])
-    groups = []
-    for e in items:
-        b = logo.bbox([e])
-        if groups and b[0] < groups[-1][1][2]:
-            g, gb = groups[-1]
-            g.append(e)
-            groups[-1] = (g, logo.bbox(g))
-        else:
-            groups.append(([e], b))
-    return groups
-
-
-def paste_scaled(canvas, img, x, y, sx, sy, alpha=1.0, anchor="bottom"):
-    w, h = max(1, round(img.width * sx)), max(1, round(img.height * sy))
-    scaled = img.resize((w, h), Image.LANCZOS) if (w, h) != img.size else img
-    if alpha < 1.0:
-        a = scaled.getchannel("A").point(lambda v: round(v * alpha))
-        scaled = scaled.copy()
-        scaled.putalpha(a)
-    cx = x + img.width / 2
-    if anchor == "bottom":
-        top = y + img.height - h
-    else:
-        top = y + (img.height - h) / 2
-    canvas.alpha_composite(scaled, (round(cx - w / 2), round(top)))
-
-
 # ---------------------------------------------------------------------------------------------------- boot animation
+# (2026-12-25) While Android starts there is only the logo's coral ball, bouncing in the dark; as the app is there it lands and lies still.
+# The app's window shows the same still picture while the app loads (window_picture), and its own first film (HomeIntro) begins with it: the ball ducks, jumps out at the top and falls in again on the
+# letters. The bootloader's still picture is the ball at rest too: one unbroken film from the switch to the home screen, and never an empty one.
 
-def boot_frame(brand, size, scene, letters=1.0, figure_dy=0.0, squash=0.0, tagline=1.0, dots_phase=None,
-               figure_alpha=1.0):
+BOUNCE = 0.86          # seconds from floor to floor
+FPS = 30
+
+
+def ball_frame(brand, size, up, flat=0.0):
+    """up: how high over the floor (in balls), flat: pressed so much (- drawn out)."""
     w, h = size
-    bg, text = rgb(brand["background"]), rgb(brand["text"])
-    img = Image.new("RGBA", size, (*bg, 255))
-    origin = ((w - scene.size[0]) / 2, h * 0.43 - scene.size[1] / 2)
-    if figure_alpha > 0:
-        scene.shadow(img, origin, figure_dy + 0.5, (0, 0, 0), 0.35 * figure_alpha)
-    scene.draw(img, origin, letters=letters, figure_dy=figure_dy, squash=squash, figure_alpha=figure_alpha)
-    draw = ImageDraw.Draw(img)
-    if tagline > 0:
-        fnt = font(int(h * 0.045))
-        l, t, r, b = draw.textbbox((0, 0), brand["taglineSq"], font=fnt)
-        draw.text((w / 2 - (r - l) / 2 - l, h * 0.66 - (b - t) / 2 - t), brand["taglineSq"], font=fnt,
-                  fill=mix(bg, rgb(brand["textMuted"]), tagline))
-    if dots_phase is not None:
-        r = h * 0.011
-        for i in range(3):
-            k = max(0.0, 1.0 - abs(((dots_phase * 3) % 3) - i))   # each dot brightens in turn
-            cx, cy = w / 2 + (i - 1) * r * 4, h * 0.78
-            draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=mix(bg, rgb(brand["primary"]), 0.25 + 0.75 * k))
-    return img.convert("RGB")
+    ss = 4
+    bg, ball = rgb(brand["background"]), rgb(brand["secondary"])
+    r = h * 0.040
+    x, floor = w / 2, h * 0.60
+    rx, ry = r * (1 + 0.55 * flat), r * (1 - flat)
+    y = floor - ry - up * 2 * r
+    x0, y0, x1, y1 = (int(x - 4 * r), 0, int(x + 4 * r), int(floor + 2 * r))
+    big = Image.new("RGB", ((x1 - x0) * ss, (y1 - y0) * ss), bg)
+    d = ImageDraw.Draw(big)
+    near = 1 / (1 + 0.55 * max(0.0, up))
+    sw, sh = r * 1.15 * near, r * 0.17 * near
+    q = lambda a, b, c, e: tuple(v * ss for v in (a - x0, b - y0, c - x0, e - y0))
+    d.ellipse(q(x - sw, floor + r * 0.22 - sh, x + sw, floor + r * 0.22 + sh), fill=mix(bg, (0, 0, 0), 0.42 * near))
+    d.ellipse(q(x - rx, y - ry, x + rx, y + ry), fill=ball)
+    img = Image.new("RGB", size, bg)
+    img.paste(big.resize((x1 - x0, y1 - y0), Image.LANCZOS), (x0, y0))
+    return img
 
 
 def boot_frames(brand, size):
-    scene = Scene(brand, size[0] * 0.5, colors_on_dark(brand))
-    intro = []
-    # 0-13: the figure falls in from above (gravity); 14-19: lands and squashes; 20-29: springs back to its jump pose
-    for i in range(48):
-        if i < 14:
-            t = i / 13
-            dy, squash, alpha = 9 * (1 - t * t), -0.25 * t, min(1.0, i / 4)
-        elif i < 20:
-            t = (i - 14) / 5
-            dy, squash, alpha = -0.5 * math.sin(math.pi * t) * 0.6, 0.9 * math.sin(math.pi * t), 1.0
-        elif i < 30:
-            t = (i - 20) / 9
-            dy, squash, alpha = 0.6 * math.sin(math.pi * t) * (1 - t) * 1.6, -0.15 * math.sin(math.pi * t), 1.0
-        else:
-            dy, squash, alpha = 0.0, 0.0, 1.0
-        letters = max(0.0, min(1.0, (i - 15) / 20))
-        tagline = max(0.0, min(1.0, (i - 32) / 12))
-        intro.append(boot_frame(brand, size, scene, letters=letters, figure_dy=dy, squash=squash, tagline=tagline,
-                                figure_alpha=alpha))
-    # loop (1 s): a small hop with a little squash on take-off and landing, loading dots underneath
-    loop = []
-    for i in range(30):
-        t = i / 30
-        hop = max(0.0, math.sin(2 * math.pi * t)) * 0.55
-        squash = 0.35 * max(0.0, -math.sin(2 * math.pi * t)) ** 2
-        loop.append(boot_frame(brand, size, scene, figure_dy=hop, squash=squash, dots_phase=t))
-    return intro, loop
+    """It leaves the floor (once), bounces (till Android is ready), lands and lies still (once)."""
+    high = 4.2
+    n = round(BOUNCE * FPS)
+    press = lambda t: 0.30 * math.exp(-t / 0.035)      # t: seconds from the floor
+
+    def at(i):
+        t = i / n
+        up = 4 * t * (1 - t) * high
+        s = i / FPS
+        flat = press(s) + press(BOUNCE - s) * 0.5 - 0.10 * abs(1 - 2 * t) ** 2 * (1 if 0.06 < t < 0.94 else 0)
+        return ball_frame(brand, size, up, flat)
+    rest = [ball_frame(brand, size, 0)] * 8
+    crouch = [ball_frame(brand, size, 0, 0.32 * math.sin(math.pi / 2 * (k + 1) / 7)) for k in range(7)]
+    loop = [at(i) for i in range(n)]
+    out = []
+    for k in range(12):                                 # one small hop more, then it lies there as it does in the app's window
+        t = k / FPS
+        hop = 0.30
+        up = 4 * (t / hop) * (1 - t / hop) * 0.55 if t < hop else 0.0
+        out.append(ball_frame(brand, size, up, press(t) + (0.30 * math.exp(-(t - hop) / 0.03) * 0.4 if t >= hop else 0.0)))
+    out += [ball_frame(brand, size, 0)] * 2
+    return rest + crouch, loop, out
 
 
-def bootanimation(intro, loop, size, fps=30):
-    """Android bootanimation.zip: part0 plays once (intro), part1 loops until boot completes. Must be STORED."""
+def window_picture(brand):
+    """The app's window until its first own picture: the ball at rest (the motion plugin's res, TunduTheme), and the same for the view Unity lays over it while it loads (BoxBuild.SetStartPicture)."""
+    path = ROOT / "unity/MoveItGames/Assets/Plugins/Android/MoveItMotion.androidlib/src/main/res/drawable-nodpi/tundu_rest.png"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    still = ball_frame(brand, (1920, 1080), 0)
+    still.quantize(64).save(path, optimize=True)
+    still.save(UNITY_BRANDING / "boot_rest.png", optimize=True)
+    return path
+
+
+def bootanimation(intro, loop, last, size, fps=FPS):
+    """Android bootanimation.zip: part0 plays once, part1 loops until boot completes, part2 plays to its end then ("c"). Must be STORED."""
     path = OUT / "bootanimation.zip"
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_STORED) as z:
-        z.writestr("desc.txt", f"{size[0]} {size[1]} {fps}\np 1 0 part0\np 0 0 part1\n")
-        for part, frames in (("part0", intro), ("part1", loop)):
+        z.writestr("desc.txt", f"{size[0]} {size[1]} {fps}\nc 1 0 part0\np 0 0 part1\nc 1 0 part2\n")
+        for part, frames in (("part0", intro), ("part1", loop), ("part2", last)):
             for i, img in enumerate(frames):
                 buf = io.BytesIO()
                 img.save(buf, "PNG", optimize=True)
@@ -223,8 +129,8 @@ def bootanimation(intro, loop, size, fps=30):
     return path
 
 
-def preview_gif(intro, loop, path, width=640):
-    frames = [f.resize((width, round(f.height * width / f.width)), Image.LANCZOS) for f in intro + loop * 3]
+def preview_gif(intro, loop, last, path, width=640):
+    frames = [f.resize((width, round(f.height * width / f.width)), Image.LANCZOS) for f in intro + loop * 3 + last]
     frames[0].save(path, save_all=True, append_images=frames[1:], duration=33, loop=0, optimize=True)
 
 
@@ -312,11 +218,12 @@ def main():
     UNITY_BRANDING.mkdir(parents=True, exist_ok=True)
 
     files = export_logo_files(brand)
-    intro, loop = boot_frames(brand, size)
-    zip_path = bootanimation(intro, loop, size)
-    preview_gif(intro, loop, OUT / "boot-preview.gif")
-    intro[-1].save(OUT / "logo.bmp")  # 24-bit BMP, what Rockchip's bootloader logo expects
-    intro[-1].save(OUT / "preview.png")
+    intro, loop, last = boot_frames(brand, size)
+    zip_path = bootanimation(intro, loop, last, size)
+    preview_gif(intro, loop, last, OUT / "boot-preview.gif")
+    window_picture(brand)
+    intro[0].save(OUT / "logo.bmp")  # 24-bit BMP, what Rockchip's bootloader logo expects: the ball at rest, where the animation begins
+    loop[len(loop) // 3].save(OUT / "preview.png")
     icon_image(brand).save(UNITY_BRANDING / "icon.png")
     banner(brand).save(UNITY_BRANDING / "tv_banner.png")
     els, box = logo.wordmark()

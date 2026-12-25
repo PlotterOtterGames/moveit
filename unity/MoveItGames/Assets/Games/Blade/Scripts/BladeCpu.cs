@@ -35,8 +35,8 @@ namespace MoveIt.Games.Blade
         /// <summary>It attacks again only this long after it was last busy (its cut, a recoil, a hit taken; ours: Wii's tells
         /// are shorter, so its duellists are busy less).</summary>
         public static float Breather = 0.5f;
-        /// <summary>Farther than this from the middle it doesn't circle outward (m).</summary>
-        public static float SafeFromMiddle = 3.5f;
+        /// <summary>This far beside the way it steps back toward its middle (m).</summary>
+        public static float StepsBackFrom = 0.5f;
 
         /// <summary>Cuts it has seen coming and guarded against in time, attacks, counters (the game's log and tests).</summary>
         public int Defended, Attacks, Counters;
@@ -183,13 +183,8 @@ namespace MoveIt.Games.Blade
                 _circleLeft = 1.5f + 2.5f * Next;
                 _circle = Chance(Style.Circling) ? (Chance(0.5f) ? -1f : 1f) : 0f;
             }
-            // near the edge it doesn't walk round toward the water (ours; Wii's only drifts)
-            if (me.FromMiddle > SafeFromMiddle && _circle != 0f)
-            {
-                var toward = other.Position - me.Position;
-                var round = new Vector2(toward.y, -toward.x) * _circle;
-                if (Vector2.Dot(round, me.Position) > 0f) _circle = 0f;
-            }
+            // beside the way it steps back toward its middle (ours; Wii's only drifts)
+            if (Mathf.Abs(me.Position.x) > StepsBackFrom && _circle != 0f && (other.Position.y - me.Position.y) * _circle * me.Position.x > 0f) _circle = -_circle;
             Write(me, _guarding);
         }
 

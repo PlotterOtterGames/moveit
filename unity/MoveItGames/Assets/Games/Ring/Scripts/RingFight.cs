@@ -98,6 +98,9 @@ namespace MoveIt.Games.Ring
 
         public Fighter Other(Fighter f) => Fighters[1 - f.Index];
 
+        /// <summary>Both are people (two players).</summary>
+        public bool People => Fighters[0].Free && Fighters[1].Free;
+
         /// <summary>Advances the fight by <paramref name="seconds"/> (in fixed 60 Hz frames, any rest carried over).</summary>
         public void Step(float seconds)
         {
@@ -678,12 +681,12 @@ namespace MoveIt.Games.Ring
             bool rolls = o.Committed && f.Free && !counter && damage <= RingRules.BigFrom;
             if (rolls) damage *= RingRules.Rolled;
             float hand = g.Side == f.Dominant ? 1f : RingRules.WeakHandShare;
-            float full = damage * RingRules.HealthPerDamage * hand * (f.Free && !o.Free ? RingRules.FreeDamage : 1f);
+            float full = damage * RingRules.HealthPerDamage * hand * (!f.Free ? 1f : o.Free ? RingRules.PeopleDamage : RingRules.FreeDamage);
             full *= f.Hurts / o.Tough;
             if (o.Free && !f.Free && g.Strength > 0f) full *= Mathf.Lerp(RingRules.LeastHurt, 1f, g.Strength) / g.Strength;
             float loss = full * (!body ? 1f : f.Free ? RingRules.FreeBodyShare : RingRules.BodyShare);
 
-            o.Stagger = Mathf.Min(1f, o.Stagger + Mathf.Min(RingRules.StaggerMaxPerHit, RingRules.StaggerPerHealth * full * (f.Free && !o.Free ? RingRules.FreeStagger : 1f)));
+            o.Stagger = Mathf.Min(1f, o.Stagger + Mathf.Min(RingRules.StaggerMaxPerHit, RingRules.StaggerPerHealth * full * (!f.Free ? 1f : o.Free ? RingRules.PeopleStagger : RingRules.FreeStagger)));
             o.FramesSinceHit = 0;
             o.HitsTaken++;
             o.LastHit = g.Kind;
@@ -706,10 +709,11 @@ namespace MoveIt.Games.Ring
                     o.StunLeft = o.Free ? RingRules.FreeHitSeconds : f.Free ? RingRules.HitByFreeSeconds[(int)size] * o.Shaken : RingRules.HitSeconds;
             }
 
-            if ((size == HitClass.Counter || size == HitClass.Big) && Time - _slowAt > RingRules.SlowEvery)
+            // (between two people only a counter's, and only as slow as a big hit's: four hands that never slow down would box on in it)
+            if ((size == HitClass.Counter || size == HitClass.Big && !People) && Time - _slowAt > RingRules.SlowEvery)
             {
                 _slowAt = Time;
-                Slow(size == HitClass.Counter ? RingRules.SlowCounter : RingRules.SlowBig);
+                Slow(size == HitClass.Counter && !People ? RingRules.SlowCounter : RingRules.SlowBig);
             }
             Emit(new FightEvent
             {
@@ -768,7 +772,7 @@ namespace MoveIt.Games.Ring
             o.State = FighterState.Down;
             o.Knockdowns++;
             Other(o).KnockdownsScored++;
-            o.GetUpAt = 2f * (4f * o.Stagger + o.Knockdowns);
+            o.GetUpAt = 2f * (4f * o.Stagger + o.Knockdowns * (People ? RingRules.PeopleDowns : 1f));
             StopGloves();
             Slow(RingRules.SlowDown);
             Phase = FightPhase.Count;
@@ -856,7 +860,8 @@ namespace MoveIt.Games.Ring
         }
 
         /// <summary>After the last round, the judges (Wii's): a round goes to whoever lost less health in it, by more than 0.1,
-        /// else it's even; more rounds win, as many each is a draw.</summary>
+        /// else it's even; more rounds win, as many each is a draw. Between two people (ours) it's then whoever lost less over the whole
+        /// bout: nobody wants to have boxed three rounds against a friend for nothing.</summary>
         void Decide()
         {
             int a = 0, b = 0;
@@ -866,9 +871,21 @@ namespace MoveIt.Games.Ring
                 if (w == 0) a++;
                 else if (w == 1) b++;
             }
+            if (a == b && People)
+            {
+                float d = Lost(Fighters[0]) - Lost(Fighters[1]);
+                if (Mathf.Abs(d) > 0.01f) { if (d < 0f) a++; else b++; }
+            }
             if (a == b) Finish(FightEnd.Draw, -1);
             else Finish(FightEnd.Decision, a > b ? 0 : 1);
             Emit(new FightEvent { Kind = FightEventKind.Decision, Fighter = Winner });
+        }
+
+        static float Lost(Fighter f)
+        {
+            float all = 0f;
+            foreach (float l in f.LostInRound) all += l;
+            return all;
         }
 
         /// <summary>Who the judges give round <paramref name="round"/> (from 0) to; -1 = even.</summary>

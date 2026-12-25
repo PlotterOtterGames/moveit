@@ -8,14 +8,14 @@ using UnityEngine.Rendering;
 namespace MoveIt.EditorTools
 {
     /// <summary>
-    /// Dueli!'s scene (2026-12-16), bare bones: a camera, a light, the motion rig and <see cref="BladeGame"/> with plain
-    /// materials (the person's duellist see-through, Wii's); the game builds its primitives itself. Menu: MoveIt / Build Blade
-    /// Scene (also part of Build All Scenes).
+    /// Dueli!'s scene: a camera, the motion rig and <see cref="BladeGame"/> with its kit: art/blade's models, tools/blade's pictures and
+    /// one material for each kind of thing (Games/Blade/Shaders). No lights: the sun is painted into the models. Menu: MoveIt / Build
+    /// Blade Scene (also part of Build All Scenes).
     /// </summary>
     public static class BladeSceneBuilder
     {
         public const string ScenePath = "Assets/Games/Blade/Blade.unity";
-        const string Materials = "Assets/Games/Blade/Materials";
+        const string Art = "Assets/Games/Blade/Art/", Materials = "Assets/Games/Blade/Materials";
 
         [MenuItem("MoveIt/Build Blade Scene")]
         public static void BuildBladeScene()
@@ -24,21 +24,16 @@ namespace MoveIt.EditorTools
             var camGo = new GameObject("Main Camera") { tag = "MainCamera" };
             var cam = camGo.AddComponent<Camera>();
             cam.clearFlags = CameraClearFlags.SolidColor;
-            cam.backgroundColor = new Color(0.55f, 0.75f, 0.95f);
+            cam.backgroundColor = new Color(0.96f, 0.86f, 0.80f);
             cam.fieldOfView = 48f;
-            cam.nearClipPlane = 0.05f;
-            cam.farClipPlane = 200f;
+            cam.nearClipPlane = 0.10f;
+            cam.farClipPlane = 900f;
             camGo.AddComponent<AudioListener>();
-            camGo.transform.position = new Vector3(0.3f, 2.9f, -4.9f);
-            camGo.transform.LookAt(new Vector3(0f, 0.95f, 2.3f));
-
-            var light = new GameObject("Directional Light").AddComponent<Light>();
-            light.type = LightType.Directional;
-            light.intensity = 1.1f;
-            light.shadows = LightShadows.None;
-            light.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
+            camGo.transform.position = new Vector3(0f, 1.46f, -3.9f);
             RenderSettings.ambientMode = AmbientMode.Flat;
-            RenderSettings.ambientLight = new Color(0.5f, 0.52f, 0.56f);
+            RenderSettings.ambientLight = Color.white;
+            RenderSettings.skybox = null;
+            RenderSettings.fog = false;
 
             var motion = new GameObject("Motion");
             motion.AddComponent<MotionSystem>();
@@ -52,14 +47,45 @@ namespace MoveIt.EditorTools
             so.FindProperty("fullScreen").boolValue = false;
             so.ApplyModifiedPropertiesWithoutUndo();
 
+            if (AssetDatabase.IsValidFolder(Materials)) AssetDatabase.DeleteAsset(Materials);   // (made anew: nothing of an older look left)
             EnsureFolder(Materials);
+            Texture2D light = Texture("blade_light.png"), faces = Texture("blade_faces.png"), sky = Texture("blade_sky.png"), way = Texture("blade_ground.png");
+
+            var body = New("BladeBody", "Tundu/BladeFolk");
+            body.SetTexture("_Ball", light);
+            body.SetTexture("_Decal", faces);
+            var shadow = New("BladeShadow", "Tundu/BladeShadow");
+            var ground = New("BladeGround", "Tundu/BladePlace");
+            ground.EnableKeyword("_GROUND");
+            ground.SetFloat("_Ground", 1f);
+            ground.SetTexture("_Way", way);
+            ground.SetVector("_Covers", new Vector4(1f / 10f, 1f / 18f, 0f, 0f));   // (art/blade/field.py NEAR_X, NEAR_Y)
+            ground.SetFloat("_Stencil", 1f);
+            var grass = New("BladeGrass", "Tundu/BladePlace");
+            grass.EnableKeyword("_WIND");
+            grass.SetFloat("_Wind", 1f);
+            grass.SetFloat("_Cull", (float)CullMode.Off);
+            var far = New("BladeFar", "Tundu/BladePlace");
+            far.SetFloat("_Cull", (float)CullMode.Off);
+            var dome = New("BladeSky", "Tundu/BladeSky");
+            dome.SetTexture("_Clouds", sky);
+            var thing = New("BladeThing", "Tundu/BladeFolk");
+            thing.SetTexture("_Ball", light);
+            thing.SetTexture("_Decal", faces);
+            var effects = New("BladeFx", "Tundu/BladeFx");
+
             var game = new GameObject("Blade").AddComponent<BladeGame>();
-            Set(game, "playerBody", Lit("BladePlayer", new Color(0.35f, 0.62f, 1f, 0.3f), transparent: true));
-            Set(game, "opponentBody", Lit("BladeOpponent", new Color(0.9f, 0.4f, 0.35f)));
-            Set(game, "sword", Lit("BladeSword", new Color(0.85f, 0.88f, 0.95f)));
-            Set(game, "platform", Lit("BladePlatform", new Color(0.92f, 0.92f, 0.9f)));
-            Set(game, "edge", Lit("BladeEdge", new Color(0.82f, 0.36f, 0.3f)));
-            Set(game, "water", Lit("BladeWater", new Color(0.16f, 0.5f, 0.8f), flat: true));
+            var g = new SerializedObject(game);
+            void Give(string field, Object value)
+            {
+                var p = g.FindProperty("kit." + field);
+                if (value == null) Debug.LogError($"[Blade] the scene's {field} is missing");
+                p.objectReferenceValue = value;
+            }
+            Give("people", Model("BladePeople")); Give("field", Model("BladeField")); Give("things", Model("BladeThings"));
+            Give("ui", Texture("blade_ui.png")); Give("cards", Texture("blade_cards.png"));
+            Give("body", body); Give("shadow", shadow); Give("ground", ground); Give("grass", grass); Give("far", far); Give("sky", dome); Give("thing", thing); Give("effects", effects);
+            g.ApplyModifiedPropertiesWithoutUndo();
 
             EditorSceneManager.SaveScene(scene, ScenePath);
             var scenes = new System.Collections.Generic.List<EditorBuildSettingsScene>(EditorBuildSettings.scenes);
@@ -70,39 +96,19 @@ namespace MoveIt.EditorTools
                 EditorBuildSettings.scenes = scenes.ToArray();
             }
             AssetDatabase.SaveAssets();
+            Debug.Log("[Blade] scene built");
         }
 
-        /// <summary>Simple materials (URP's Simple Lit, or Unlit for the water): the box's GPU pays for every layer.</summary>
-        static Material Lit(string name, Color color, bool transparent = false, bool flat = false)
+        static GameObject Model(string name) => AssetDatabase.LoadAssetAtPath<GameObject>(Art + name + ".fbx");
+        static Texture2D Texture(string name) => AssetDatabase.LoadAssetAtPath<Texture2D>(Art + name);
+
+        static Material New(string name, string shader)
         {
-            var shader = Shader.Find(flat ? "Universal Render Pipeline/Unlit" : "Universal Render Pipeline/Simple Lit");
-            string path = $"{Materials}/{name}.mat";
-            var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
-            if (mat == null)
-            {
-                mat = new Material(shader);
-                AssetDatabase.CreateAsset(mat, path);
-            }
-            if (mat.shader != shader) mat.shader = shader;
-            mat.SetColor("_BaseColor", color);
-            mat.DisableKeyword("_SPECGLOSSMAP");
-            mat.DisableKeyword("_SPECULAR_COLOR");
-            if (transparent)
-            {
-                mat.SetFloat("_Surface", 1f);
-                mat.SetFloat("_Blend", 0f);
-                mat.SetFloat("_SrcBlend", (float)BlendMode.One);
-                mat.EnableKeyword("_ALPHAPREMULTIPLY_ON");
-                mat.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
-                mat.SetFloat("_SrcBlendAlpha", (float)BlendMode.One);
-                mat.SetFloat("_DstBlendAlpha", (float)BlendMode.OneMinusSrcAlpha);
-                mat.SetFloat("_ZWrite", 0f);
-                mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
-                mat.SetOverrideTag("RenderType", "Transparent");
-                mat.renderQueue = (int)RenderQueue.Transparent;
-            }
-            EditorUtility.SetDirty(mat);
-            return mat;
+            var s = Shader.Find(shader);
+            if (s == null) Debug.LogError($"[Blade] no shader {shader}");
+            var m = new Material(s);
+            AssetDatabase.CreateAsset(m, $"{Materials}/{name}.mat");
+            return m;
         }
 
         static void Set(Object target, string field, Object value)

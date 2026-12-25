@@ -12,15 +12,16 @@ namespace MoveIt.Games.Blade
         /// <summary>The duel steps in Wii's frames.</summary>
         public const float Frame = 1f / 60f;
 
-        // ---- the arena (Wii's, measured)
+        // ---- the field (ours, 2026-12-25: a way between two old trees instead of Wii's round platform over the sea; nobody falls)
 
-        /// <summary>The round platform: a duellist farther than this from its middle falls in (Wii's: ~5 m; one pushed to
-        /// 4.96 m stayed on).</summary>
-        public const float PlatformRadius = 5f;
-        /// <summary>Where the two start: this far either side of the middle (Wii's: 2.28 m).</summary>
+        /// <summary>Where the two start: this far either side of the middle (Wii's: 2.28 m), each before a tree of their own.</summary>
         public const float StartOffset = 2.28f;
-        /// <summary>"Watch out!" this far from the middle (ours, about where Wii showed it).</summary>
-        public const float EdgeWarning = 4.3f;
+        /// <summary>A duellist driven back this far from the middle has its back against its tree; the tree's own middle.</summary>
+        public const float BackAt = 4.6f, TreeAt = 5.35f;
+        /// <summary>This near its tree a duellist is cornered: the next hit knocks the sword out of its hand, and the round is the other's.</summary>
+        public const float Corner = 0.95f;
+        /// <summary>How far beside the way they step at most, and before the tree; how fast they come back to its middle.</summary>
+        public const float Side = 0.85f, SideAtTree = 0.18f, SideBack = 0.35f;
 
         // ---- moving (Wii's, measured)
 
@@ -32,6 +33,12 @@ namespace MoveIt.Games.Blade
         /// <summary>A cut carries its duellist this far toward the other at most (Wii's: 19 dm -> 6 dm, 13 dm, in 8 frames),
         /// to this gap at the closest.</summary>
         public const float LungeMax = 1.4f, LungeGap = 0.65f, LungeSeconds = 0.13f;
+        /// <summary>A person's cut is known only once their arm is half through it and the camera's picture has come and gone: theirs
+        /// meets the other this soon (ours, 2026-12-23: with Wii's 0.13 s it landed after the arm had stopped).</summary>
+        public const float PersonLungeSeconds = 0.08f;
+        /// <summary>A cut that comes while its duellist is still busy with the last one waits this long for its turn (ours: a second
+        /// quick swing was lost).</summary>
+        public const float CutWaits = 0.45f;
         /// <summary>After its cut a duellist slides back to the hover gap in about this long (Wii's: ~45 frames), and cuts
         /// again only once it's this far through (ours: Wii's needs its sword back; a quicker one let nonstop swinging keep the
         /// other hurt).</summary>
@@ -58,8 +65,9 @@ namespace MoveIt.Games.Blade
         /// back) throws it this much further (ours: Wii's heaviest hits knock their target aside).</summary>
         public const float MinPush = 0.3f, CounterPush = 1.5f;
         /// <summary>How much of a push goes the way the blade went across (the rest straight back from the attacker): Wii
-        /// pushes along the blade's own motion, which with its dash is forward and across (ours: the share).</summary>
-        public const float PushAcross = 0.45f;
+        /// pushes along the blade's own motion, which with its dash is forward and across (ours: the share, small: the way
+        /// leads to the tree).</summary>
+        public const float PushAcross = 0.28f;
         /// <summary>A hit duellist can't guard or cut for this long by class (Wii's: a flinch, a flinch and 15 frames, a knock
         /// aside and 15 frames; ours: the seconds).</summary>
         public static readonly float[] HurtSeconds = { 0f, 0.2f, 0.35f, 0.6f };
@@ -94,13 +102,15 @@ namespace MoveIt.Games.Blade
 
         // ---- rounds (Wii's, read)
 
-        /// <summary>A round lasts this long (Wii's: 45 s; its final 20 s); at time-out it's a draw. First to two rounds.</summary>
-        public const float RoundSeconds = 45f, FinalSeconds = 20f;
+        /// <summary>A round lasts this long (Wii's: 45 s). Then it goes to whoever has driven the other back by at least
+        /// <see cref="Ground"/> (how far the middle between them has moved); nearer than that, the next hit decides (ours). First to
+        /// two rounds.</summary>
+        public const float RoundSeconds = 45f, Ground = 0.35f;
         public const int RoundsToWin = 2, Rounds = 3;
         /// <summary>The pause before a round starts and after it ends (ours).</summary>
         public const float ReadySeconds = 1.6f, AfterSeconds = 2.2f;
-        /// <summary>A ring-out: the fall takes this long before the round is over (ours).</summary>
-        public const float FallSeconds = 1f;
+        /// <summary>The sword flies this long before the round is over (ours).</summary>
+        public const float DisarmSeconds = 1f;
 
         /// <summary>A cut's class (1 light, 2 medium, 3 heavy) from its speed in Wii's measure.</summary>
         public static int ClassOf(float speed) => speed >= HeavyFrom ? 3 : speed >= MediumFrom ? 2 : 1;

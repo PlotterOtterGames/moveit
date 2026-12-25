@@ -7,12 +7,16 @@ namespace MoveIt.Games.Blade
     public enum DuelPhase { Ready, Fighting, RoundOver, Over }
 
     /// <summary>What a duellist is doing. Free to act: <see cref="Ready"/>, <see cref="Guard"/>, <see cref="Returning"/>.</summary>
-    public enum Stance { Ready, Guard, Windup, Cutting, Returning, Recoil, Hurt, Clash, Falling }
+    public enum Stance { Ready, Guard, Windup, Cutting, Returning, Recoil, Hurt, Clash, Disarmed }
 
     public enum DuelEventKind
     {
-        RoundStart, Fight, Windup, Cut, Hit, Blocked, Clash, Missed, Edge, RingOut, TimeUp, RoundWon, RoundDrawn, MatchWon,
-        MatchDrawn,
+        RoundStart, Fight, Windup, Cut, Hit, Blocked, Clash, Missed,
+        /// <summary>Driven back to its tree: the next hit disarms it. Thrown against the trunk itself.</summary>
+        Cornered, Against,
+        Disarmed,
+        /// <summary>The round's time is over with nobody ahead: the next hit decides.</summary>
+        LastHit, TimeUp, RoundWon, MatchWon,
     }
 
     /// <summary>A cut: the way the blade goes across, in its own duellist's view (x its right, y up; unit), and how fast in
@@ -54,7 +58,7 @@ namespace MoveIt.Games.Blade
     public struct DuelEvent
     {
         public DuelEventKind Kind;
-        /// <summary>Who acted: the cutter, the one who fell, the round's or match's winner (-1 = drawn).</summary>
+        /// <summary>Who acted: the cutter, the one who lost its sword, the round's or match's winner.</summary>
         public int Duellist;
         public int Class;
         public Vector2 Way;
@@ -73,7 +77,8 @@ namespace MoveIt.Games.Blade
         };
     }
 
-    /// <summary>One duellist on the platform: a place on the floor (x, z in metres; the platform's middle at 0), the way it
+    /// <summary>One duellist in the field: a place on the ground (x across the way, y along it, metres; 0 its middle, the first
+    /// one's tree at -y, the other's at +y), the way it
     /// faces (always at the other), its stance and timers, the cut it's making, a push it's sliding with.</summary>
     public sealed class Duellist
     {
@@ -88,6 +93,10 @@ namespace MoveIt.Games.Blade
         /// <summary>The guard it holds (while <see cref="Stance.Guard"/>).</summary>
         public float GuardAngle;
         public Cut Cut;
+        /// <summary>How long its lunge takes until the blade is there.</summary>
+        public float LungeSeconds = BladeRules.LungeSeconds;
+        internal Cut Waiting;
+        internal float WaitsUntil = -1f;
         /// <summary>The cut has met the other (or missed): it's in its follow-through.</summary>
         public bool Resolved;
         /// <summary>How far its lunge goes (m), set as it starts, and where it set off from: it walks back there after.</summary>
@@ -102,7 +111,8 @@ namespace MoveIt.Games.Blade
         /// <summary>The last hit's class it took and when (fight seconds), for the picture.</summary>
         public int HurtClass;
         public float HurtAt = -10f, BlockedAt = -10f;
-        public bool Near;
+        /// <summary>At its tree: the next hit takes its sword.</summary>
+        public bool Cornered;
 
         public Duellist(int index) { Index = index; }
 
@@ -111,8 +121,8 @@ namespace MoveIt.Games.Blade
         public bool Cutting => Stance == Stance.Windup || Stance == Stance.Cutting;
         /// <summary>Open to a counter: it can't guard just now.</summary>
         public bool Open => Stance == Stance.Recoil || Stance == Stance.Windup || Stance == Stance.Hurt || Stance == Stance.Clash;
-        /// <summary>Distance from the platform's middle.</summary>
-        public float FromMiddle => Position.magnitude;
+        /// <summary>How far it's been driven back from the field's middle toward its own tree.</summary>
+        public float Back => Index == 0 ? -Position.y : Position.y;
         /// <summary>Its own right on the floor.</summary>
         public Vector2 Right => new Vector2(Facing.y, -Facing.x);
         /// <summary>A way in its own view (x right, y up) as a direction on the floor (y dropped).</summary>
@@ -128,11 +138,12 @@ namespace MoveIt.Games.Blade
 
     /// <summary>
     /// A duel after Wii Sports Resort's Swordplay (docs/wii-sword.md "Running the duel in Dolphin"), engine-free: two
-    /// <see cref="Duellist"/>s on a round platform over water. They hover out of reach (<see cref="BladeRules.HoverGap"/>);
+    /// <see cref="Duellist"/>s in a field, each with an old tree at its back. They hover out of reach (<see cref="BladeRules.HoverGap"/>);
     /// a cut carries its duellist in (<see cref="BladeRules.LungeMax"/>) and meets the other at the end of its lunge: a
     /// guard lying across it stops it (<see cref="BladeRules.Stops"/>) and the cutter recoils, open; a cut into another cut
-    /// clashes; else it's a hit, its class from its speed, and it pushes the other along the cut. Pushed off the platform =
-    /// the round to the other. Rounds of 45 s (a draw at time-out), first to two, a final when tied. Nothing here knows who
+    /// clashes; else it's a hit, its class from its speed, and it pushes the other back. Driven back to its tree a duellist is
+    /// cornered, and the next hit knocks the sword out of its hand: the round is the other's. After 45 s it goes to whoever has gained
+    /// ground, with nobody ahead to the next hit; first to two. Nothing here knows who
     /// plays: the camera's reader and the computer both set <see cref="Duellist.Input"/> and call <see cref="StartCut"/>.
     /// </summary>
     public sealed class BladeDuel
@@ -144,10 +155,17 @@ namespace MoveIt.Games.Blade
         public float Clock { get; private set; }
         /// <summary>Duel seconds since it started.</summary>
         public float Time { get; private set; }
-        /// <summary>The match's winner: -1 while it goes on or drawn.</summary>
+        /// <summary>The match's winner: -1 while it goes on.</summary>
         public int Winner { get; private set; } = -1;
-        public bool Final => Round > BladeRules.Rounds;
-        /// <summary>Who won each round so far (-1 = drawn).</summary>
+        /// <summary>One round each: this one decides.</summary>
+        public bool Deciding => Duellists[0].Wins == BladeRules.RoundsToWin - 1 && Duellists[1].Wins == BladeRules.RoundsToWin - 1;
+        /// <summary>The time was up with nobody ahead: the next hit decides the round.</summary>
+        public bool LastHit { get; private set; }
+        /// <summary>How far the first one has driven the other back (the middle between them, metres; negative: the other way).</summary>
+        public float Ground => (Duellists[0].Position.y + Duellists[1].Position.y) * 0.5f;
+        /// <summary>The next round waits for <see cref="GoOn"/> (the game shows the sword's flight again first).</summary>
+        public bool Holds;
+        /// <summary>Who won each round so far.</summary>
         public readonly List<int> Results = new List<int>();
 
         public event Action<DuelEvent> OnEvent;
@@ -155,11 +173,19 @@ namespace MoveIt.Games.Blade
         public readonly List<DuelEvent> Events = new List<DuelEvent>();
 
         float _accumulator, _phaseClock;
-        int _eventsBefore, _fallen = -1;
+        /// <summary>Tests: this many seconds of the round are left.</summary>
+        public void SkipTo(float left) { Clock = left; }
+        int _eventsBefore, _loser = -1;
 
         public BladeDuel()
         {
             StartRound();
+        }
+
+        /// <summary>On to the next round (while it <see cref="Holds"/>).</summary>
+        public void GoOn()
+        {
+            if (Phase == DuelPhase.RoundOver) NextRound();
         }
 
         public Duellist Other(Duellist d) => Duellists[1 - d.Index];
@@ -169,8 +195,9 @@ namespace MoveIt.Games.Blade
         {
             Phase = DuelPhase.Ready;
             _phaseClock = 0f;
-            _fallen = -1;
-            Clock = Final ? BladeRules.FinalSeconds : BladeRules.RoundSeconds;
+            _loser = -1;
+            LastHit = false;
+            Clock = BladeRules.RoundSeconds;
             for (int i = 0; i < 2; i++)
             {
                 var d = Duellists[i];
@@ -180,7 +207,8 @@ namespace MoveIt.Games.Blade
                 d.Resolved = false;
                 d.HurtAt = d.BlockedAt = -10f;
                 d.WalkBack = 0f;
-                d.Away = d.Mending = false;
+                d.WaitsUntil = -1f;
+                d.Cornered = d.Away = d.Mending = false;
             }
             Face();
             Emit(new DuelEvent { Kind = DuelEventKind.RoundStart, Duellist = -1, Round = Round });
@@ -207,8 +235,8 @@ namespace MoveIt.Games.Blade
         public bool StartCut(int who, Cut cut, float windup = 0f)
         {
             var d = Duellists[who];
-            if (Phase != DuelPhase.Fighting || !d.Free) return false;
-            if (d.Stance == Stance.Returning && d.Clock < BladeRules.ReturnBeforeCut) return false;
+            d.WaitsUntil = -1f;
+            if (Phase != DuelPhase.Fighting || !Can(d)) return false;
             if (cut.Way.sqrMagnitude < 1e-6f) cut.Way = Vector2.down;
             cut.Way = cut.Way.normalized;
             if (!cut.Feint || cut.ShownWay.sqrMagnitude < 1e-6f) cut.ShownWay = cut.Way;
@@ -223,10 +251,25 @@ namespace MoveIt.Games.Blade
             return true;
         }
 
+        static bool Can(Duellist d) => d.Free && !(d.Stance == Stance.Returning && d.Clock < BladeRules.ReturnBeforeCut);
+
+        /// <summary>A person's cut: at once, or as soon as they're through with their last one (<see cref="BladeRules.CutWaits"/>). False
+        /// if it has to wait.</summary>
+        public bool Want(int who, Cut cut)
+        {
+            if (StartCut(who, cut)) return true;
+            var d = Duellists[who];
+            if (Phase != DuelPhase.Fighting) return false;
+            d.Waiting = cut;
+            d.WaitsUntil = Time + BladeRules.CutWaits;
+            return false;
+        }
+
         /// <summary>A cut under way before it meets the other: the camera saw more of it (its way, its speed).</summary>
         public void Refine(int who, Cut cut)
         {
             var d = Duellists[who];
+            if (d.WaitsUntil >= Time && cut.Way.sqrMagnitude > 1e-6f) { d.Waiting.Way = cut.Way.normalized; d.Waiting.Speed = Mathf.Max(d.Waiting.Speed, cut.Speed); return; }
             if (d.Stance != Stance.Cutting || d.Resolved) return;
             d.Cut.Way = cut.Way.sqrMagnitude > 1e-6f ? cut.Way.normalized : d.Cut.Way;
             d.Cut.Speed = Mathf.Max(d.Cut.Speed, cut.Speed);
@@ -236,7 +279,7 @@ namespace MoveIt.Games.Blade
         void Lunge(Duellist d)
         {
             var o = Other(d);
-            d.Enter(Stance.Cutting, BladeRules.LungeSeconds);
+            d.Enter(Stance.Cutting, d.LungeSeconds);
             d.LungeTotal = Mathf.Clamp(Vector2.Distance(o.Position, d.Position) - BladeRules.LungeGap, 0f, BladeRules.LungeMax);
             d.LungeFrom = d.Position;
             d.Away = true;
@@ -259,24 +302,32 @@ namespace MoveIt.Games.Blade
                     Move(dt);
                     return;
                 case DuelPhase.RoundOver:
-                    Falls(dt);
+                    Loses(dt);
                     Move(dt);
-                    if (_phaseClock >= BladeRules.AfterSeconds) NextRound();
+                    if (!Holds && _phaseClock >= BladeRules.AfterSeconds) NextRound();
                     return;
                 case DuelPhase.Over:
-                    Falls(dt);
+                    Loses(dt);
                     Move(dt);
                     return;
             }
 
-            Clock -= dt;
+            Clock = Mathf.Max(0f, Clock - dt);
             foreach (var d in Duellists) Act(d, dt);
             Move(dt);
-            foreach (var d in Duellists) Edge(d);
-            if (_fallen < 0 && Clock <= 0f)
+            foreach (var d in Duellists) AtTree(d);
+            if (_loser < 0 && Clock <= 0f && !LastHit)
             {
-                Emit(new DuelEvent { Kind = DuelEventKind.TimeUp, Duellist = -1, Round = Round });
-                EndRound(-1);
+                if (Mathf.Abs(Ground) >= BladeRules.Ground)
+                {
+                    Emit(new DuelEvent { Kind = DuelEventKind.TimeUp, Duellist = -1, Round = Round });
+                    EndRound(Ground > 0f ? 0 : 1);
+                }
+                else
+                {
+                    LastHit = true;
+                    Emit(new DuelEvent { Kind = DuelEventKind.LastHit, Duellist = -1, Round = Round });
+                }
             }
         }
 
@@ -285,6 +336,12 @@ namespace MoveIt.Games.Blade
         void Act(Duellist d, float dt)
         {
             d.Clock += dt;
+            if (d.Stance == Stance.Disarmed)
+            {
+                if (d.Clock >= BladeRules.DisarmSeconds) EndRound(1 - d.Index);
+                return;
+            }
+            if (d.WaitsUntil >= Time && Can(d)) StartCut(d.Index, d.Waiting);
             switch (d.Stance)
             {
                 case Stance.Ready:
@@ -339,7 +396,7 @@ namespace MoveIt.Games.Blade
             d.Resolved = true;
             var o = Other(d);
             var cut = d.Cut;
-            if (o.Stance == Stance.Falling || Gap > BladeRules.Reach + 0.05f || !cut.Reaches)
+            if (o.Stance == Stance.Disarmed || Gap > BladeRules.Reach + 0.05f || !cut.Reaches)
             {
                 Emit(new DuelEvent { Kind = DuelEventKind.Missed, Duellist = d.Index, Way = cut.Way, Speed = cut.Speed });
                 return;
@@ -376,17 +433,22 @@ namespace MoveIt.Games.Blade
             bool home = o.Stance == Stance.Ready || o.Stance == Stance.Guard || o.Stance == Stance.Hurt;
             o.WalkBack = home ? o.WalkBack + distance * BladeRules.WalkBackShare : 0f;
             if (o.Cutting) o.Resolved = true;  // its own cut is lost
-            o.Enter(Stance.Hurt, BladeRules.HurtSeconds[cls]);
+            bool loses = o.Cornered || LastHit;
+            o.Enter(loses ? Stance.Disarmed : Stance.Hurt, BladeRules.HurtSeconds[cls]);
             o.HurtClass = cls;
             o.HurtAt = Time;
             Emit(new DuelEvent { Kind = DuelEventKind.Hit, Duellist = d.Index, Class = cls, Way = cut.Way, Speed = cut.Speed, Counter = counter });
+            if (!loses) return;
+            _loser = o.Index;
+            o.WaitsUntil = d.WaitsUntil = -1f;
+            Emit(new DuelEvent { Kind = DuelEventKind.Disarmed, Duellist = o.Index, Class = cls, Way = cut.Way, Speed = cut.Speed, Round = Round });
         }
 
-        /// <summary>A fall goes on after its round is over (the picture's clock).</summary>
-        void Falls(float dt)
+        /// <summary>The one without a sword goes on after its round is over (the picture's clock).</summary>
+        void Loses(float dt)
         {
             foreach (var d in Duellists)
-                if (d.Stance == Stance.Falling) d.Clock += dt;
+                if (d.Stance == Stance.Disarmed) d.Clock += dt;
         }
 
         void Clash(Duellist d) => d.Enter(Stance.Clash, BladeRules.ClashSeconds);
@@ -399,12 +461,11 @@ namespace MoveIt.Games.Blade
             {
                 var d = Duellists[i];
                 var o = Duellists[1 - i];
-                if (d.Stance == Stance.Falling) continue;
                 if (d.Stance == Stance.Cutting && !d.Resolved)
                 {
                     // the lunge: eased out, at the other wherever it is now, never closer than the lunge's gap (two lunging
                     // at each other stop face to face)
-                    float t1 = Mathf.Clamp01(d.Clock / BladeRules.LungeSeconds), t0 = Mathf.Clamp01((d.Clock - dt) / BladeRules.LungeSeconds);
+                    float t1 = Mathf.Clamp01(d.Clock / d.LungeSeconds), t0 = Mathf.Clamp01((d.Clock - dt) / d.LungeSeconds);
                     float step = d.LungeTotal * ((1f - (1f - t1) * (1f - t1)) - (1f - (1f - t0) * (1f - t0)));
                     var to = o.Position - d.Position;
                     float now = to.magnitude;
@@ -413,6 +474,7 @@ namespace MoveIt.Games.Blade
                 }
                 d.Position += d.Velocity * dt;
                 d.Velocity *= slide;
+                Keep(d, dt);
                 if (Phase == DuelPhase.Ready) continue;
                 bool walking = d.Free && d.Velocity.sqrMagnitude < 0.25f;
                 if (!walking) continue;
@@ -456,6 +518,25 @@ namespace MoveIt.Games.Blade
             Face();
         }
 
+        /// <summary>The way's sides and the tree: nobody goes past them.</summary>
+        void Keep(Duellist d, float dt)
+        {
+            var p = d.Position;
+            float back = d.Back;
+            if (back > BladeRules.BackAt)
+            {
+                float hard = Mathf.Max(0f, d.Index == 0 ? -d.Velocity.y : d.Velocity.y);
+                if (hard > 1.5f) Emit(new DuelEvent { Kind = DuelEventKind.Against, Duellist = d.Index, Speed = hard });
+                p.y = d.Index == 0 ? -BladeRules.BackAt : BladeRules.BackAt;
+                d.Velocity.y = 0f;
+            }
+            float side = Mathf.Lerp(BladeRules.Side, BladeRules.SideAtTree, Mathf.InverseLerp(BladeRules.BackAt - BladeRules.Corner, BladeRules.BackAt, back));
+            if (d.Free) p.x = Mathf.MoveTowards(p.x, 0f, BladeRules.SideBack * dt * Mathf.Clamp01(Mathf.Abs(p.x) * 2f));
+            // eased, never a jump: pushed past the side it slides along it
+            if (Mathf.Abs(p.x) > side) { p.x = Mathf.Lerp(p.x, Mathf.Sign(p.x) * side, 1f - Mathf.Exp(-dt * 14f)); d.Velocity.x *= 0.8f; }
+            d.Position = p;
+        }
+
         /// <summary>A feint's wind-up shows its real cut from this share of the way through (ours).</summary>
         public static float FeintTurnsAt = 0.6f;
 
@@ -471,21 +552,12 @@ namespace MoveIt.Games.Blade
             }
         }
 
-        void Edge(Duellist d)
+        void AtTree(Duellist d)
         {
-            bool near = d.FromMiddle > BladeRules.EdgeWarning;
-            if (near && !d.Near) Emit(new DuelEvent { Kind = DuelEventKind.Edge, Duellist = d.Index });
-            d.Near = near;
-            if (d.Stance == Stance.Falling)
-            {
-                if (d.Clock >= BladeRules.FallSeconds && Phase == DuelPhase.Fighting) EndRound(1 - d.Index);
-                return;
-            }
-            if (d.FromMiddle <= BladeRules.PlatformRadius) return;
-            d.Enter(Stance.Falling);
-            d.Velocity *= 0.3f;
-            if (_fallen < 0) _fallen = d.Index;
-            Emit(new DuelEvent { Kind = DuelEventKind.RingOut, Duellist = d.Index, Round = Round });
+            // (a little further out before it counts as free again: no flicker at the line)
+            bool now = d.Back > BladeRules.BackAt - BladeRules.Corner - (d.Cornered ? 0.12f : 0f);
+            if (now && !d.Cornered && d.Stance != Stance.Disarmed) Emit(new DuelEvent { Kind = DuelEventKind.Cornered, Duellist = d.Index });
+            d.Cornered = now;
         }
 
         void EndRound(int winner)
@@ -493,24 +565,12 @@ namespace MoveIt.Games.Blade
             Phase = DuelPhase.RoundOver;
             _phaseClock = 0f;
             Results.Add(winner);
-            if (winner >= 0)
-            {
-                Duellists[winner].Wins++;
-                Emit(new DuelEvent { Kind = DuelEventKind.RoundWon, Duellist = winner, Round = Round });
-            }
-            else Emit(new DuelEvent { Kind = DuelEventKind.RoundDrawn, Duellist = -1, Round = Round });
-
-            int a = Duellists[0].Wins, b = Duellists[1].Wins;
-            bool decided = a >= BladeRules.RoundsToWin || b >= BladeRules.RoundsToWin;
-            if (!decided && Round >= BladeRules.Rounds)
-            {
-                if (a != b) decided = true;                 // more rounds won after three (some drawn)
-                else if (Final) decided = true;             // the final drawn: the match is
-            }
-            if (!decided) return;
+            Duellists[winner].Wins++;
+            Emit(new DuelEvent { Kind = DuelEventKind.RoundWon, Duellist = winner, Round = Round });
+            if (Duellists[winner].Wins < BladeRules.RoundsToWin) return;
             Phase = DuelPhase.Over;
-            Winner = a > b ? 0 : b > a ? 1 : -1;
-            Emit(new DuelEvent { Kind = Winner >= 0 ? DuelEventKind.MatchWon : DuelEventKind.MatchDrawn, Duellist = Winner, Round = Round });
+            Winner = winner;
+            Emit(new DuelEvent { Kind = DuelEventKind.MatchWon, Duellist = Winner, Round = Round });
         }
 
         void NextRound()

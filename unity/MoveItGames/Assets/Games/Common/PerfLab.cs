@@ -154,6 +154,7 @@ namespace MoveIt.Games
                 BoxGraphics.PowerUntouched = Text("power") == "off";
                 var product = BoxGraphics.Power.Product;
                 BoxGraphics.PowerOverride = Text("power") == "box" ? BoxGraphics.Power.BoxDefault
+                    : Text("power") == "product" ? product
                     : _settings.ContainsKey("cpumax") || _settings.ContainsKey("gpumax") || _settings.ContainsKey("wcpu") ||
                       _settings.ContainsKey("wgpu") || _settings.ContainsKey("tripon") || _settings.ContainsKey("target") ||
                       _settings.ContainsKey("icut")
@@ -189,6 +190,11 @@ namespace MoveIt.Games
                 UnityEngine.Rendering.OnDemandRendering.renderFrameInterval = Mathf.Max(1, (int)Number("render", 1f));
                 QualitySettings.maxQueuedFrames = (int)Number("queued", _queued);
                 QualitySettings.vSyncCount = (int)Number("vsync", 0f);
+                // pace=0: frames start as Unity starts them (FramePacer); collect=<ms>: Android takes the finished frames that
+                // long after each refresh (1 = the firmware's own)
+                FramePacer.Off = !Flag("pace", true);
+                BoxGraphics.CollectAfterMs = Number("collect", BoxGraphics.CollectAfterDefault);
+                BoxGraphics.ApplyCollect();
                 MoveIt.Motion.AndroidMotionService.SetCameraFrames(Text("yuv"));    // yuv=1 the camera's YUV, yuv=0 RGBA
                 MoveIt.Motion.AndroidMotionService.SetCameraOff(Flag("camoff", false));  // camoff=1: no camera, no pose AI
                 MoveIt.Motion.CameraFeed.WidthOverride = (int)Number("video", 0f);  // the camera picture's width for the game

@@ -1,11 +1,15 @@
+using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using MoveIt.Motion;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
@@ -32,6 +36,9 @@ namespace MoveIt.Games.Paint.Tests
             PlayerPrefs.DeleteKey("paint.way");          // every test starts with brush strokes, right-handed
             PlayerPrefs.DeleteKey("paint.way2");
             PlayerPrefs.DeleteKey("paint.rightHanded");
+#if UNITY_EDITOR
+            UnityEditor.PlayModeWindow.SetCustomRenderingResolution(1920, 1080, "TV");   // the pictures as the TV shows them
+#endif
             CameraFeed.VideoPort = VideoPort;
             CameraFeed.ControlPort = ControlPort;
             SceneManager.LoadScene("Paint");
@@ -46,6 +53,9 @@ namespace MoveIt.Games.Paint.Tests
             typeof(MotionSystem).GetField("port", BindingFlags.NonPublic | BindingFlags.Instance).SetValue(motion, MotionPort);
             motion.enabled = true;
             typeof(BodyHands).GetField("mouseFallback", BindingFlags.NonPublic | BindingFlags.Instance).SetValue(BodyHands.Instance, false);
+            // every stroke's samples, for tools/motion/paint_bench/strokes.sh
+            PaintGame.StrokeDone = (rec, way, shaped) => System.IO.File.AppendAllText("../captures/paint_samples.txt", System.FormattableString.Invariant($"{shaped.Kind}|") +
+                string.Join(" ", System.Linq.Enumerable.Range(0, rec.Points.Count).Select(i => System.FormattableString.Invariant($"{rec.Points[i].x:0.0},{rec.Points[i].y:0.0},{rec.Times[i]:0.0000}"))) + "\n");
         }
 
         [UnityTearDown]
@@ -55,6 +65,7 @@ namespace MoveIt.Games.Paint.Tests
             _sender?.Dispose();
             _sender = null;
             if (MotionSystem.Instance != null) Object.Destroy(MotionSystem.Instance.gameObject);   // survives scene loads
+            PaintGame.StrokeDone = null;
             CameraFeed.VideoPort = 5006;
             CameraFeed.ControlPort = 5007;
             PlayerPrefs.DeleteKey("paint.way");
@@ -68,8 +79,7 @@ namespace MoveIt.Games.Paint.Tests
         {
             Assert.AreEqual(PaintGame.Mode.Paper, _game.CurrentMode);
             Assert.AreEqual(PaintWay.Strokes, _game.Way, "brush strokes are the default");
-            yield return Screenshot("paint_howto_strokes.png", waitForFigure: true);
-            yield return RunFakePlayer("paint");
+            yield return RunFakePlayer("paint", "paint_howto_strokes.png");
             yield return Screenshot("paint_strokes.png");
 
             Assert.AreEqual(Blue, _game.ColorIndex, "holding the right hand on the blue pot picks it");
@@ -181,7 +191,6 @@ namespace MoveIt.Games.Paint.Tests
             _game.SetWay(PaintWay.Easy);
             Assert.AreEqual(PaintWay.Easy, _game.Way, "the easy way (free: exactly where the hand goes) is still there");
             Assert.AreEqual(0, _game.ColorIndex);
-            yield return Screenshot("paint_howto_easy.png", waitForFigure: true);
             yield return RunFakePlayer("paint");
             yield return Screenshot("paint_easy.png");
 
@@ -205,7 +214,6 @@ namespace MoveIt.Games.Paint.Tests
         {
             _game.SetWay(PaintWay.TwoHands);
             Assert.IsTrue(_game.RightHanded, "the script paints with the right hand");
-            yield return Screenshot("paint_howto_two.png", waitForFigure: true);
             yield return RunFakePlayer("paint2");
             yield return Screenshot("paint_two_hands.png");
 
@@ -227,8 +235,7 @@ namespace MoveIt.Games.Paint.Tests
             _game.SetWay(PaintWay.StrokesTwoHands);
             Assert.IsTrue(_game.Shaped && _game.Switched);
             Assert.IsTrue(_game.RightHanded, "the script paints with the right hand");
-            yield return Screenshot("paint_howto_strokes_two.png", waitForFigure: true);
-            yield return RunFakePlayer("paint2");
+            yield return RunFakePlayer("paint2", "paint_howto_strokes_two.png");
             yield return Screenshot("paint_strokes_two_hands.png");
 
             Assert.AreEqual(Blue, _game.ColorIndex);
@@ -317,10 +324,9 @@ namespace MoveIt.Games.Paint.Tests
         [UnityTest, Timeout(60000)]
         public IEnumerator EveryTool_OnTheDinoPage_APhoto_AndAFinishedPicture()
         {
-            var flags = BindingFlags.NonPublic | BindingFlags.Instance;
-            typeof(PaintGame).GetField("_introUntil", flags).SetValue(_game, 0f);
+            _game.StayOpen = true;
             _game.ShowPage(0);
-            yield return null;
+            yield return new WaitForSecondsRealtime(0.8f);   // the tools slide in
             Assert.AreEqual(0, _game.PageIndex, "first colouring page");
             var page = _game.Regions;
             var canvas = _game.Canvas;
@@ -366,7 +372,7 @@ namespace MoveIt.Games.Paint.Tests
             yield return Screenshot("paint_tools.png");
 
             _game.SavePhoto();
-            Assert.IsTrue(File.Exists(_game.LastPhoto), "the photo is saved on the box");
+            yield return PhotoDone();
             UnityEngine.Debug.Log($"[Test] photo {_game.LastPhoto} ({new FileInfo(_game.LastPhoto).Length / 1024} KB)");
             File.Copy(_game.LastPhoto, Path.GetFullPath(Path.Combine(Application.dataPath, "../../captures/paint_photo.png")), true);
             File.Delete(_game.LastPhoto);   // don't leave test pictures in the gallery
@@ -407,12 +413,115 @@ namespace MoveIt.Games.Paint.Tests
                 stroke.End(_game.Canvas, s);
             }
             _game.Canvas.Flush();
-            yield return new WaitForSecondsRealtime(3.2f);   // (the "Bravo!" card is gone)
+            yield return new WaitForSecondsRealtime(4f);   // ("Bravo!" is over)
             yield return Screenshot("paint_dark.png");
             _game.NextPage();
             _game.NextPage();
             Assert.AreEqual(0, _game.PageIndex, "round again: the dino page");
             Assert.Greater(_game.Canvas.CountPainted(), 100000, "...with its painting, as it was left");
+        }
+
+        /// <summary>
+        /// Every tool as a hand uses it (brush strokes: each stroke settles, then is painted in), with and without symmetry, every size; each one undone.
+        /// The tools are chosen the way the buttons do it.
+        /// </summary>
+        [UnityTest, Timeout(60000)]
+        public IEnumerator EveryTool_AsAHandUsesIt_AndUndo([Values(PaintWay.Strokes, PaintWay.Easy)] PaintWay way)
+        {
+            _game.StayOpen = true;
+            _game.SetWay(way);
+            yield return new WaitForSecondsRealtime(0.6f);
+            var wave = new List<Vector2>();
+            for (int i = 0; i <= 60; i++) wave.Add(new Vector2(500f + i * 6.5f, 560f + 70f * Mathf.Sin(i * 0.21f)));
+            _game.SelectColor(Blue);
+            foreach (PaintTool tool in System.Enum.GetValues(typeof(PaintTool)))
+            {
+                if (tool == PaintTool.Fill || tool == PaintTool.Eraser) continue;
+                _game.SelectTool(tool);
+                foreach (bool mirror in new[] { false, true })
+                {
+                    if (_game.Mirror != mirror) _game.ToggleSymmetry();
+                    _game.DrawAlong(wave);
+                    yield return new WaitForSecondsRealtime(0.45f);
+                    var px = _game.Canvas.ReadPixels();
+                    Assert.IsTrue(PaintedNear(px, wave[20].x, wave[20].y, 30), $"{tool} painted along the stroke");
+                    Assert.AreEqual(mirror, PaintedNear(px, 1920f - wave[20].x, wave[20].y, 30), $"{tool}: the other side only with symmetry");
+                    _game.Undo();
+                    yield return null;
+                    Assert.AreEqual(0, _game.Canvas.CountPainted(), $"{tool}: one undo takes the stroke away");
+                }
+            }
+            if (_game.Mirror) _game.ToggleSymmetry();
+
+            // the eraser takes away, a colour picked after it paints again; the sizes differ; the bucket fills what a stroke closes in
+            _game.SelectTool(PaintTool.Marker);
+            var painted = new List<int>();
+            for (int size = 0; size < 3; size++)
+            {
+                _game.NextSize();
+                _game.DrawAlong(wave);
+                yield return new WaitForSecondsRealtime(0.45f);
+                painted.Add(_game.Canvas.CountPainted());
+                if (size < 2) _game.Undo();
+            }
+            UnityEngine.Debug.Log($"[Test] {way}: painted by size (from {_game.SizeIndex}): {string.Join(", ", painted)}");
+            Assert.Greater(Mathf.Max(painted[0], Mathf.Max(painted[1], painted[2])), 2.2f * Mathf.Min(painted[0], Mathf.Min(painted[1], painted[2])));
+            int before = _game.Canvas.CountPainted();
+            _game.SelectTool(PaintTool.Eraser);
+            _game.DrawAlong(wave);
+            yield return new WaitForSecondsRealtime(0.45f);
+            Assert.Less(_game.Canvas.CountPainted(), 0.35f * before, "the eraser takes the paint away");
+            _game.SelectColor(0);
+            Assert.AreEqual(PaintTool.Marker, _game.Tool, "a colour picked after the eraser means paint with it");
+            _game.Clear();
+            Assert.AreEqual(0, _game.Canvas.CountPainted());
+            var ring = new List<Vector2>();
+            for (int i = 0; i <= 48; i++) ring.Add(new Vector2(960f + 160f * Mathf.Cos(i * Mathf.PI / 24f), 540f + 160f * Mathf.Sin(i * Mathf.PI / 24f)));
+            _game.DrawAlong(ring);
+            yield return new WaitForSecondsRealtime(0.6f);
+            int outline = _game.Canvas.CountPainted();
+            _game.SelectTool(PaintTool.Fill);
+            _game.DrawAlong(new[] { new Vector2(960f, 540f) });
+            yield return null;
+            int filled = _game.Canvas.CountPainted();
+            Assert.Greater(filled, outline + 50000, "the bucket fills the circle");
+            Assert.Less(filled, 110000, "...and nothing outside it");
+            _game.SelectTool(PaintTool.Marker);
+        }
+
+        /// <summary>Nobody there: the character writes the name, nothing of it stays on the paper; somebody comes: the tools slide in, it goes to its corner.</summary>
+        [UnityTest, Timeout(60000)]
+        public IEnumerator NobodyThere_TheCharacterWritesTheName_SomebodyComes_ThePaperIsEmpty()
+        {
+            Assert.IsTrue(_game.TitleShows, "nobody there, nothing painted");
+            yield return new WaitForSecondsRealtime(3.2f);
+            yield return Screenshot("paint_title_writing.png");
+            yield return new WaitForSecondsRealtime(7f);
+            yield return Screenshot("paint_title.png");
+            _game.StayOpen = true;
+            yield return new WaitForSecondsRealtime(1.6f);
+            Assert.IsFalse(_game.TitleShows);
+            yield return Screenshot("paint_ready.png");
+            Assert.AreEqual(0, _game.Canvas.CountPainted(), "the name was never part of the picture");
+
+            // a photo flies to the wall
+            _game.SelectColor(4);
+            _game.DrawAlong(new[] { new Vector2(600f, 700f), new Vector2(960f, 300f), new Vector2(1300f, 700f), new Vector2(600f, 700f) });
+            yield return new WaitForSecondsRealtime(0.7f);
+            _game.SavePhoto();
+            yield return new WaitForSecondsRealtime(0.55f);
+            yield return Screenshot("paint_photo_flies.png");
+            yield return new WaitForSecondsRealtime(1f);
+            yield return Screenshot("paint_photo_hangs.png");
+            yield return PhotoDone();
+            File.Delete(_game.LastPhoto);
+        }
+
+        IEnumerator PhotoDone()
+        {
+            float until = Time.realtimeSinceStartup + 10f;
+            while (_game.PhotoSaving && Time.realtimeSinceStartup < until) yield return null;
+            Assert.IsTrue(File.Exists(_game.LastPhoto), "the photo is saved on the box");
         }
 
         // ---------------------------------------------------------------- helpers
@@ -451,7 +560,102 @@ namespace MoveIt.Games.Paint.Tests
             return false;
         }
 
-        IEnumerator RunFakePlayer(string script)
+        /// <param name="howTo">A picture of the character showing what to do, before the player's first stroke.</param>
+        /// <summary>The TV remote: arrows for colours and tools, OK held for the next way to paint (a tap isn't enough), and a left-hander's hand.</summary>
+        [UnityTest, Timeout(30000)]
+        public IEnumerator TheRemote_ColoursToolsAndWays_AndTheOtherHand()
+        {
+#if UNITY_EDITOR
+            var editorInput = InputSystem.settings.editorInputBehaviorInPlayMode;
+            InputSystem.settings.editorInputBehaviorInPlayMode = InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
+#endif
+            var background = InputSystem.settings.backgroundBehavior;
+            InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+            var real = new List<InputDevice>();   // (somebody typing in another window isn't the remote)
+            foreach (var device in InputSystem.devices)
+                if (device is Keyboard && device.enabled) real.Add(device);
+            foreach (var device in real) InputSystem.DisableDevice(device);
+            var remote = InputSystem.AddDevice<Keyboard>("Test remote");
+            IEnumerator Press(Key key, float seconds = 0f)
+            {
+                InputSystem.QueueStateEvent(remote, new KeyboardState(key));
+                yield return null;
+                if (seconds > 0f) yield return new WaitForSecondsRealtime(seconds);
+                InputSystem.QueueStateEvent(remote, new KeyboardState());
+                yield return null;
+            }
+            try
+            {
+                int colour = _game.ColorIndex;
+                yield return Press(Key.RightArrow);
+                Assert.AreEqual(colour + 1, _game.ColorIndex, "right: the next colour");
+                Assert.IsTrue(_game.Someone, "a key wakes the tools up");
+                yield return Press(Key.LeftArrow);
+                yield return Press(Key.LeftArrow);
+                Assert.AreEqual(PaintGame.Palette.Length - 1, _game.ColorIndex, "left goes round to the last one");
+                var tool = _game.Tool;
+                yield return Press(Key.DownArrow);
+                Assert.AreNotEqual(tool, _game.Tool, "down: the next tool");
+                yield return Press(Key.UpArrow);
+                Assert.AreEqual(tool, _game.Tool, "up: back");
+
+                yield return Press(Key.Enter, 0.3f);
+                Assert.AreEqual(PaintWay.Strokes, _game.Way, "a tap on OK changes nothing");
+                foreach (var way in new[] { PaintWay.StrokesTwoHands, PaintWay.Easy, PaintWay.TwoHands, PaintWay.Strokes })
+                {
+                    yield return Press(Key.Enter, 1.3f);
+                    Assert.AreEqual(way, _game.Way, "OK held: the next way, once a press");
+                }
+
+                _game.SetWay(PaintWay.StrokesTwoHands);
+                Assert.IsTrue(_game.RightHanded);
+                yield return Press(Key.H);
+                Assert.IsFalse(_game.RightHanded, "the left hand paints now");
+                yield return new WaitForSecondsRealtime(1.2f);
+                yield return Screenshot("paint_left_handed.png");
+                yield return Press(Key.H);
+                Assert.IsTrue(_game.RightHanded);
+            }
+            finally
+            {
+                InputSystem.RemoveDevice(remote);
+                foreach (var device in real) InputSystem.EnableDevice(device);
+                InputSystem.settings.backgroundBehavior = background;
+#if UNITY_EDITOR
+                InputSystem.settings.editorInputBehaviorInPlayMode = editorInput;
+#endif
+            }
+        }
+
+        /// <summary>
+        /// A real person drawing: a recording of the box's camera with its own poses (tools/motion/clip_replay.py), on the paper and on the camera's picture, a
+        /// picture every few seconds (paint_real_*.png) to judge the hand and the strokes by. Recordings aren't in git: skipped unless PAINT_CLIP (the .mjpg) and
+        /// PAINT_POSES (the .jsonl) say where one is; PAINT_FROM = from which second.
+        /// </summary>
+        [UnityTest, Timeout(120000)]
+        public IEnumerator ARealPerson_Draws([Values(PaintGame.Mode.Paper, PaintGame.Mode.Camera)] PaintGame.Mode mode)
+        {
+            string clip = Environment.GetEnvironmentVariable("PAINT_CLIP"), poses = Environment.GetEnvironmentVariable("PAINT_POSES");
+            if (!File.Exists(clip) || !File.Exists(poses)) Assert.Ignore("no recording: set PAINT_CLIP and PAINT_POSES");
+            string repo = Path.GetFullPath(Path.Combine(Application.dataPath, "../../..")), dir = Path.Combine(repo, "motion-service-py");
+            _game.SetMode(mode);
+            _sender = Process.Start(new ProcessStartInfo(Path.Combine(dir, ".venv/Scripts/python.exe"),
+                $"\"{Path.Combine(repo, "tools/motion/clip_replay.py")}\" \"{clip}\" --poses \"{poses}\" --from {Environment.GetEnvironmentVariable("PAINT_FROM") ?? "4"} --port {MotionPort} --video-control-port {ControlPort}")
+            {
+                WorkingDirectory = dir, UseShellExecute = false, CreateNoWindow = true,
+            });
+            float deadline = Time.realtimeSinceStartup + 25f;
+            while (!_game.Someone && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.IsTrue(_game.Someone, "the person in the recording is seen");
+            for (int i = 0; i < 9; i++)
+            {
+                yield return new WaitForSecondsRealtime(4.5f);
+                yield return Screenshot($"paint_real_{mode.ToString().ToLowerInvariant()}_{i}.png");
+            }
+            Assert.Greater(_game.StrokeCount, 0, "they drew something");
+        }
+
+        IEnumerator RunFakePlayer(string script, string howTo = null)
         {
             string serviceDir = Path.GetFullPath(Path.Combine(Application.dataPath, "../../../motion-service-py"));
             string python = Path.Combine(serviceDir, ".venv/Scripts/python.exe");
@@ -464,18 +668,22 @@ namespace MoveIt.Games.Paint.Tests
                 CreateNoWindow = true,
             });
             float deadline = Time.realtimeSinceStartup + 40f;
+            if (howTo != null)
+            {
+                while (!_game.Someone && Time.realtimeSinceStartup < deadline) yield return null;
+                yield return new WaitForSecondsRealtime(1.5f);
+                while (Mathf.Abs(Mathf.Repeat(Time.unscaledTime, 3.2f) - 1.6f) > 0.1f) yield return null;
+                yield return Screenshot(howTo);
+            }
             while (!_sender.HasExited && Time.realtimeSinceStartup < deadline) yield return null;
             Assert.IsTrue(_sender.HasExited, $"fake_sender.py --script {script} did not finish in time");
             yield return new WaitForSecondsRealtime(1.4f);   // the last wet paint dries
         }
 
-        /// <param name="waitForFigure">Waits until the how-to card's figure is in the middle of its stroke (its loop is 4 s).</param>
-        static IEnumerator Screenshot(string name, bool waitForFigure = false)
+        static IEnumerator Screenshot(string name)
         {
             string dir = Path.GetFullPath(Path.Combine(Application.dataPath, "../../captures"));
             Directory.CreateDirectory(dir);
-            if (waitForFigure)
-                while (Mathf.Abs(Mathf.Repeat(Time.unscaledTime, 4f) - 2.35f) > 0.05f) yield return null;
             yield return new WaitForEndOfFrame();
             ScreenCapture.CaptureScreenshot(Path.Combine(dir, name));
             yield return null;

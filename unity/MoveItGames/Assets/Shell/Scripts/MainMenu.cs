@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using MoveIt.Games;
 using MoveIt.Motion;
 using UnityEngine;
@@ -8,225 +9,193 @@ using static MoveIt.Games.CommonStrings;
 namespace MoveIt.Shell
 {
     /// <summary>
-    /// The box's home screen (the app is registered as Android's HOME, so the box boots here and the remote's Home
-    /// button returns here). A row of game tiles (twelve): a step to the left or right (or ← →) moves one tile, stepping back to
-    /// the middle keeps it; raise both hands or press OK to play. ↓ reaches the Settings button. Settings is remote-only and shows just what a family
-    /// needs. Android's own settings are hidden behind 7 presses on "Device" (like Android's developer-mode trick).
-    /// Game Pass: games in Game Pass show a lock while it isn't active; choosing one (or Settings → Game Pass) opens
-    /// the code screen (<see cref="GamePassPanel"/>). The signed catalog can hide a game (kill switch). App updates
-    /// install here only: right after the home screen appears, or after the menu sat idle (never during a game).
+    /// The box's home screen (the app is registered as Android's HOME, so the box boots here and the remote's Home button returns here): a row of cards, a ring of nine games, standing in the
+    /// chosen game's own world (<see cref="HomeStage"/>). A step to the left or right (or ← →) turns it by one; raise both hands or press OK to play. ↑ reaches the signs at the top: the gear
+    /// (settings, remote only) and, for the developer, the key (the shelf with the other games). The first time the box is switched on <see cref="HomeIntro"/> plays.
+    /// One pill under the row says the one thing that matters now, beside a small person who moves as the player does (it is the mirror: no skeleton here).
+    /// Game Pass: its cards have purple rims; while it isn't active choosing one opens the code screen (<see cref="GamePassPanel"/>). The signed catalog can hide a game (kill switch).
+    /// App updates install here only: right after the home screen appears, or after the menu sat idle (never during a game).
     /// </summary>
     public sealed class MainMenu : MonoBehaviour
     {
-        struct Entry
-        {
-            public string Scene;
-            public Func<string> Title;
-            public Func<string> Description;
-            public Color Color;
-        }
-
         public enum SettingsItem { Wifi, GamePass, Volume, Language, Camera, Version, Device, AndroidSettings }
+        /// <summary>Where the remote is: on the row, or on one of the signs at the top.</summary>
+        public enum Sign { None, Camera, Shelf, Settings }
 
-        static readonly Entry[] Games =
-        {
-            new Entry
-            {
-                Scene = "Runner", Color = new Color(0.2f, 0.5f, 1f),
-                Title = () => T("Vrapo!", "Run!"),
-                Description = () => T("Hap anash, kërce dhe ulu për të shmangur pengesat", "Step aside, jump and duck to dodge obstacles"),
-            },
-            new Entry
-            {
-                Scene = "Dress", Color = new Color(1f, 0.42f, 0.72f),
-                Title = () => T("Vishu!", "Dress Up!"),
-                Description = () => T("Vishu me rroba magjike në pasqyrë, pastaj dil në sfilatë", "Dress up in magic clothes in the mirror, then walk the runway"),
-            },
-            new Entry
-            {
-                Scene = "Bowling", Color = new Color(0.85f, 0.2f, 0.3f),
-                Title = () => "Bowling",
-                Description = () => T("Rrëzo kunjat! Deri në 4 lojtarë me radhë", "Knock down the pins! Up to 4 players taking turns"),
-            },
-            new Entry
-            {
-                Scene = "Paint", Color = new Color(0.48f, 0.38f, 1f),
-                Title = () => T("Pikturo!", "Paint!"),
-                Description = () => T("Pikturo me duar në TV, ose mbi veten me kamerën", "Paint on the TV with your hands, or on yourself with the camera"),
-            },
-            new Entry
-            {
-                Scene = "Sword", Color = new Color(0.27f, 0.7f, 0.36f),
-                Title = () => T("Shpata!", "Swords!"),
-                Description = () => T("Duelo me kalorësit mbi ujë dhe shtyji në ujë: nga liqeni deri te retë",
-                                      "Duel the knights over the water and push them in: from the lake to the clouds"),
-            },
-            new Entry
-            {
-                Scene = "Boxing", Color = new Color(0.12f, 0.62f, 0.85f),
-                Title = () => T("Superboks!", "Superboks!"),
-                Description = () => T("Bëhu superhero në ring: mund kampionët një nga një, nga palestra deri te yjet",
-                                      "Be a superhero in the ring: beat the champions one by one, from the gym to the stars"),
-            },
-            new Entry
-            {
-                Scene = "Ring", Color = new Color(0.78f, 0.22f, 0.25f),
-                Title = () => T("Boks!", "Boxing!"),
-                Description = () => T("Dorezat janë duart e tua: mbaju lart, gjej hapësirën dhe godit",
-                                      "The gloves are your hands: keep them up, find the opening and punch"),
-            },
-            new Entry
-            {
-                Scene = "Blade", Color = new Color(0.28f, 0.5f, 0.86f),
-                Title = () => T("Dueli!", "Duel!"),
-                Description = () => T("Mbaje shpatën tërthor goditjes, pastaj godit: shtyje kundërshtarin nga platforma",
-                                      "Hold your sword across the cut, then strike: push your rival off the platform"),
-            },
-            new Entry
-            {
-                Scene = "Tennis", Color = new Color(0.93f, 0.6f, 0.1f),
-                Title = () => T("Tenis!", "Tennis!"),
-                Description = () => T("Tund dorën si raketë dhe mund çiftin tjetër në tenis", "Swing your arm like a racket and beat the other pair at tennis"),
-            },
-            new Entry
-            {
-                Scene = "Volley", Color = new Color(1f, 0.72f, 0.18f),
-                Title = () => T("Volejboll!", "Volleyball!"),
-                Description = () => T("Prit, ngrije dhe godite topin në plazh, vetëm ose me një shok", "Receive, set and spike on the beach, alone or with a friend"),
-            },
-            new Entry
-            {
-                Scene = "Kart", Color = new Color(0.35f, 0.4f, 0.95f),
-                Title = () => T("Gara!", "Race!"),
-                Description = () => T("Drejto makinën me një timon në ajër, kërce te rampat, gara me shokët", "Steer your kart with a wheel in the air, jump at the ramps, race your friends"),
-            },
-            new Entry
-            {
-                Scene = "Arcade", Color = new Color(0.62f, 0.32f, 0.95f),
-                Title = () => T("Lunapark!", "Fun Fair!"),
-                Description = () => T("Gjashtë lojëra të shpejta: godit, prit, kap, fluturo... vetëm ose me një shok",
-                                      "Six quick games: whack, slice, catch, fly... alone or with a friend"),
-            },
-            new Entry
-            {
-                Scene = "Space", Color = new Color(0.3f, 0.28f, 0.82f),
-                Title = () => T("Yjet!", "Stars!"),
-                Description = () => T("Fluturo si astronaut nga planeti në planet: hap krahët, mblidh yje, ulu në pistë",
-                                      "Fly like an astronaut from planet to planet: open your wings, catch stars, land on the pad"),
-            },
-            new Entry
-            {
-                Scene = "Fairy", Color = new Color(0.95f, 0.42f, 0.72f),
-                Title = () => T("Zana!", "Fairies!"),
-                Description = () => T("Fluturo si zanë, vizato forma në ajër dhe hidh magji mbi krijesat e hijes",
-                                      "Fly as a fairy, draw shapes in the air and cast spells on the shadow creatures"),
-            },
-            new Entry
-            {
-                Scene = "Sports", Color = new Color(0.95f, 0.45f, 0.2f),
-                Title = () => T("Sporte!", "Sports!"),
-                Description = () => T("Vrapo 100 metra dhe gjuaj në portë", "Run the 100 metres and shoot at goal"),
-            },
-        };
+        [SerializeField] HomeKit kit = new HomeKit();
+        [SerializeField] Camera cam;
 
-        const int AdminTapsNeeded = 7;
-        const string CameraTestScene = "MotionDebug";
-        /// <summary>A step to a side moves a tile (a lane step, 0.55 torso lengths), and hands up plays: down to the waist is enough.</summary>
+        /// <summary>A step to a side moves a card (a lane step, 0.55 torso lengths), and hands up plays: down to the waist is enough.</summary>
         static readonly PlayArea Area = new PlayArea(BodyPart.Hips, side: 0.7f);
         /// <summary>An update waiting to install goes in after this long with no remote key and nobody in front of the camera.</summary>
         const float IdleBeforeInstall = 600f;
+        /// <summary>Into a game: the card comes at us so long, then the scene changes.</summary>
+        const float PushSeconds = 0.55f;
 
         BodyInput _input;
         MotionDebugOverlay _mirror;
         int _previousLane;
-        int _adminTaps;
+        HomeStage _stage;
+        HomePaint _back, _front;
+        readonly HomeIntro _intro = new HomeIntro();
+        readonly SettingsCard _settings = new SettingsCard();
         readonly GamePassPanel _pass = new GamePassPanel();
-        readonly System.Collections.Generic.List<Entry> _shown = new System.Collections.Generic.List<Entry>(Games);
+        readonly ShelfPanel _shelf = new ShelfPanel();
+        readonly List<HomeGame> _shown = new List<HomeGame>(HomeGames.Row);
         float _lastActivity;
         bool _installing;
+        AsyncOperation _loading;
+        float _launch = -1f;
+        string _launching;
         /// <summary>Until when (unscaled time) the "just started" install moment lasts; once per app start, not after each game.</summary>
         static float _startupInstallUntil = -1f;
         static bool _appStarted;
+        /// <summary>The box starts without its film (tests, measuring).</summary>
+        public static bool NoIntro;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void ResetStatics()   // the editor keeps statics between Play sessions
         {
             _appStarted = false;
             _lastGame = null;
+            NoIntro = false;
+            HomeAdmin.Forget();
         }
 
-        /// <summary>The game played last: back on the home screen its tile is selected again (not the default one).</summary>
+        /// <summary>The game played last: back on the home screen its card is in the middle again.</summary>
         static string _lastGame;
 
-        public int SelectedGame { get; private set; } = 1;
-        public bool SettingsButtonFocused { get; private set; }
-        public bool SettingsOpen { get; private set; }
-        public SettingsItem SettingsFocus { get; private set; }
-        public bool AdminUnlocked { get; private set; }
+        public int SelectedGame { get; private set; }
+        public string SelectedScene => _shown.Count > 0 ? _shown[SelectedGame].Scene : null;
+        public int ShownGames => _shown.Count;
+        public Sign Top { get; private set; }
+        public bool IntroRunning => _intro.Running;
+        public bool SettingsOpen => _settings.Open;
+        public SettingsItem SettingsFocus => _settings.Focus;
+        public bool AdminUnlocked => _settings.AndroidShown;
         public bool GamePassOpen => _pass.Open;
         /// <summary>The Game Pass code screen (tests read its focus and code).</summary>
         public GamePassPanel GamePass => _pass;
+        public ShelfPanel Shelf => _shelf;
+        public bool Launching => _launching != null;
+        /// <summary>What the pill under the row says (tests).</summary>
+        public string PillText => _pillText;
+        public HomeStage Stage => _stage;
+        /// <summary>How white the logo in its corner is (below 0: not drawn yet; tests).</summary>
+        public float LogoWhite => _white[0];
 
-        int SettingsCount => AdminUnlocked ? 8 : 7;
+        bool PanelOpen => _settings.Open || _pass.Open || _shelf.Open;
 
         void Start()
         {
-            // OnGUI uses no GUILayout: no layout event before every repaint (it ran all the home screen's code twice a
-            // frame; key events still come)
+            // OnGUI uses no GUILayout: no layout event before every repaint
             useGUILayout = false;
             _input = BodyInput.Instance != null ? BodyInput.Instance : FindAnyObjectByType<BodyInput>();
             _input?.ResetLane();
             PlayerGate.Use(_input, Area);
             _previousLane = 0;
-            // the rig that lives on (this scene's own rig is a duplicate that removes itself at the end of this frame);
-            // shown again here, whatever a screen left it as (the settings panel hides it before Settings → Kamera)
+            // the rig that lives on (this scene's own rig is a duplicate that removes itself at the end of this frame); the small person at the pill is the mirror here
             _mirror = MotionSystem.Instance != null ? MotionSystem.Instance.GetComponent<MotionDebugOverlay>() : null;
             if (_mirror == null) _mirror = FindAnyObjectByType<MotionDebugOverlay>();
-            if (_mirror != null) _mirror.Visible = true;
-            // the background is the camera's clear colour: a full-screen box drawn over it cost the box's GPU ~1.5 ms a frame
-            if (Camera.main != null) Camera.main.backgroundColor = Brand.Current.BackgroundColor;
-            GameAudio.PlayMusic("menu");
+            if (_mirror != null) _mirror.Visible = false;
+            if (cam == null) cam = Camera.main;
+            cam.backgroundColor = HomePaint.Night;
+            _stage = new HomeStage(kit, cam);
+            _back = new HomePaint(kit);
+            _front = new HomePaint(kit);
             TunduCloud.SetBusy(false);
             TunduCloud.MarkHealthy();
             _lastActivity = Time.unscaledTime;
+            RefreshShownGames(true);
+            int last = _lastGame == null ? -1 : _shown.FindIndex(g => g.Scene == _lastGame);
+            if (last >= 0) SelectedGame = last;
+            _stage.Set(_shown, SelectedGame);
+            _title = SelectedScene != null ? _shown[SelectedGame] : null;
             if (!_appStarted)
             {
                 _appStarted = true;
                 _startupInstallUntil = Time.unscaledTime + 60f;
+                if (!NoIntro) _intro.Start(_stage);
             }
-            int last = _lastGame == null ? -1 : _shown.FindIndex(g => g.Scene == _lastGame);
-            if (last >= 0) SelectedGame = last;
+            if (_intro.Running) GameAudio.StopMusic(0.05f);
+            else
+            {
+                GameAudio.PlayMusic("menu");
+                _stage.ComeUp();
+            }
+        }
+
+        void OnDestroy()
+        {
+            _pass.Close();
+            _stage?.Dispose();
+            _back?.Dispose();
+            _front?.Dispose();
+            // every other scene's screens show the skeleton in their corner as before
+            if (_mirror != null) _mirror.Visible = true;
         }
 
         void Update()
         {
-            if (_installing) return;  // the app is about to restart as the new version
-            RefreshShownGames();
+            float dt = Mathf.Min(Time.unscaledDeltaTime, 0.05f), width = 1080f * Screen.width / Mathf.Max(1, Screen.height);
+            if (!_installing) Think(dt);
+            var g = _input != null ? _input.Gestures : null;
+            _stage.Lean = g != null && g.HasPlayer && g.IsCalibrated ? g.LateralOffset / 0.7f : 0f;
+            _stage.Still = BoxGraphics.Resting;
+            _stage.PutAway(PanelOpen || _installing);
+            if (_launching != null) Leave(Time.unscaledDeltaTime);
+            _stage.Update(width, dt);
+        }
+
+        void Think(float dt)
+        {
+            RefreshShownGames(false);
             TrackActivity();
             MaybeInstallUpdate();
+            if (_intro.Running)
+            {
+                bool key = RemoteInput.Up || RemoteInput.Down || RemoteInput.Left || RemoteInput.Right || RemoteInput.Confirm || RemoteInput.Back;
+                if (key) _intro.Skip(_stage);
+                else _intro.Update(_stage, dt);
+                if (_intro.Signs > 0f) GameAudio.PlayMusic("menu", 1.2f);
+                _previousLane = _input != null ? _input.Lane : 0;
+                return;
+            }
+            if (_launching != null) return;
             if (_pass.Open)
             {
                 _pass.Update();
+                if (!_pass.Open) ForgetLane();
                 return;
             }
             GameNavigation.HandleCommonKeys();
-            if (SettingsOpen) UpdateSettings();
+            if (_settings.Open) UpdateSettings();
+            else if (_shelf.Open) UpdateShelf();
             else UpdateHome();
         }
 
         // ---------- Game Pass and updates ----------
 
-        /// <summary>Games the catalog hides (kill switch, scheduled launch) are left out of the row.</summary>
-        void RefreshShownGames()
+        /// <summary>Games the catalog hides (kill switch, scheduled launch) leave the row; the others keep their places.</summary>
+        void RefreshShownGames(bool first)
         {
+            HomeGames.Look();
+            bool same = !first;
+            int n = 0;
+            foreach (var g in HomeGames.Row)
+            {
+                if (g.Access == Access.Hidden) continue;
+                same &= n < _shown.Count && _shown[n] == g;
+                n++;
+            }
+            if (same && n == _shown.Count) return;
             string selected = SelectedGame < _shown.Count ? _shown[SelectedGame].Scene : null;
             _shown.Clear();
-            foreach (var g in Games)
-                if (TunduCloud.AccessFor(g.Scene) != Access.Hidden) _shown.Add(g);
-            int index = -1;   // a loop, not FindIndex: this runs every frame and a lambda would allocate
-            for (int i = 0; i < _shown.Count && index < 0; i++)
-                if (_shown[i].Scene == selected) index = i;
+            foreach (var g in HomeGames.Row)
+                if (g.Access != Access.Hidden) _shown.Add(g);
+            int index = _shown.FindIndex(g => g.Scene == selected);
             SelectedGame = Mathf.Clamp(index >= 0 ? index : SelectedGame, 0, Mathf.Max(0, _shown.Count - 1));
+            if (!first) _stage.Set(_shown, SelectedGame);
         }
 
         void TrackActivity()
@@ -242,7 +211,7 @@ namespace MoveIt.Shell
         /// </summary>
         void MaybeInstallUpdate()
         {
-            if (TunduCloud.Update.state != "ready" || _pass.Open || SettingsOpen) return;
+            if (TunduCloud.Update.state != "ready" || PanelOpen || _launching != null || _intro.Running) return;
             bool startup = Time.unscaledTime < _startupInstallUntil;
             bool idle = Time.unscaledTime - _lastActivity > IdleBeforeInstall;
             if ((startup || idle) && TunduCloud.InstallNow()) _installing = true;
@@ -250,9 +219,12 @@ namespace MoveIt.Shell
 
         // ---------- home ----------
 
+        /// <summary>The camera needs a grown-up: it has no leave yet, or it isn't plugged in.</summary>
+        static bool CameraWants => AndroidMotionService.NeedsPermission || AndroidMotionService.Current.state == "no-camera";
+
         void UpdateHome()
         {
-            // A step out to the side moves one tile that way; stepping back to the middle doesn't move it back.
+            // A step out to the side turns the row by one; stepping back to the middle doesn't turn it back.
             // (← → also change BodyInput.Lane; those are handled as remote keys below, not as steps.)
             int lane = _input != null ? _input.Lane : 0;
             if (lane != _previousLane)
@@ -260,318 +232,413 @@ namespace MoveIt.Shell
                 if (lane != 0 && !_input.UsingKeyboard) Select(SelectedGame + lane);
                 _previousLane = lane;
             }
-            if (RemoteInput.Left) Select(SelectedGame - 1);
-            if (RemoteInput.Right) Select(SelectedGame + 1);
-            if (RemoteInput.Down && !SettingsButtonFocused)
+            if (Top == Sign.Camera && !CameraWants) Top = Sign.None;
+            if (Top == Sign.None)
             {
-                SettingsButtonFocused = true;
-                GameAudio.Sfx("ui_move");
+                if (RemoteInput.Left) Select(SelectedGame - 1);
+                if (RemoteInput.Right) Select(SelectedGame + 1);
+                if (RemoteInput.Up) Move(Sign.Settings);
             }
-            if (RemoteInput.Up && SettingsButtonFocused)
+            else
             {
-                SettingsButtonFocused = false;
-                GameAudio.Sfx("ui_move");
+                if (RemoteInput.Left) Move(Beside(Top, -1));
+                if (RemoteInput.Right) Move(Beside(Top, 1));
+                if (RemoteInput.Down || RemoteInput.Back) Move(Sign.None);
+                if (RemoteInput.Confirm)
+                {
+                    Press(Top);
+                    return;
+                }
             }
+            bool ok = Top == Sign.None && RemoteInput.Confirm;
+            if ((ok || _input != null && !_input.UsingKeyboard && _input.ConfirmTriggered) && _shown.Count > 0) Play();
+        }
 
-            bool ok = RemoteInput.Confirm;
-            if (SettingsButtonFocused && ok)
+        static bool There(Sign s) => s switch { Sign.Settings => true, Sign.Shelf => HomeAdmin.IsAdmin, Sign.Camera => CameraWants, _ => false };
+
+        static Sign Beside(Sign s, int way)
+        {
+            for (int i = (int)s + way; i >= (int)Sign.Camera && i <= (int)Sign.Settings; i += way)
+                if (There((Sign)i)) return (Sign)i;
+            return s;
+        }
+
+        void Move(Sign to)
+        {
+            if (to == Top) return;
+            Top = to;
+            GameAudio.Sfx("ui_move");
+        }
+
+        void Press(Sign s)
+        {
+            GameAudio.Sfx("ui_select", vary: 0f);
+            switch (s)
             {
-                OpenSettings();
+                case Sign.Settings:
+                    _settings.Show(SettingsItem.Wifi);
+                    break;
+                case Sign.Shelf:
+                    _shelf.Show();
+                    break;
+                case Sign.Camera:
+                    if (AndroidMotionService.NeedsPermission) AndroidMotionService.RequestPermission();
+                    else _settings.Show(SettingsItem.Camera);
+                    break;
+            }
+        }
+
+        void Play()
+        {
+            var game = _shown[SelectedGame];
+            Top = Sign.None;
+            if (HomeGames.AccessTo(game.Scene) == Access.Locked)
+            {
+                GameAudio.Sfx("ui_select", vary: 0f);
+                _pass.Show(game.Name);
                 return;
             }
-            if ((ok || (_input != null && _input.ConfirmTriggered)) && _shown.Count > 0)
-            {
-                var game = _shown[SelectedGame];
-                if (TunduCloud.AccessFor(game.Scene) == Access.Locked)
-                {
-                    GameAudio.Sfx("ui_select", vary: 0f);
-                    _pass.Show(game.Title());
-                }
-                else
-                {
-                    _lastGame = game.Scene;
-                    Launch(game.Scene);
-                }
-            }
+            _lastGame = game.Scene;
+            Launch(game.Scene);
         }
 
         void Select(int index)
         {
-            index = Mathf.Clamp(index, 0, Mathf.Max(0, _shown.Count - 1));
-            SettingsButtonFocused = false;
+            int n = _shown.Count;
+            if (n < 2) return;
+            index = (index % n + n) % n;
+            Top = Sign.None;
             if (index == SelectedGame) return;
             SelectedGame = index;
-            GameAudio.Sfx("ui_move");
+            _stage.Choose(index);
+            GameAudio.Sfx("home_turn", 0.8f);
         }
 
-        static void Launch(string scene)
+        void Launch(string scene)
         {
-            GameAudio.Sfx("ui_select", vary: 0f);
+            if (!Application.CanStreamedLevelBeLoaded(scene))
+            {
+                GameAudio.Sfx("ui_back", vary: 0f);
+                Debug.LogWarning($"[MainMenu] Scene '{scene}' is not in the build settings (run MoveIt > Build All Scenes).");
+                return;
+            }
+            GameAudio.Sfx("home_play", vary: 0f);
             TunduCloud.SetBusy(true);  // MainMenu.Start clears it when we're back
-            if (Application.CanStreamedLevelBeLoaded(scene)) SceneManager.LoadScene(scene);
-            else Debug.LogWarning($"[MainMenu] Scene '{scene}' is not in the build settings (run MoveIt > Build All Scenes).");
+            _launching = scene;
+            _launch = 0f;
         }
 
-        // ---------- settings ----------
-
-        void OpenSettings()
+        /// <summary>The card comes at us; then the game's scene, while its world and its name stay on the screen.</summary>
+        void Leave(float dt)
         {
-            GameAudio.Sfx("ui_select", vary: 0f);
-            SettingsOpen = true;
-            if (_mirror != null) _mirror.Visible = false;  // it would cover the bottom of the panel
-            SettingsFocus = SettingsItem.Wifi;
-            _adminTaps = 0;
-            AdminUnlocked = false;
+            bool card = SelectedScene == _launching;
+            _launch += Mathf.Min(dt, 0.05f) / PushSeconds;
+            if (card) _stage.Push = Mathf.Clamp01(_launch);
+            if (_launch < (card ? 1f : 0.5f)) return;
+            _loading ??= SceneManager.LoadSceneAsync(_launching);
         }
 
-        void CloseSettings()
-        {
-            SettingsOpen = false;
-            if (_mirror != null) _mirror.Visible = true;
-            AdminUnlocked = false;
-            _previousLane = _input != null ? _input.Lane : 0;  // ← → in settings also moved the lane; don't jump tiles
-        }
+        /// <summary>← → in a panel also moved the lane; don't turn the row by it after.</summary>
+        void ForgetLane() => _previousLane = _input != null ? _input.Lane : 0;
+
+        // ---------- the panels ----------
 
         void UpdateSettings()
         {
-            if (RemoteInput.Back)
+            var did = _settings.Update();
+            switch (did)
             {
-                GameAudio.Sfx("ui_back", vary: 0f);
-                CloseSettings();
-                return;
-            }
-            int count = SettingsCount;
-            if (RemoteInput.Up) SettingsFocus = (SettingsItem)(((int)SettingsFocus + count - 1) % count);
-            if (RemoteInput.Down) SettingsFocus = (SettingsItem)(((int)SettingsFocus + 1) % count);
-            int step = (RemoteInput.Right ? 1 : 0) - (RemoteInput.Left ? 1 : 0);
-            if (RemoteInput.Up || RemoteInput.Down || step != 0) GameAudio.Sfx("ui_move");
-            if (step != 0) Adjust(SettingsFocus, step);
-            if (RemoteInput.Confirm)
-            {
-                GameAudio.Sfx("ui_select", vary: 0f);
-                Activate(SettingsFocus);
-            }
-        }
-
-        void Adjust(SettingsItem item, int step)
-        {
-            switch (item)
-            {
-                case SettingsItem.Volume:
-                    AndroidDevice.Volume = Mathf.Round((AndroidDevice.Volume + 0.1f * step) * 10f) / 10f;
-                    break;
-                case SettingsItem.Language:
-                    Albanian = !Albanian;
-                    break;
-            }
-        }
-
-        void Activate(SettingsItem item)
-        {
-            switch (item)
-            {
-                case SettingsItem.Wifi:
-                    AndroidDevice.OpenWifiSettings();
-                    break;
-                case SettingsItem.GamePass:
+                case SettingsCard.Did.OpenPass:
                     _pass.Show(null);
                     break;
-                case SettingsItem.Language:
-                    Albanian = !Albanian;
+                case SettingsCard.Did.Install:
+                    _installing = true;
                     break;
-                case SettingsItem.Version:
-                    if (TunduCloud.Update.state == "ready" && TunduCloud.InstallNow()) _installing = true;
-                    else TunduCloud.CheckNow();
+                case SettingsCard.Did.TestCamera:
+                    _settings.Close();
+                    Launch(SettingsCard.CameraTestScene);
                     break;
-                case SettingsItem.Camera:
-                    if (AndroidMotionService.NeedsPermission) AndroidMotionService.RequestPermission();
-                    else Launch(CameraTestScene);
-                    break;
-                case SettingsItem.Device:
-                    if (++_adminTaps >= AdminTapsNeeded) AdminUnlocked = true;
-                    break;
-                case SettingsItem.AndroidSettings:
-                    AndroidDevice.OpenAndroidSettings();
+                case SettingsCard.Did.Closed:
+                    ForgetLane();
                     break;
             }
         }
 
-        static string Label(SettingsItem item) => item switch
+        void UpdateShelf()
         {
-            SettingsItem.Wifi => "Wi-Fi",
-            SettingsItem.GamePass => "Game Pass",
-            SettingsItem.Volume => T("Volumi", "Volume"),
-            SettingsItem.Language => T("Gjuha", "Language"),
-            SettingsItem.Camera => T("Kamera", "Camera"),
-            SettingsItem.Version => T("Versioni", "Version"),
-            SettingsItem.Device => T("Pajisja", "Device"),
-            _ => T("Cilësimet e Android-it", "Android settings"),
-        };
-
-        static string Value(SettingsItem item)
-        {
-            var motion = MotionSystem.Instance;
-            return item switch
-            {
-                SettingsItem.Wifi => AndroidDevice.IsOnline ? T("I lidhur  ·  OK = ndrysho", "Connected  ·  OK = change") : T("Pa lidhje  ·  OK = lidhu", "Not connected  ·  OK = connect"),
-                SettingsItem.Volume => $"‹  {Mathf.RoundToInt(AndroidDevice.Volume * 100f)}%  ›",
-                SettingsItem.Language => Albanian ? "‹  Shqip  ›" : "‹  English  ›",
-                SettingsItem.Camera => CameraValue(motion),
-                SettingsItem.GamePass => GamePassPanel.StatusText() + "  ·  " + T("OK = fut kodin", "OK = enter a code"),
-                SettingsItem.Version => $"{Application.version}  ·  " + UpdateText(),
-                SettingsItem.Device => $"{AndroidDevice.Model}  ·  {AndroidDevice.OperatingSystem}",
-                _ => T("Vetëm për mbështetje teknike", "Technical support only"),
-            };
-        }
-
-        static string UpdateText()
-        {
-            var u = TunduCloud.Update;
-            return u.state switch
-            {
-                "downloading" => T($"po shkarkohet {u.version} ({Mathf.RoundToInt(u.progress * 100f)}%)", $"downloading {u.version} ({Mathf.RoundToInt(u.progress * 100f)}%)"),
-                "ready" => T($"{u.version} gati  ·  OK = instalo tani", $"{u.version} ready  ·  OK = install now"),
-                "installing" => T("po instalohet…", "installing…"),
-                "failed" => T("përditësimi nuk u krye, do provohet përsëri", "update failed, will retry"),
-                _ => T("i fundit  ·  OK = kontrollo", "up to date  ·  OK = check"),
-            };
-        }
-
-        static string CameraValue(MotionSystem motion)
-        {
-            var android = AndroidMotionService.Current;
-            if (AndroidMotionService.NeedsPermission) return T("Pa leje  ·  OK = lejo kamerën", "No permission  ·  OK = allow camera");
-            if (android.state == "no-camera") return T("Nuk ka kamerë  ·  lidh kamerën USB", "No camera  ·  plug in the USB camera");
-            if (motion == null || !motion.IsConnected)
-                return android.state == "error" ? T($"Gabim: {android.error}", $"Error: {android.error}") : T("Nuk u gjet  ·  OK = provo", "Not found  ·  OK = test");
-            string where = string.IsNullOrEmpty(android.camera) ? "" : $"{android.camera}, ";
-            string engine = string.IsNullOrEmpty(android.@delegate) ? motion.Model : $"{android.@delegate} {motion.Model}";
-            return $"{where}{engine}  {motion.ServiceFps:0} fps, {motion.InferenceMs:0} ms  ·  " + T("OK = provo", "OK = test");
+            string scene = _shelf.Update();
+            if (!_shelf.Open) ForgetLane();
+            if (scene == null) return;
+            _shelf.Close();
+            Launch(scene);
         }
 
         // ---------- drawing ----------
 
-        GUIStyle _tileTitle, _tileText;
-        GUIStyle TileTitle => _tileTitle ??= new GUIStyle(GameHud.Big) { fontSize = 76, wordWrap = false };
-        GUIStyle TileText => _tileText ??= new GUIStyle(GameHud.Small);
+        HomeGame _title, _oldTitle;
+        float _titleAge = 9f, _pillWide = 300f, _pillSpeed, _pillAge = 9f, _panelAge;
+        string _pillText = "";
+        HomeGame _pillGame;
+        int _drawnFrame = -1;
 
         void OnGUI()
         {
-            GUI.depth = 10;  // draw behind the skeleton mirror (lower depth = on top)
+            if (Event.current.type != EventType.Repaint || _back == null) return;
+            GUI.depth = 10;
             float w = GameHud.Begin();
-            var brand = Brand.Current;
-            if (Camera.main == null) GameHud.Box(new Rect(0, 0, w, GameHud.Height), brand.BackgroundColor);
-            DrawTopBar(w, brand);
-            DrawHome(w, brand);
-            if (SettingsOpen) DrawSettings(w, brand);
-            if (_pass.Open) _pass.Draw(w, brand);
-            if (_installing)
+            float dt = Time.frameCount == _drawnFrame ? 0f : Mathf.Min(Time.unscaledDeltaTime, 0.05f);
+            _drawnFrame = Time.frameCount;
+            _panelAge = Mathf.MoveTowards(_panelAge, PanelOpen || _installing ? 1f : 0f, dt / 0.26f);
+
+            _back.Begin();
+            float push = _launching != null ? Mathf.Clamp01(_launch) : 0f, clear = _intro.Signs * (1f - _panelAge);
+            var corner = new Rect(64f, 46f, 0f, 66f);
+            if (_intro.LogoHome)
             {
-                GameHud.Box(new Rect(0, 0, w, GameHud.Height), brand.BackgroundColor);
-                GameHud.Message(w, T("Po përditësohet Tundu…", "Updating Tundu…"), T("Mos e fik kutinë. Rifillon vetë pas pak.", "Don't switch the box off. It restarts by itself shortly."));
+                _back.Fade = (1f - _panelAge) * (1f - Mathf.Clamp01(push * 3f));
+                DrawLogo(corner, w, dt);
             }
+            _back.Fade = clear * (1f - Mathf.Clamp01(push * 3f));
+            if (_back.Fade > 0.01f)
+            {
+                DrawSigns(w, dt);
+                DrawPill(w, dt);
+                DrawPlaces(w);
+            }
+            _back.Fade = clear;
+            if (_back.Fade > 0.01f) DrawTitle(w, dt, push);
+            _back.Fade = 1f;
+            _intro.Draw(_back, w, corner, SelectedScene != null && _shown[SelectedGame].DarkLeft);
+            _back.End();
+
+            _front.Begin();
+            if (_installing) DrawInstalling(w);
+            else if (_pass.Open) _pass.Draw(_front, w, dt);
+            else if (_settings.Open) _settings.Draw(_front, w, dt);
+            else if (_shelf.Open) _shelf.Draw(_front, w, dt);
+            _front.End();
         }
 
-        void DrawTopBar(float w, Brand brand)
-        {
-            GameHud.Text(new Rect(40, 20, 800, 70), brand.name, GameHud.Medium, TextAnchor.MiddleLeft, brand.PrimaryColor);
-            GameHud.Text(new Rect(40, 82, 800, 40), brand.Tagline, GameHud.Small, TextAnchor.MiddleLeft, new Color(1f, 1f, 1f, 0.7f));
+        /// <summary>How white each thing at the top is (the logo, the clock, the signs): dark on a bright world, white on a dark one; it changes as the next world's window comes over it.</summary>
+        readonly float[] _white = { -1f, -1f, -1f, -1f, -1f, -1f };
 
-            // made once a second, not every frame (a new string, the clock read through the time zone, the network's state)
-            if (_status == null || Time.unscaledTime - _statusAt >= 1f || Time.unscaledTime < _statusAt)
-            {
-                var motion = MotionSystem.Instance;
-                bool camera = motion != null && motion.IsConnected;
-                _status = $"Wi-Fi: {(AndroidDevice.IsOnline ? "OK" : "—")}     {T("Kamera", "Camera")}: {(camera ? "OK" : "—")}     {DateTime.Now:HH:mm}";
-                _statusAt = Time.unscaledTime;
-            }
-            GameHud.Text(new Rect(w - 840, 20, 800, 70), _status, GameHud.Small, TextAnchor.MiddleRight);
+        float White(int thing, float x, float y, float w, float dt)
+        {
+            float to = _stage.DarkAt(x - w / 2f, y) ? 1f : 0f;
+            // (the first time at once: the boot film hands the logo over in the colour it has)
+            return _white[thing] = _white[thing] < 0f ? to : Mathf.MoveTowards(_white[thing], to, dt / 0.08f);
         }
 
-        string _status;
-        float _statusAt;
+        Color Ink(int thing, float x, float y, float w, float dt) => Color.Lerp(HomePaint.Night, Color.white, White(thing, x, y, w, dt));
 
-        void DrawHome(float w, Brand brand)
+        void DrawLogo(Rect at, float w, float dt)
         {
-            GameHud.Text(new Rect(0, 150, w, 70), T("Zgjidh lojën", "Choose a game"), GameHud.Medium);
-
-            const float tileH = 400f;
-            int n = Mathf.Max(1, _shown.Count);
-            float gap = n > 8 ? 22f : n > 5 ? 28f : 40f;
-            float tileW = Mathf.Min(520f, (w - 120f - gap * (n - 1)) / n);
-            float x0 = (w - (tileW * n + gap * (n - 1))) / 2f;
-            bool tilesFocused = !SettingsButtonFocused && !SettingsOpen;
-            for (int i = 0; i < _shown.Count; i++)
+            float f = _back.Fade, white = White(0, at.x + HomeSheet.LogoWide * at.height / 2f, at.center.y, w, dt);
+            if (white < 1f)
             {
-                var g = _shown[i];
-                bool selected = i == SelectedGame;
-                float grow = selected && tilesFocused ? 20f : 0f;
-                var r = new Rect(x0 + i * (tileW + gap) - grow, 250 - grow, tileW + grow * 2, tileH + grow * 2);
-                if (selected) GameHud.Box(new Rect(r.x - 8, r.y - 8, r.width + 16, r.height + 16), tilesFocused ? Color.white : new Color(1f, 1f, 1f, 0.35f));
-                var c = g.Color;
-                c.a = selected ? 1f : 0.55f;
-                GameHud.Box(r, c);
-                // more tiles on a 16:9 TV are narrower: smaller type (eight tiles are ~200 px wide, nine ~180, ten ~160,
-                // eleven ~144, twelve ~130, thirteen ~118)
-                TileTitle.fontSize = tileW >= 440f ? 76 : tileW >= 300f ? 60 : tileW >= 220f ? 50 : tileW >= 195f ? 36 : tileW >= 172f ? 31 : tileW >= 155f ? 27 : tileW >= 140f ? 24 : tileW >= 125f ? 21 : 19;
-                TileText.fontSize = tileW >= 300f ? 32 : tileW >= 220f ? 27 : tileW >= 195f ? 23 : tileW >= 172f ? 21 : tileW >= 155f ? 19 : tileW >= 140f ? 17 : tileW >= 125f ? 15 : 14;
-                float inset = tileW >= 172f ? 22f : tileW >= 155f ? 12f : tileW >= 140f ? 8f : tileW >= 125f ? 5f : 4f;
-                GameHud.Text(new Rect(r.x, r.y + 40, r.width, 120), g.Title(), TileTitle);
-                GameHud.Text(new Rect(r.x + inset, r.y + 190, r.width - inset * 2f, 190), g.Description(), TileText);
-                if (TunduCloud.AccessFor(g.Scene) == Access.Locked)
+                _back.Fade = f * (1f - white);
+                _back.Logo(at.x, at.y, at.height, false);
+            }
+            if (white > 0f)
+            {
+                _back.Fade = f * white;
+                _back.Logo(at.x, at.y, at.height, true);
+            }
+            _back.Fade = f;
+        }
+
+        string _clock;
+        float _clockAt = -10f, _cameraPulse;
+
+        /// <summary>The time, and the signs one can go to; what is wrong shows only while it is wrong.</summary>
+        void DrawSigns(float w, float dt)
+        {
+            if (_clock == null || Time.unscaledTime - _clockAt >= 1f || Time.unscaledTime < _clockAt)
+            {
+                _clock = DateTime.Now.ToString("HH:mm");
+                _clockAt = Time.unscaledTime;
+            }
+            const float y = 79f, step = 100f;
+            float x = w - 64f - 42f;
+            void Item(Sign s, HomePicture p)
+            {
+                bool on = Top == s;
+                if (on)
                 {
-                    var badge = new Rect(r.x + 16, r.y + r.height - 64, r.width - 32, 48);
-                    GameHud.Box(badge, new Color(0f, 0f, 0f, 0.45f));
-                    GameHud.Text(badge, "GAME PASS", TileText, TextAnchor.MiddleCenter, brand.PrimaryColor);
+                    _back.Shade(new Rect(x - 42f, y - 42f, 84f, 84f), 18f, 0.35f, 5f);
+                    _back.Disc(x, y, 42f, HomePaint.Sun);
                 }
+                var ink = Ink(1 + (int)s, x, y, w, dt);
+                _back.Pic(p, x, y, on ? HomePaint.Night : ink, on ? 0.60f : 0.66f);
+                x -= step;
             }
-
-            var button = new Rect(w / 2f - 200f, 720f, 400f, 70f);
-            bool buttonFocused = SettingsButtonFocused && !SettingsOpen;
-            GameHud.Box(button, buttonFocused ? brand.PrimaryColor : new Color(1f, 1f, 1f, 0.12f));
-            GameHud.Text(button, T("Cilësimet", "Settings"), GameHud.Small, TextAnchor.MiddleCenter,
-                buttonFocused ? brand.BackgroundColor : Color.white, shadow: !buttonFocused);
-
-            string hint = AndroidMotionService.NeedsPermission
-                ? T("Lejo kamerën: ↓ Cilësimet → Kamera", "Allow the camera: ↓ Settings → Camera")
-                : PlayerGate.State(_input) switch
+            Item(Sign.Settings, HomeSheet.Gear);
+            if (HomeAdmin.IsAdmin) Item(Sign.Shelf, HomeSheet.Key);
+            if (CameraWants)
             {
-                GateState.NoService => T("← → zgjidh,  OK luaj,  ↓ cilësimet   (kamera nuk është aktive)", "← → choose,  OK play,  ↓ settings   (camera service not running)"),
-                GateState.NoPlayer => StepIn,
-                GateState.Placing => PlayerGate.PlacementHint(_input),
-                GateState.Calibrating => HoldStill,
-                _ => PlayerGate.PlacementHint(_input)
-                     ?? T("Hap majtas ose djathtas për të zgjedhur, ngri duart lart për të luajtur", "Step left or right to choose, raise both hands to play"),
-            };
-            // Keep clear of the skeleton mirror in the bottom-right corner.
-            GameHud.Text(new Rect(40, 830, w - 680, 140), hint, GameHud.Medium);
+                bool on = Top == Sign.Camera;
+                _back.Disc(x, y, on ? 42f : 36f, on ? HomePaint.Sun : HomePaint.Coral);
+                _back.Pic(AndroidMotionService.NeedsPermission ? HomeSheet.Camera : HomeSheet.Plug, x, y, on ? HomePaint.Night : Color.white, 0.55f);
+                x -= step;
+            }
+            x += step - 42f - 34f;
+            var r = new Rect(x - 260f, y - 40f, 260f, 80f);
+            float wide = _back.Width(_clock, 48);
+            _back.Text(r, _clock, 48, Ink(5, x - wide / 2f, y, w, dt), TextAnchor.MiddleRight);
+            if (!AndroidDevice.IsOnline) _back.Pic(HomeSheet.WifiOff, x - wide - 56f, y, Ink(1, x - wide - 56f, y, w, dt), 0.62f);
         }
 
-        void DrawSettings(float w, Brand brand)
+        /// <summary>The chosen game's name; another one pops up where the last was. Going into the game it moves to the middle and stays till the game is there.</summary>
+        void DrawTitle(float w, float dt, float push)
         {
-            GameHud.Box(new Rect(0, 0, w, GameHud.Height), new Color(0f, 0f, 0f, 0.75f));
-            int count = SettingsCount;
-            const float rowH = 86f, panelW = 1300f;
-            float panelH = 150f + count * rowH + 90f;
-            float x = (w - panelW) / 2f, y = (GameHud.Height - panelH) / 2f;
-            GameHud.Box(new Rect(x, y, panelW, panelH), brand.BackgroundColor);
-            GameHud.Box(new Rect(x, y, panelW, 6f), brand.PrimaryColor);
-            GameHud.Text(new Rect(x + 50, y + 30, panelW - 100, 90), T("Cilësimet", "Settings"), GameHud.Medium, TextAnchor.MiddleLeft);
-
-            for (int i = 0; i < count; i++)
+            var now = _shown.Count > 0 ? _shown[SelectedGame] : null;
+            if (now != _title)
             {
-                var item = (SettingsItem)i;
-                var row = new Rect(x + 30, y + 140 + i * rowH, panelW - 60, rowH - 10);
-                bool focused = item == SettingsFocus;
-                GameHud.Box(row, focused ? brand.PrimaryColor : new Color(1f, 1f, 1f, 0.06f));
-                var textColor = focused ? brand.BackgroundColor : Color.white;
-                GameHud.Text(new Rect(row.x + 24, row.y, 420, row.height), Label(item), GameHud.Small, TextAnchor.MiddleLeft, textColor, shadow: !focused);
-                GameHud.Text(new Rect(row.x + 440, row.y, row.width - 464, row.height), Value(item), GameHud.Small, TextAnchor.MiddleRight, textColor, shadow: !focused);
+                _oldTitle = _title;
+                _title = now;
+                _titleAge = 0f;
             }
+            _titleAge += dt;
+            // (they stand on one line, a little over the pill, whatever their letters do; the tall ones a little smaller)
+            float x = w / 2f, y = 0f, fit = 1f;
+            void Stand(HomeGame g)
+            {
+                fit = Mathf.Min(1f, 186f / g.Title.H);
+                y = 852f - g.Title.H * fit / 2f;
+            }
+            if (_launching != null && _launching != SelectedScene) return;
+            if (_oldTitle != null && _titleAge < 0.10f)
+            {
+                float k = _titleAge / 0.10f;
+                Stand(_oldTitle);
+                _back.Pic(_oldTitle.Title, x, y, HomePaint.A(Color.white, 1f - k), fit * (1f - 0.12f * k));
+                return;
+            }
+            if (_title == null) return;
+            Stand(_title);
+            float a = Mathf.Max(0f, _titleAge - 0.10f), pop = 1f - 0.45f * Mathf.Exp(-a * 13f) * Mathf.Cos(a * 21f);
+            float go = push * push * (3f - 2f * push);
+            y = Mathf.Lerp(y, 520f, go);
+            _back.Pic(_title.Title, x, y, HomePaint.A(Color.white, Mathf.Clamp01(a / 0.06f)), fit * pop * (1f + 0.28f * go));
+            if (push <= 0.6f) return;
+            // the game is on its way: three small balls, one after another
+            for (int i = 0; i < 3; i++)
+            {
+                float hop = Mathf.Max(0f, Mathf.Sin(Time.unscaledTime * 6.5f - i * 0.8f));
+                _back.Disc(x + (i - 1) * 46f, 690f - hop * 20f, 12f, HomePaint.A(i == 0 ? HomePaint.Sun : i == 1 ? HomePaint.Coral : Color.white, (push - 0.6f) / 0.4f));
+            }
+        }
 
-            GameHud.Text(new Rect(x, y + panelH - 80, panelW, 60),
-                T("↑ ↓ lëviz    ← → ndrysho    OK zgjidh    MBRAPA mbyll", "↑ ↓ move    ← → change    OK select    BACK close"),
-                GameHud.Small, TextAnchor.MiddleCenter, new Color(1f, 1f, 1f, 0.7f));
+        /// <summary>
+        /// The one thing to say now: play (OK, or both hands up once the camera knows the player), where to stand, or that the game is in Game Pass. The small person on its left end moves as the
+        /// player does; when they only stand there for a while it shows them what to do.
+        /// </summary>
+        void DrawPill(float w, float dt)
+        {
+            if (_shown.Count == 0) return;
+            var game = _shown[SelectedGame];
+            var state = PlayerGate.State(_input);
+            var g = _input != null ? _input.Gestures : null;
+            if (g != null) g.PlacementShownFrame = Time.frameCount;
+            bool body = state is GateState.Ready or GateState.Calibrating or GateState.Placing;
+            bool placing = body && g.Placement.Blocks, locked = game.Access == Access.Locked;
+            string text = locked && !placing ? "Game Pass"
+                : placing ? g.Placement.Issue switch
+                {
+                    PlacementIssue.MoveLeft => MoveLeft,
+                    PlacementIssue.MoveRight => MoveRight,
+                    _ => StepBack,
+                }
+                : state == GateState.Calibrating ? T("Qëndro drejt", "Stand still")
+                : state == GateState.Ready ? T("Ngri duart", "Hands up")
+                : T("Luaj", "Play");
+            if (text != _pillText || game != _pillGame)
+            {
+                (_pillGame, _pillText) = (game, text);
+                _pillAge = 0f;
+            }
+            _pillAge += dt;
+            const float y = 914f, h = 88f, disc = 58f;
+            const int size = 42;
+            bool count = !placing && state != GateState.Calibrating;
+            float words = _back.Width(text, size), players = count ? _back.Width(game.Players, 34) + 62f : 0f;
+            float want = disc * 2f - 14f + 22f + words + (count ? 34f + players : 0f) + 40f;
+            _pillWide = _titleAge > 50f && _pillWide < 10f ? want : Mathf.SmoothDamp(_pillWide, want, ref _pillSpeed, 0.07f, 1e5f, Mathf.Max(dt, 1e-4f));
+            bool front = Top == Sign.None;
+            Color ground = !front ? HomePaint.Paper : locked && !placing ? HomePaint.Grape : placing || state == GateState.Calibrating ? HomePaint.Paper : HomePaint.Sun;
+            Color ink = front && locked && !placing ? Color.white : HomePaint.Night;
+            var r = new Rect(w / 2f - _pillWide / 2f, y - h / 2f, _pillWide, h);
+            _back.Shade(r, 26f, 0.38f);
+            _back.Round(r, h / 2f, ground);
+            float cx = r.x + disc - 14f, fade = Mathf.Clamp01(_pillAge / 0.14f);
+            _back.Disc(cx, y, disc, HomePaint.Night);
+            var middle = new Vector2(cx, y);
+            if (body && g.Body != null)
+            {
+                // nothing happens for a while though they could begin: it shows how
+                _waits = state == GateState.Ready && !placing && !locked && !g.AreHandsUp && Mathf.Abs(g.LateralSpeed) < 0.4f ? _waits + dt : 0f;
+                float show = _waits > 5f ? Mathf.Repeat(_waits - 5f, 5.5f) : -1f;
+                if (show >= 0f && show < 2.4f)
+                {
+                    float up = Mathf.Clamp01(show / 0.45f) * Mathf.Clamp01((2.4f - show) / 0.45f);
+                    _back.Showing(middle, disc, up * up * (3f - 2f * up), HomePaint.Sun);
+                }
+                else _back.Person(middle, disc, g.Body, Color.white);
+                if (state == GateState.Calibrating && !placing) _back.Arch(cx, y, disc - 5f, 6f, Mathf.Max(0.02f, g.CalibrationProgress), HomePaint.Sun);
+            }
+            else if (locked) _back.Pic(HomeSheet.Lock, cx, y - 2f, Color.white, 0.72f);
+            else _back.Pic(HomeSheet.Ok, cx, y, Color.white, 0.86f);
+            float tx = r.x + disc * 2f - 14f + 22f;
+            _back.Text(new Rect(tx, y - h / 2f, words + 20f, h), text, size, HomePaint.A(ink, fade));
+            if (count)
+            {
+                float px = tx + words + 34f;
+                _back.Disc(px - 16f, y, 3.5f, HomePaint.A(ink, 0.45f * fade));
+                _back.Pic(game.Players == "1" ? HomeSheet.Person : HomeSheet.Persons, px + 24f, y - 1f, HomePaint.A(ink, 0.8f * fade), 0.50f);
+                _back.Text(new Rect(px + 54f, y - h / 2f, 100f, h), game.Players, 34, HomePaint.A(ink, 0.8f * fade));
+            }
+            // which way to go, or that there is more to both sides
+            float near = _pillWide / 2f + 52f, slide = 6f * Mathf.Sin(Time.unscaledTime * 5f);
+            if (placing && g.Placement.Issue is PlacementIssue.MoveLeft or PlacementIssue.MoveRight)
+            {
+                int way = g.Placement.Issue == PlacementIssue.MoveLeft ? -1 : 1;
+                _back.Disc(w / 2f + way * (near + slide), y, 36f, HomePaint.Sun);
+                _back.Pic(way < 0 ? HomeSheet.Left : HomeSheet.Right, w / 2f + way * (near + slide), y, HomePaint.Night, 0.5f);
+            }
+            else if (front && _shown.Count > 1)
+                for (int way = -1; way <= 1; way += 2)
+                {
+                    _back.Disc(w / 2f + way * near, y, 30f, HomePaint.A(HomePaint.Paper, 0.92f));
+                    _back.Pic(way < 0 ? HomeSheet.Left : HomeSheet.Right, w / 2f + way * near, y, HomePaint.Night, 0.40f);
+                }
+        }
+
+        float _waits;
+
+        /// <summary>Where in the ring one is: a dot a game, the purple ones Game Pass's.</summary>
+        void DrawPlaces(float w)
+        {
+            const float gap = 30f, y = 1016f;
+            int n = _shown.Count;
+            float x = w / 2f - (n - 1) * gap / 2f;
+            var bar = new Rect(x - 26f, y - 17f, (n - 1) * gap + 52f, 34f);
+            _back.Round(bar, 17f, HomePaint.A(HomePaint.Night, 0.42f));
+            for (int i = 0; i < n; i++)
+            {
+                bool on = i == SelectedGame, pass = _shown[i].Pass;
+                _back.Disc(x + i * gap, y, on ? 10f : 6f, on ? HomePaint.Sun : pass ? new Color(0.72f, 0.64f, 1f) : HomePaint.A(Color.white, 0.80f));
+            }
+        }
+
+        void DrawInstalling(float w)
+        {
+            _front.Block(new Rect(-10f, -10f, w + 20f, 1100f), HomePaint.Night);
+            float high = 150f;
+            _front.Logo(w / 2f - HomeSheet.LogoWide * high / 2f, 340f, high, true);
+            _front.Text(new Rect(0f, 560f, w, 90f), T("Tundu po përditësohet", "Tundu is updating"), 58, Color.white, TextAnchor.MiddleCenter);
+            _front.Text(new Rect(0f, 640f, w, 60f), T("Mos e fik kutinë. Rifillon vetë.", "Don't switch the box off. It restarts by itself."), 34, HomePaint.A(Color.white, 0.75f), TextAnchor.MiddleCenter);
+            for (int i = 0; i < 3; i++)
+                _front.Disc(w / 2f + (i - 1) * 46f, 780f - 20f * Mathf.Max(0f, Mathf.Sin(Time.unscaledTime * 6.5f - i * 0.8f)), 12f, i == 0 ? HomePaint.Sun : i == 1 ? HomePaint.Coral : Color.white);
         }
     }
 }
